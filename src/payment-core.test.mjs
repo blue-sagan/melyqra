@@ -1,0 +1,31 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { assertPaymentTransition, canonicalRequestHash, normalizeKenyanPhone, timingSafeEqual, validatePaymentRequest } from './payment-core.mjs'
+
+test('normalizes Kenyan mobile numbers without accepting invalid country codes', () => {
+  assert.equal(normalizeKenyanPhone('0712 345 678'), '254712345678')
+  assert.equal(normalizeKenyanPhone('+254 112 345 678'), '254112345678')
+  assert.throws(() => normalizeKenyanPhone('0212345678'), RangeError)
+  assert.throws(() => normalizeKenyanPhone('2547123'), RangeError)
+})
+
+test('validates integer KES amount and safe references', () => {
+  assert.deepEqual(validatePaymentRequest({ amount: 125, phone: '0712345678', reference: 'INV-12' }), { amount: 125, currency: 'KES', phone: '254712345678', reference: 'INV-12', description: null })
+  for (const amount of [0, -1, 1.2, Number.MAX_SAFE_INTEGER + 1, 250001]) assert.throws(() => validatePaymentRequest({ amount, phone: '0712345678' }))
+  assert.throws(() => validatePaymentRequest({ amount: 15, phone: '0712345678', reference: 'x;drop table' }))
+})
+
+test('allows only monotonic provider payment transitions', () => {
+  assert.equal(assertPaymentTransition('pending', 'succeeded'), true)
+  assert.equal(assertPaymentTransition('succeeded', 'reversed'), true)
+  for (const [current, next] of [['succeeded', 'failed'], ['failed', 'succeeded'], ['created', 'reversed']]) assert.throws(() => assertPaymentTransition(current, next), RangeError)
+})
+
+test('compares API token candidates without early exit and canonicalizes idempotency input', () => {
+  assert.equal(timingSafeEqual('mly_test_secret', 'mly_test_secret'), true)
+  assert.equal(timingSafeEqual('mly_test_secret', 'mly_test_secreu'), false)
+  assert.equal(timingSafeEqual('a', 'longer'), false)
+  const a = validatePaymentRequest({ amount: 100, phone: '0712345678' })
+  const b = validatePaymentRequest({ amount: 100, phone: '254712345678', reference: null, description: null })
+  assert.equal(canonicalRequestHash(a), canonicalRequestHash(b))
+})

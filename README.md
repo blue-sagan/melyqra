@@ -8,9 +8,9 @@ The first implementation milestone provides a responsive merchant dashboard shel
 
 Provider processing, merchant management, transaction writes, refunds, settlements, webhook delivery, and administration are not implemented in this milestone. No real payments are initiated.
 
-## Public preview
+## Hosting status
 
-The public Netlify preview is `https://melyqra-merchant-portal.netlify.app`. Clerk has not been configured, so merchant sign-in is unavailable and the page clearly identifies itself as a non-payment preview. Do not use it to accept or process payments.
+A Netlify project exists, but it has no published deployment yet. Clerk has not been configured, so merchant sign-in is unavailable. No live URL is currently available and this project cannot accept or process payments.
 
 ## Run locally
 
@@ -40,9 +40,13 @@ The current database has no deployed Supabase Edge Functions. Payment creation, 
 
 ## Feature state
 
-- **Implemented:** typed Supabase connection layer, Clerk token forwarding, responsive overview and transaction list; production build, strict UI audit, and dependency audit pass.
+- **Implemented:** typed Supabase connection layer, Clerk token forwarding, responsive overview and transaction list; payment input validation and payment state transition primitives with automated unit tests.
 - **Planned / awaiting Clerk configuration:** authenticated tenant data access and identity mapping.
 - **Planned / awaiting approved provider credentials and backend:** Daraja STK Push, callback verification, payment API, API keys, webhooks, refunds, settlements, and all other privileged operations.
+
+## Local payment-core checks
+
+Run `npm test` to exercise Kenyan phone normalization, safe KES request validation, payment state transition rules, timing-safe token comparison, and canonical request serialization. These are pure logic checks; they do not contact Daraja or write to Supabase.
 
 ## References
 
