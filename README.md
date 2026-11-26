@@ -4,9 +4,11 @@ Melyqra is an independent payment gateway workspace. This checkout is wired to t
 
 ## Current milestone
 
-The first implementation milestone provides a responsive merchant dashboard shell, Clerk sign-in entry points, a typed Supabase client that forwards the Clerk session token, and a read-only transactions overview sourced from the existing `public.payments` table. All requests rely on Supabase Row Level Security. Metric cards describe only the latest 100 visible records, rather than implying they are complete account totals. Empty and error states explain the access/configuration requirement; the interface does not invent balances or payment activity.
+The merchant dashboard is now a live workspace over Clerk-authenticated Edge Functions: sign-in gates, overview and transaction views with immutable event history, refunds workflow with segregation of duties, settlements and reconciliation, API-key management (hash-only storage, one-time display), and team management with the server-enforced role matrix. All dashboard data flows through Edge Functions that verify the Clerk JWT against JWKS and resolve the trusted `merchant_memberships` row server-side; the merchant id never comes from the browser, and privileged RPCs remain `service_role`-only in Postgres.
 
-Provider processing, merchant management, transaction writes, refunds, settlements, webhook delivery, and administration are not implemented in this milestone. No real payments are initiated.
+The M-Pesa engine's database layer is applied and validated end-to-end on the production ref (payment intent → STK push job → verified callback outcome → signed webhook enqueue → refund with approvals → settlement reconciliation, all inside a rolled-back transaction). Shared Edge Function modules cover payment intents (API-key auth), Daraja sandbox OAuth/STK Push, callback reception with provider re-verification and replay protection, a requery worker, and signed webhook delivery with SSRF guards.
+
+Provider credentials, live deployment, and real sandbox traffic are still pending: feature flags remain off, no Edge Function is deployed yet, and no real payments are initiated.
 
 ## Hosting status
 
@@ -23,11 +25,32 @@ The browser uses only the Supabase publishable key. Never put a Supabase service
 
 ## Existing database contract and integration gate
 
-The project already has `merchants`, `payments`, `payment_events`, `settlements`, `collections`, `destinations`, `api_keys`, and `webhook_deliveries` tables. The browser dashboard reads the payment table and leaves all tenant filtering to its RLS policy, which calls `public.current_merchant_id()` and reads the `merchant_id` JWT claim. `payments.amount` is a positive `bigint` and `payments.currency` is constrained to `KES`.
+The project already has `merchants`, `payments`, `payment_events`, `settlements`, `collections`, `destinations`, `api_keys`, and `webhook_deliveries` tables, extended by `merchant_memberships`, `callback_receipts`, `refunds`, `api_rate_limits`, `payment_provider_jobs`, and `audit_logs`. `payments.amount` is a positive `bigint` and `payments.currency` is constrained to `KES`. The dashboard no longer reads tables directly with the RLS `merchant_id` JWT claim; it calls Edge Functions that resolve membership from `merchant_memberships` keyed by the Clerk `sub`, so the identity-mapping mismatch (`admin_users.id` UUID vs Clerk user id) is handled in one trusted place instead of per-query.
 
 Before enabling Clerk-backed data access, resolve the identity mapping with a migration plan. The existing `admin_users.id` is a UUID foreign key to Supabase `auth.users`, while Clerk’s default subject is a Clerk user ID. Do not cast Clerk IDs to UUID or use service-role credentials in the browser to work around this mismatch. The `merchant_id` claim must come from trusted server-side membership/authorization data and must agree with the internal user mapping.
 
 The current database has no deployed Supabase Edge Functions. Local payment-intent and Daraja-dispatch source is under development, but its migration and callback path are not verified; do not expose it until these are tested in staging.
+
+## Edge Function surface (local, not yet deployed)
+
+All functions validate their own credentials (`verify_jwt = false` in `supabase/config.toml`):
+
+| Function | Auth | Purpose |
+| --- | --- | --- |
+| `payment-intents` | Merchant API key (`mly_<env>_…`) | Public payment-intent API with idempotency |
+| `create-payment-intent` | Clerk JWT | Dashboard path to the same `create_payment_intent` RPC, with rate limiting |
+| `payments` | Clerk JWT | Payment list + per-payment immutable event history |
+| `merchant-members` | Clerk JWT | Team list/invite/role change/remove (`team:manage`) |
+| `api-keys` | Clerk JWT | Key create/list/revoke; live keys need owner/admin |
+| `refunds` | Clerk JWT | Request → approve → execute workflow with segregation of duties |
+| `settlements` | Clerk JWT | Settlement list + reconciliation (`settlements:manage`) |
+| `daraja-callback` | Daraja origin + payload validation | STK callback reception, replay protection, provider re-verification |
+| `daraja-requery` | Worker secret | Requery worker for stale pending payments |
+| `webhook-delivery` | Worker secret | Signed webhook delivery worker |
+| `daraja-dispatch` | Worker secret | STK push job outbox worker |
+| `health` | none | Liveness probe |
+
+Run `npm run check:edge` to type-check all twelve entrypoints (JSR imports are remapped to a vendored shim for offline type-checking; see `supabase/functions/_vendor/`).
 
 ## Supabase audit snapshot
 
@@ -41,10 +64,10 @@ The current database has no deployed Supabase Edge Functions. Local payment-inte
 
 ## Feature state
 
-- **Implemented:** typed Supabase connection layer, Clerk token forwarding, responsive overview and transaction list; payment input validation and payment state transition primitives with automated unit tests.
-- **Local only / not deployed:** API-key-authenticated payment-intent and Daraja dispatch Edge Functions, sandbox adapter, and transactional outbox migration draft. They have not been integrated with verified callbacks or staged database migrations. Runtime flags remain disabled; no real payments are initiated.
-- **Planned / awaiting Clerk configuration:** authenticated tenant data access and identity mapping.
-- **Planned / awaiting approved provider credentials and backend:** Daraja STK Push, callback verification, payment API, API keys, webhooks, refunds, settlements, and all other privileged operations.
+- **Implemented:** Clerk-authenticated dashboard over Edge Functions (transactions + event history, team, API keys, refunds, settlements); server-enforced role matrix shared between UI and backend; migration `20261126212000_melyqra_platform.sql` applied and validated on the production ref (memberships, payment hardening, callback receipts, refunds, API-key lifecycle, provider-job outbox, ~30 service-role RPCs); end-to-end DB flow validated in a rolled-back transaction (payment → verified outcome → signed webhook enqueue → refund → settlement).
+- **Local only / not deployed:** the twelve Edge Functions above, including the Daraja sandbox adapter, callback verification, requery and webhook-delivery workers. Runtime flags remain disabled; no real payments are initiated.
+- **Planned / awaiting provider credentials:** live Daraja traffic, real sandbox STK Push end-to-end, deployment of Edge Functions, and monitoring/alerting.
+- **Launch gates (non-software):** CBK authorization or a legal operating arrangement with an authorized payment provider, and ODPC registration/data-protection compliance, before processing public transactions.
 
 ## Local payment-core checks
 

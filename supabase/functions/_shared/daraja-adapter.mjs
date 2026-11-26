@@ -109,6 +109,17 @@ function basicAuthorization(clientId, clientSecret) {
   return `Basic ${btoa(String.fromCharCode(...bytes))}`
 }
 
+// Map a Daraja STK ResultCode to a Melyqra outcome. Only 0 is success.
+// 1037 (timeout) means Safaricom has not reached a terminal state, so the
+// payment must stay pending and be requeried — never failed.
+export function mapDarajaResultCode(resultCode) {
+  const code = String(resultCode ?? '')
+  if (code === '0') return 'succeeded'
+  if (code === '1032') return 'cancelled'
+  if (code === '1037') return 'pending'
+  return 'failed'
+}
+
 export function createDarajaAdapter(config, { fetchImpl = fetch, now = () => new Date(), timeoutMs = TIMEOUT_MS } = {}) {
   const { origin, callbackUrl } = validateProviderConfig(config)
   let cachedToken
@@ -188,6 +199,57 @@ export function createDarajaAdapter(config, { fetchImpl = fetch, now = () => new
         merchantRequestId: data.MerchantRequestID,
         checkoutRequestId: data.CheckoutRequestID,
         responseCode: String(data.ResponseCode),
+      })
+    },
+
+    // Server-to-server status verification. A callback payload alone is never
+    // proof of payment: the callback handler calls this before recording a
+    // terminal status.
+    async queryStkStatus({ destination, checkoutRequestId, expectedAmount }) {
+      if (!destination || !['paybill', 'buygoods'].includes(destination.type) || !/^\d{4,12}$/.test(destination.shortcode ?? '')) throw new TypeError('Invalid Daraja destination')
+      if (typeof destination.id !== 'string' || !destination.id || typeof destination.passkey_encrypted !== 'string') throw new TypeError('Invalid Daraja destination credentials')
+      if (typeof checkoutRequestId !== 'string' || !checkoutRequestId || checkoutRequestId.length > 200) throw new TypeError('Invalid checkout request ID')
+      if (expectedAmount != null && (!Number.isSafeInteger(expectedAmount) || expectedAmount < 1)) throw new TypeError('Invalid expected amount')
+      const passkey = await decryptDestinationPasskey(destination.passkey_encrypted, destination.id, config.destinationKeyring)
+      const timestamp = darajaTimestamp(now())
+      const passwordBytes = new TextEncoder().encode(`${destination.shortcode}${passkey}${timestamp}`)
+      const password = btoa(String.fromCharCode(...passwordBytes))
+      const accessToken = await getAccessToken()
+      let response
+      try {
+        response = await boundedFetch(fetchImpl, `${origin}/mpesa/stkpush/v1/query`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({
+            BusinessShortCode: destination.shortcode,
+            Password: password,
+            Timestamp: timestamp,
+            CheckoutRequestID: checkoutRequestId,
+          }),
+        }, timeoutMs)
+      } catch {
+        throw new DarajaCallError('DARAJA_QUERY_TRANSPORT_ERROR', { retryable: true })
+      }
+      let data
+      try { data = await response.json() } catch { throw new DarajaCallError('DARAJA_QUERY_INVALID_RESPONSE', { retryable: true }) }
+      if (!response.ok) throw new DarajaCallError('DARAJA_QUERY_HTTP_ERROR', { retryable: response.status === 429 || response.status >= 500 })
+      if (data.ResultCode == null) throw new DarajaCallError('DARAJA_QUERY_INVALID_RESPONSE', { retryable: true })
+      const outcome = mapDarajaResultCode(data.ResultCode)
+      const amount = data.Amount == null ? null : Number(data.Amount)
+      // A success with a mismatched amount is not a success. Treat it as a
+      // terminal failure so the payment is never marked succeeded on bad data.
+      if (outcome === 'succeeded' && expectedAmount != null && amount !== expectedAmount) {
+        return Object.freeze({ outcome: 'failed', resultCode: String(data.ResultCode), resultDesc: 'Provider amount mismatch', mpesaReceipt: null, amount })
+      }
+      if (outcome === 'succeeded' && (typeof data.MpesaReceiptNumber !== 'string' || !data.MpesaReceiptNumber)) {
+        throw new DarajaCallError('DARAJA_QUERY_INVALID_RESPONSE', { retryable: true })
+      }
+      return Object.freeze({
+        outcome,
+        resultCode: String(data.ResultCode),
+        resultDesc: typeof data.ResultDesc === 'string' ? data.ResultDesc.slice(0, 500) : null,
+        mpesaReceipt: typeof data.MpesaReceiptNumber === 'string' ? data.MpesaReceiptNumber : null,
+        amount,
       })
     },
   })

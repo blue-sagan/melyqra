@@ -5,3 +5,46 @@ verify_jwt = false
 [functions.daraja-dispatch]
 # The function validates a separate high-entropy worker secret itself.
 verify_jwt = false
+
+[functions.daraja-callback]
+# Callbacks arrive from Safaricom's Daraja servers; the function validates
+# the Daraja passkey payload, replay state, and re-verifies with the
+# provider before any terminal state is applied.
+verify_jwt = false
+
+[functions.daraja-requery]
+# Scheduled/worker entrypoint guarded by a high-entropy worker secret.
+verify_jwt = false
+
+[functions.webhook-delivery]
+# Scheduled/worker entrypoint guarded by a high-entropy worker secret.
+verify_jwt = false
+
+[functions.create-payment-intent]
+# Clerk-authenticated dashboard endpoint; the function verifies the Clerk
+# JWT against JWKS and resolves membership server-side.
+verify_jwt = false
+
+[functions.merchant-members]
+# Clerk-authenticated dashboard endpoint (team management).
+verify_jwt = false
+
+[functions.api-keys]
+# Clerk-authenticated dashboard endpoint (API key management).
+verify_jwt = false
+
+[functions.refunds]
+# Clerk-authenticated dashboard endpoint (refund workflow).
+verify_jwt = false
+
+[functions.settlements]
+# Clerk-authenticated dashboard endpoint (settlements + reconciliation).
+verify_jwt = false
+
+[functions.payments]
+# Clerk-authenticated dashboard endpoint (payment list + event history).
+verify_jwt = false
+
+[functions.health]
+# Public liveness probe; returns no sensitive data.
+verify_jwt = false
