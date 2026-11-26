@@ -44,13 +44,16 @@ All functions validate their own credentials (`verify_jwt = false` in `supabase/
 | `api-keys` | Clerk JWT | Key create/list/revoke; live keys need owner/admin |
 | `refunds` | Clerk JWT | Request → approve → execute workflow with segregation of duties |
 | `settlements` | Clerk JWT | Settlement list + reconciliation (`settlements:manage`) |
+| `reports-export` | Clerk JWT | Bounded CSV exports (31-day window, 5,000 rows) |
+| `merchant-admin` | Clerk JWT | Self-serve merchant onboarding, M-Pesa destinations (encrypted passkeys), audit trail |
+| `webhooks` | Clerk JWT | Delivery monitor, SSRF-checked webhook URL, signing-secret rotation (shown once) |
 | `daraja-callback` | Daraja origin + payload validation | STK callback reception, replay protection, provider re-verification |
 | `daraja-requery` | Worker secret | Requery worker for stale pending payments |
 | `webhook-delivery` | Worker secret | Signed webhook delivery worker |
 | `daraja-dispatch` | Worker secret | STK push job outbox worker |
 | `health` | none | Liveness probe |
 
-Run `npm run check:edge` to type-check all twelve entrypoints (JSR imports are remapped to a vendored shim for offline type-checking; see `supabase/functions/_vendor/`).
+Run `npm run check:edge` to type-check all fifteen entrypoints (JSR imports are remapped to a vendored shim for offline type-checking; see `supabase/functions/_vendor/`).
 
 ## Supabase audit snapshot
 

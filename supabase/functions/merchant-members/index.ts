@@ -11,6 +11,14 @@ const db = createClient(supabaseUrl, backendSecretKey, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 })
 
+async function auditLog(merchantId: string, actor: string, action: string, detail: Record<string, unknown> = {}) {
+  try {
+    await db.rpc('append_audit_log', { p_merchant_id: merchantId, p_actor: actor, p_action: action, p_detail: detail })
+  } catch {
+    // Audit is best-effort on the request path.
+  }
+}
+
 async function handle(request: Request, ctx: { context: { merchantId: string; clerkUserId: string; can: (permission: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
   const { context, origin, allowedOrigins } = ctx
   const url = new URL(request.url)
@@ -41,6 +49,7 @@ async function handle(request: Request, ctx: { context: { merchantId: string; cl
       p_invited_by: context.clerkUserId,
     })
     if (error) return jsonResponse(503, { error: 'invite_failed' }, origin, allowedOrigins)
+    await auditLog(context.merchantId, context.clerkUserId, 'member.invited', { clerk_user_id: b.clerk_user_id, role: b.role })
     return jsonResponse(201, data, origin, allowedOrigins)
   }
 
@@ -57,6 +66,7 @@ async function handle(request: Request, ctx: { context: { merchantId: string; cl
       p_actor_clerk_user_id: context.clerkUserId,
     })
     if (error) return jsonResponse(503, { error: 'update_failed' }, origin, allowedOrigins)
+    await auditLog(context.merchantId, context.clerkUserId, 'member.role_changed', { clerk_user_id: targetClerkId, role: b.role })
     return jsonResponse(200, data, origin, allowedOrigins)
   }
 
@@ -64,6 +74,7 @@ async function handle(request: Request, ctx: { context: { merchantId: string; cl
     if (!context.can('team:manage')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
     const { data, error } = await db.rpc('remove_member', { p_merchant_id: context.merchantId, p_target_clerk_user_id: parts[2] })
     if (error) return jsonResponse(503, { error: 'remove_failed' }, origin, allowedOrigins)
+    await auditLog(context.merchantId, context.clerkUserId, 'member.removed', { clerk_user_id: parts[2] })
     return jsonResponse(200, data, origin, allowedOrigins)
   }
 

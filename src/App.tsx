@@ -9,7 +9,7 @@ import { api, ApiError } from './api'
 type MerchantRole = 'owner' | 'admin' | 'developer' | 'finance' | 'operations' | 'analyst'
 
 type TokenGetter = () => Promise<string | null>
-type View = 'overview' | 'transactions' | 'team' | 'api-keys' | 'refunds' | 'settlements'
+type View = 'overview' | 'transactions' | 'team' | 'api-keys' | 'refunds' | 'settlements' | 'webhooks' | 'settings'
 
 const clerkKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
@@ -51,6 +51,7 @@ function AuthenticatedDashboard() {
   const [role, setRole] = useState<MerchantRole>('analyst')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [needsOnboarding, setNeedsOnboarding] = useState(false)
   const [refreshId, setRefreshId] = useState(0)
 
   useEffect(() => {
@@ -63,9 +64,11 @@ function AuthenticatedDashboard() {
         if (!live) return
         setPayments(data.payments)
         setRole(data.viewer.role as MerchantRole)
+        setNeedsOnboarding(false)
       } catch (loadError) {
         if (!live) return
-        setError(errorMessage(loadError))
+        if (loadError instanceof ApiError && loadError.code === 'no_membership') setNeedsOnboarding(true)
+        else setError(errorMessage(loadError))
       } finally {
         if (live) setLoading(false)
       }
@@ -84,7 +87,9 @@ function AuthenticatedDashboard() {
     { id: 'transactions', label: 'Transactions', icon: '⇄', visible: true, count: payments.length },
     { id: 'refunds', label: 'Refunds', icon: '↩', visible: can(role, 'refunds:request') || can(role, 'refunds:approve') || can(role, 'refunds:execute') },
     { id: 'settlements', label: 'Settlements', icon: '▤', visible: can(role, 'settlements:read') },
+    { id: 'webhooks', label: 'Webhooks', icon: '⇅', visible: can(role, 'webhooks:manage') || can(role, 'payments:read') },
     { id: 'api-keys', label: 'API keys', icon: '⚿', visible: can(role, 'api_keys:manage') || can(role, 'api_keys:manage_test') },
+    { id: 'settings', label: 'Settings', icon: '⚙', visible: true },
     { id: 'team', label: 'Team', icon: '◇', visible: true },
   ]
 
@@ -110,7 +115,9 @@ function AuthenticatedDashboard() {
 
         {error && <div className="notice error-notice" role="alert"><span aria-hidden="true">!</span><div><b>Request failed</b><small>{error}</small></div><button className="retry-button" onClick={() => setRefreshId((current) => current + 1)}>Refresh</button></div>}
 
-        {view === 'overview' && <>
+        {needsOnboarding && <OnboardingScreen getToken={getToken} onDone={() => setRefreshId((current) => current + 1)} />}
+
+        {!needsOnboarding && view === 'overview' && <>
           <section className="metrics-grid" aria-label="Payment metrics">
             <Metric title="PAYMENT VOLUME" value={loading ? '—' : money(paidVolume)} change="Successful total in loaded records" icon="↗" tone="gold" />
             <Metric title="SUCCESSFUL PAYMENTS" value={loading ? '—' : successful.length.toLocaleString('en-KE')} change="In the latest 200 visible records" icon="✓" tone="green" />
@@ -120,11 +127,13 @@ function AuthenticatedDashboard() {
           <section className="panel transaction-panel"><div className="panel-heading"><div><h2>Recent transactions</h2><p>Latest payment activity from your account</p></div><button className="text-action" onClick={() => setView('transactions')}>View records <span>→</span></button></div><TransactionTable payments={payments.slice(0, 6)} loading={loading} /></section>
           <section className="trust-row"><span className="lock" aria-hidden="true">◈</span><span>Payments verified with Safaricom before settlement</span><span className="trust-divider" aria-hidden="true">·</span><span>Roles enforced on the server</span>{!loading && !error && <span className="trust-status"><i /> Connected to Melyqra</span>}</section>
         </>}
-        {view === 'transactions' && <TransactionsView payments={payments} loading={loading} onRefresh={() => setRefreshId((current) => current + 1)} getToken={getToken} role={role} />}
-        {view === 'team' && <TeamView getToken={getToken} role={role} />}
-        {view === 'api-keys' && <ApiKeysView getToken={getToken} role={role} />}
-        {view === 'refunds' && <RefundsView getToken={getToken} role={role} payments={payments} />}
-        {view === 'settlements' && <SettlementsView getToken={getToken} role={role} />}
+        {view === 'transactions' && !needsOnboarding && <TransactionsView payments={payments} loading={loading} onRefresh={() => setRefreshId((current) => current + 1)} getToken={getToken} role={role} />}
+        {view === 'team' && !needsOnboarding && <TeamView getToken={getToken} role={role} />}
+        {view === 'api-keys' && !needsOnboarding && <ApiKeysView getToken={getToken} role={role} />}
+        {view === 'refunds' && !needsOnboarding && <RefundsView getToken={getToken} role={role} payments={payments} />}
+        {view === 'settlements' && !needsOnboarding && <SettlementsView getToken={getToken} role={role} />}
+        {view === 'webhooks' && !needsOnboarding && <WebhooksView getToken={getToken} role={role} />}
+        {view === 'settings' && !needsOnboarding && <SettingsView getToken={getToken} role={role} />}
         <footer className="page-footer"><span>© 2026 Melyqra</span><span>Independent payment infrastructure for Kenya</span></footer>
       </div>
     </main>
@@ -434,6 +443,185 @@ function SettlementsView({ getToken, role }: { getToken: TokenGetter; role: Merc
       <input className="field-input wide" placeholder="Notes (optional)" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} />
     </form>}
   </section>
+}
+
+function OnboardingScreen({ getToken, onDone }: { getToken: TokenGetter; onDone: () => void }) {
+  const [name, setName] = useState('')
+  const [webhookUrl, setWebhookUrl] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      await api.createMerchant(getToken, { name: name.trim(), webhook_url: webhookUrl.trim() || undefined })
+      onDone()
+    } catch (createError) {
+      setError(errorMessage(createError))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <section className="panel">
+    <div className="panel-heading"><div><h2>Create your merchant workspace</h2><p>You are signed in but not linked to a merchant yet. Registering makes you the owner.</p></div></div>
+    {error && <div className="notice error-notice" role="alert"><span>!</span><div><small>{error}</small></div></div>}
+    <form className="inline-form" onSubmit={(event) => void submit(event)}>
+      <div className="form-row">
+        <input className="field-input" placeholder="Business name" value={name} onChange={(event) => setName(event.target.value)} required minLength={2} maxLength={80} />
+        <input className="field-input" placeholder="Webhook URL (optional, https)" value={webhookUrl} onChange={(event) => setWebhookUrl(event.target.value)} />
+        <button className="primary-action" disabled={busy}>{busy ? 'Creating…' : 'Create workspace'}</button>
+      </div>
+      <small>A webhook signing secret is generated automatically; rotate it any time under Webhooks. Payments are disabled until provider credentials are configured.</small>
+    </form>
+  </section>
+}
+
+function WebhooksView({ getToken, role }: { getToken: TokenGetter; role: MerchantRole }) {
+  const manageable = can(role, 'webhooks:manage')
+  const [deliveries, setDeliveries] = useState<Awaited<ReturnType<typeof api.deliveries>> | null>(null)
+  const [url, setUrl] = useState('')
+  const [rotated, setRotated] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function load() {
+    setError('')
+    try {
+      if (manageable) {
+        const configData = await api.webhookConfig(getToken)
+        setUrl(configData.webhook_url ?? '')
+      }
+      setDeliveries(await api.deliveries(getToken))
+    } catch (loadError) { setError(errorMessage(loadError)) }
+  }
+  useEffect(() => { void load() }, [getToken])
+
+  async function saveUrl(event: React.FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try { await api.setWebhookConfig(getToken, url.trim()); await load() } catch (saveError) { setError(errorMessage(saveError)) } finally { setBusy(false) }
+  }
+
+  async function rotate() {
+    setBusy(true)
+    setError('')
+    try {
+      const result = await api.rotateWebhookSecret(getToken)
+      setRotated(result.secret)
+      await load()
+    } catch (rotateError) { setError(errorMessage(rotateError)) } finally { setBusy(false) }
+  }
+
+  return <section className="panel">
+    <div className="panel-heading"><div><h2>Webhooks</h2><p>Signed HMAC-SHA256 deliveries with automatic retries and backoff</p></div><button className="text-action" onClick={() => void load()}>Refresh <span>↻</span></button></div>
+    {error && <div className="notice error-notice" role="alert"><span>!</span><div><small>{error}</small></div></div>}
+    {rotated && <div className="notice info-notice" role="status"><span>⚿</span><div><b>Copy your new signing secret now — it will not be shown again</b><small><code className="key-reveal">{rotated}</code></small></div><button className="retry-button" onClick={() => setRotated('')}>Done</button></div>}
+    {manageable && <form className="inline-form" onSubmit={(event) => void saveUrl(event)}>
+      <h3>Delivery URL</h3>
+      <div className="form-row">
+        <input className="field-input wide" placeholder="https://your-server.example.com/melyqra/webhook" value={url} onChange={(event) => setUrl(event.target.value)} />
+        <button className="primary-action" disabled={busy}>{busy ? 'Saving…' : 'Save URL'}</button>
+        <button type="button" className="retry-button" onClick={() => void rotate()} disabled={busy}>Rotate signing secret</button>
+      </div>
+      <small>URL is validated for HTTPS and resolved with DNS-over-HTTPS at delivery time; private addresses are rejected (SSRF protection).</small>
+    </form>}
+    {deliveries && <div className="table-scroll">
+      <table><thead><tr><th scope="col">EVENT</th><th scope="col">PAYMENT</th><th scope="col">STATUS</th><th scope="col">ATTEMPTS</th><th scope="col">LAST CODE</th><th scope="col">UPDATED</th></tr></thead><tbody>
+        {deliveries.deliveries.map((row) => <tr key={row.id}>
+          <td>{row.event_type}</td>
+          <td><code>{row.payment_id ? row.payment_id.slice(0, 8) + '…' : '—'}</code></td>
+          <td><span className={`status-pill ${row.status === 'delivered' ? 'succeeded' : row.status === 'failed' ? 'failed' : 'pending'}`}>{row.status}</span></td>
+          <td>{row.attempts}/{row.max_attempts}</td>
+          <td>{row.last_status_code ?? row.last_error ?? '—'}</td>
+          <td>{formatDate(row.updated_at)}</td>
+        </tr>)}
+        {deliveries.deliveries.length === 0 && <tr><td colSpan={6}><div className="table-state">No webhook deliveries yet.</div></td></tr>}
+      </tbody></table>
+      <p className="subtitle">Pending {deliveries.summary.pending} · Delivered {deliveries.summary.delivered} · Failed {deliveries.summary.failed}</p>
+    </div>}
+  </section>
+}
+
+function SettingsView({ getToken, role }: { getToken: TokenGetter; role: MerchantRole }) {
+  const canManageDestinations = can(role, 'destinations:manage')
+  const canReadAudit = can(role, 'audit:read')
+  const [destinations, setDestinations] = useState<Awaited<ReturnType<typeof api.destinations>>['destinations']>([])
+  const [events, setEvents] = useState<Awaited<ReturnType<typeof api.audit>>['events']>([])
+  const [form, setForm] = useState({ type: 'paybill' as 'paybill' | 'buygoods', shortcode: '', passkey: '', account_reference: '' })
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function load() {
+    setError('')
+    try {
+      setDestinations((await api.destinations(getToken)).destinations)
+      if (canReadAudit) setEvents((await api.audit(getToken)).events)
+    } catch (loadError) { setError(errorMessage(loadError)) }
+  }
+  useEffect(() => { void load() }, [getToken])
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      await api.createDestination(getToken, {
+        type: form.type,
+        shortcode: form.shortcode,
+        passkey: form.passkey,
+        account_reference: form.account_reference.trim() || undefined,
+      })
+      setForm({ type: 'paybill', shortcode: '', passkey: '', account_reference: '' })
+      await load()
+    } catch (createError) { setError(errorMessage(createError)) } finally { setBusy(false) }
+  }
+
+  return <>
+    <section className="panel">
+      <div className="panel-heading"><div><h2>Destinations</h2><p>M-Pesa shortcodes that receive STK Push collections</p></div><button className="text-action" onClick={() => void load()}>Refresh <span>↻</span></button></div>
+      {error && <div className="notice error-notice" role="alert"><span>!</span><div><small>{error}</small></div></div>}
+      <div className="table-scroll"><table><thead><tr><th scope="col">ID</th><th scope="col">TYPE</th><th scope="col">SHORTCODE</th><th scope="col">STATUS</th><th scope="col">CREATED</th></tr></thead><tbody>
+        {destinations.map((destination) => <tr key={destination.id}>
+          <td><code>{destination.id.slice(0, 16)}…</code></td>
+          <td>{destination.type}</td>
+          <td>{destination.shortcode}</td>
+          <td><span className={`status-pill ${destination.status === 'active' ? 'succeeded' : 'pending'}`}>{destination.status}</span></td>
+          <td>{formatDate(destination.created_at)}</td>
+        </tr>)}
+        {destinations.length === 0 && <tr><td colSpan={5}><div className="table-state">No destinations configured.</div></td></tr>}
+      </tbody></table></div>
+      {canManageDestinations && <form className="inline-form" onSubmit={(event) => void submit(event)}>
+        <h3>Add a destination</h3>
+        <div className="form-row">
+          <select className="field-input" value={form.type} onChange={(event) => setForm({ ...form, type: event.target.value as 'paybill' | 'buygoods' })}>
+            <option value="paybill">Paybill</option>
+            <option value="buygoods">Buy Goods (Till)</option>
+          </select>
+          <input className="field-input" placeholder="Shortcode (digits)" value={form.shortcode} onChange={(event) => setForm({ ...form, shortcode: event.target.value })} required minLength={4} maxLength={12} pattern="[0-9]{4,12}" />
+          <input className="field-input" type="password" placeholder="Passkey" value={form.passkey} onChange={(event) => setForm({ ...form, passkey: event.target.value })} required minLength={6} maxLength={64} />
+          <input className="field-input" placeholder="Account reference (optional)" value={form.account_reference} onChange={(event) => setForm({ ...form, account_reference: event.target.value })} maxLength={12} />
+          <button className="primary-action" disabled={busy}>{busy ? 'Adding…' : 'Add'}</button>
+        </div>
+        <small>The passkey is encrypted with an envelope key before storage and never displayed again.</small>
+      </form>}
+    </section>
+    {canReadAudit && <section className="panel">
+      <div className="panel-heading"><div><h2>Audit trail</h2><p>Append-only record of privileged actions</p></div><button className="text-action" onClick={() => void load()}>Refresh <span>↻</span></button></div>
+      <div className="table-scroll"><table><thead><tr><th scope="col">ACTION</th><th scope="col">ACTOR</th><th scope="col">DETAIL</th><th scope="col">WHEN</th></tr></thead><tbody>
+        {events.map((event) => <tr key={event.id}>
+          <td>{event.action}</td>
+          <td><code>{event.actor.slice(0, 16)}…</code></td>
+          <td><small>{JSON.stringify(event.detail).slice(0, 80)}</small></td>
+          <td>{formatDate(event.created_at)}</td>
+        </tr>)}
+        {events.length === 0 && <tr><td colSpan={4}><div className="table-state">No audit events yet.</div></td></tr>}
+      </tbody></table></div>
+    </section>}
+  </>
 }
 
 function Metric({ title, value, change, icon, tone }: { title: string; value: string; change: string; icon: string; tone: string }) {

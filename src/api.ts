@@ -122,6 +122,51 @@ export interface SettlementRow {
   notes: string | null
 }
 
+export interface Destination {
+  id: string
+  type: 'paybill' | 'buygoods'
+  shortcode: string
+  account_reference: string | null
+  status: string
+  c2b_registered_at: string | null
+  created_at: string
+}
+
+export interface AuditEvent {
+  id: number
+  actor: string
+  action: string
+  target: string | null
+  detail: Record<string, unknown>
+  created_at: string
+}
+
+export interface DeliveryRow {
+  id: string
+  payment_id: string | null
+  event_id: string
+  event_type: string
+  url: string
+  status: string
+  attempts: number
+  max_attempts: number
+  next_attempt_at: string
+  last_status_code: number | null
+  last_error: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface ApiLogRow {
+  id: string
+  api_key_id: string | null
+  endpoint: string
+  method: string
+  status_code: number
+  latency_ms: number | null
+  created_at: string
+}
+
 export interface IntentResult { id: string; status: string; created_at: string; replayed: boolean }
 
 export const api = {
@@ -154,6 +199,20 @@ export const api = {
   settlements: (getToken: () => Promise<string | null>) => call<{ settlements: SettlementRow[] }>(getToken, 'settlements'),
   reconcileSettlement: (getToken: () => Promise<string | null>, payload: { reference: string; amount: number; payment_ids: string[]; notes?: string }) =>
     call<{ settlement_id: string; matched_payments: number }>(getToken, 'settlements/reconcile', jsonBody(payload)),
+  createMerchant: (getToken: () => Promise<string | null>, payload: { name: string; webhook_url?: string }) =>
+    call<{ merchant_id: string; role: string }>(getToken, 'merchant-admin/merchant', jsonBody(payload)),
+  destinations: (getToken: () => Promise<string | null>) => call<{ destinations: Destination[] }>(getToken, 'merchant-admin/destinations'),
+  createDestination: (getToken: () => Promise<string | null>, payload: { type: 'paybill' | 'buygoods'; shortcode: string; passkey: string; account_reference?: string }) =>
+    call<{ id: string }>(getToken, 'merchant-admin/destinations', jsonBody(payload)),
+  audit: (getToken: () => Promise<string | null>) => call<{ events: AuditEvent[] }>(getToken, 'merchant-admin/audit'),
+  webhookConfig: (getToken: () => Promise<string | null>) => call<{ webhook_url: string | null; updated_at: string }>(getToken, 'webhooks/config'),
+  setWebhookConfig: (getToken: () => Promise<string | null>, webhook_url: string) =>
+    call<{ ok: boolean }>(getToken, 'webhooks/config', { method: 'PUT', body: JSON.stringify({ webhook_url }) }),
+  rotateWebhookSecret: (getToken: () => Promise<string | null>) =>
+    call<{ secret: string; note: string }>(getToken, 'webhooks/rotate-secret', { method: 'POST', body: JSON.stringify({}) }),
+  deliveries: (getToken: () => Promise<string | null>) =>
+    call<{ deliveries: DeliveryRow[]; summary: { pending: number; delivered: number; failed: number } }>(getToken, 'webhooks/deliveries'),
+  apiLogs: (getToken: () => Promise<string | null>) => call<{ logs: ApiLogRow[] }>(getToken, 'api-keys/logs'),
 }
 
 export type TokenGetter = () => Promise<string | null>

@@ -95,7 +95,7 @@ export async function resolveMembership(db, clerkUserId) {
   return data
 }
 
-export async function resolveContext(request, { db, clerkDomain, requirePermission: required } = {}) {
+export async function resolveContext(request, { db, clerkDomain, requirePermission: required, allowNoMembership = false } = {}) {
   const authHeader = request.headers.get('authorization') ?? ''
   const match = /^Bearer (.+)$/.exec(authHeader)
   if (!match) throw new ContextError(401, 'unauthorized')
@@ -109,13 +109,26 @@ export async function resolveContext(request, { db, clerkDomain, requirePermissi
   const clerkUserId = claims.sub
   if (!clerkUserId) throw new ContextError(401, 'invalid_token')
   const membership = await resolveMembership(db, clerkUserId)
-  if (!membership || !isMerchantRole(membership.role)) throw new ContextError(403, 'no_membership')
+  if (!membership || !isMerchantRole(membership.role)) {
+    if (allowNoMembership) {
+      return {
+        clerkUserId,
+        merchantId: null,
+        role: null,
+        email: claims.email ?? null,
+        hasMembership: false,
+        can: () => false,
+      }
+    }
+    throw new ContextError(403, 'no_membership')
+  }
   if (required) assertPermission(membership.role, required)
   return {
     clerkUserId,
     merchantId: membership.merchant_id,
     role: membership.role,
     email: membership.email,
+    hasMembership: true,
     can: (permission) => can(membership.role, permission),
   }
 }
@@ -159,7 +172,14 @@ export async function readBoundedJson(request, maxBytes = MAX_BODY_BYTES) {
 }
 
 // Wrap a handler with Clerk auth + optional permission gate + CORS preflight.
-export function withClerkAuth(handler, { requirePermission: required, clerkDomain } = {}) {
+/**
+ * @typedef {Object} ClerkAuthOptions
+ * @property {string} [requirePermission] permission required before the handler runs
+ * @property {boolean} [allowNoMembership] let requests through without a merchant membership (onboarding)
+ * @property {string} [clerkDomain] Clerk domain override; defaults to the CLERK_DOMAIN env var
+ */
+/** @param {(request: Request, ctx: any) => any} handler @param {{ requirePermission?: string, allowNoMembership?: boolean, clerkDomain?: string }} [options] */
+export function withClerkAuth(handler, { requirePermission: required, allowNoMembership = false, clerkDomain } = {}) {
   return async function (request, ctx) {
     const allowedOrigins = (Deno.env.get('API_ALLOWED_ORIGINS') ?? '').split(',').map((s) => s.trim()).filter(Boolean)
     const origin = request.headers.get('origin')
@@ -179,7 +199,7 @@ export function withClerkAuth(handler, { requirePermission: required, clerkDomai
     const db = ctx?.db
     if (!db) return jsonResponse(500, { error: 'server_unavailable' }, origin, allowedOrigins)
     try {
-      const context = await resolveContext(request, { db, clerkDomain: clerkDomain ?? Deno.env.get('CLERK_DOMAIN'), requirePermission: required })
+      const context = await resolveContext(request, { db, clerkDomain: clerkDomain ?? Deno.env.get('CLERK_DOMAIN'), requirePermission: required, allowNoMembership })
       return await handler(request, { ...ctx, context, origin, allowedOrigins })
     } catch (error) {
       if (error instanceof ContextError) return jsonResponse(error.status, { error: error.code }, origin, allowedOrigins)

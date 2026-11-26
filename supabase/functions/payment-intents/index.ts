@@ -48,6 +48,16 @@ const handler = createPaymentIntentHandler({
   async markApiKeyUsed(id: string) {
     await db.from('api_keys').update({ last_used_at: new Date().toISOString() }).eq('id', id)
   },
+  async logApiRequest(entry: Record<string, unknown>) {
+    await db.from('api_request_logs').insert({
+      merchant_id: entry.merchant_id,
+      api_key_id: entry.api_key_id,
+      endpoint: entry.endpoint,
+      method: entry.method,
+      status_code: entry.status_code,
+      latency_ms: entry.latency_ms,
+    })
+  },
 })
 
 Deno.serve(handler)

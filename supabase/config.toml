@@ -45,6 +45,14 @@ verify_jwt = false
 # Clerk-authenticated dashboard endpoint (payment list + event history).
 verify_jwt = false
 
+[functions.merchant-admin]
+# Clerk-authenticated dashboard endpoint (onboarding, destinations, audit).
+verify_jwt = false
+
+[functions.webhooks]
+# Clerk-authenticated dashboard endpoint (webhook config + delivery monitor).
+verify_jwt = false
+
 [functions.reports-export]
 # Clerk-authenticated dashboard endpoint (bounded CSV export).
 verify_jwt = false

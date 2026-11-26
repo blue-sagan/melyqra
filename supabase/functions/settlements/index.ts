@@ -11,7 +11,15 @@ const db = createClient(supabaseUrl, backendSecretKey, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 })
 
-async function handle(request: Request, ctx: { context: { merchantId: string; can: (p: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
+async function auditLog(merchantId: string, actor: string, action: string, detail: Record<string, unknown> = {}) {
+  try {
+    await db.rpc('append_audit_log', { p_merchant_id: merchantId, p_actor: actor, p_action: action, p_detail: detail })
+  } catch {
+    // Audit is best-effort on the request path.
+  }
+}
+
+async function handle(request: Request, ctx: { context: { merchantId: string; clerkUserId: string; can: (p: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
   const { context, origin, allowedOrigins } = ctx
   const url = new URL(request.url)
   const parts = url.pathname.replace(/^\/+|\/+$/g, '').split('/')
@@ -44,6 +52,7 @@ async function handle(request: Request, ctx: { context: { merchantId: string; ca
       p_notes: typeof b?.notes === 'string' ? b.notes.slice(0, 500) : null,
     })
     if (error) return jsonResponse(503, { error: 'reconcile_failed' }, origin, allowedOrigins)
+    await auditLog(context.merchantId, context.clerkUserId, 'settlement.reconciled', { reference: b.reference, amount, payment_ids: paymentIds })
     return jsonResponse(201, data, origin, allowedOrigins)
   }
 

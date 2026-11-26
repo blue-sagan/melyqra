@@ -11,6 +11,14 @@ const db = createClient(supabaseUrl, backendSecretKey, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 })
 
+async function auditLog(merchantId: string, actor: string, action: string, detail: Record<string, unknown> = {}) {
+  try {
+    await db.rpc('append_audit_log', { p_merchant_id: merchantId, p_actor: actor, p_action: action, p_detail: detail })
+  } catch {
+    // Audit is best-effort on the request path.
+  }
+}
+
 async function handle(request: Request, ctx: { context: { merchantId: string; clerkUserId: string; can: (p: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
   const { context, origin, allowedOrigins } = ctx
   const url = new URL(request.url)
@@ -43,6 +51,7 @@ async function handle(request: Request, ctx: { context: { merchantId: string; cl
       p_requested_by: context.clerkUserId,
     })
     if (error) return jsonResponse(503, { error: 'refund_request_failed' }, origin, allowedOrigins)
+    await auditLog(context.merchantId, context.clerkUserId, 'refund.requested', { payment_id: b.payment_id, amount })
     return jsonResponse(201, data, origin, allowedOrigins)
   }
 
@@ -50,6 +59,7 @@ async function handle(request: Request, ctx: { context: { merchantId: string; cl
     if (!context.can('refunds:approve')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
     const { data, error } = await db.rpc('approve_refund', { p_merchant_id: context.merchantId, p_refund_id: parts[2], p_approved_by: context.clerkUserId })
     if (error) return jsonResponse(503, { error: 'refund_approve_failed' }, origin, allowedOrigins)
+    await auditLog(context.merchantId, context.clerkUserId, 'refund.approved', { refund_id: parts[2] })
     return jsonResponse(200, data, origin, allowedOrigins)
   }
 
@@ -61,6 +71,7 @@ async function handle(request: Request, ctx: { context: { merchantId: string; cl
     // marks the reversal completed with a synthetic provider reference.
     const { data, error } = await db.rpc('finalize_refund', { p_merchant_id: context.merchantId, p_refund_id: parts[2], p_provider_reference: 'SANDBOX-REVERSAL', p_status: 'completed' })
     if (error) return jsonResponse(503, { error: 'refund_finalize_failed' }, origin, allowedOrigins)
+    await auditLog(context.merchantId, context.clerkUserId, 'refund.executed', { refund_id: parts[2] })
     return jsonResponse(200, data, origin, allowedOrigins)
   }
 

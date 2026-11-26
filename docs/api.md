@@ -162,7 +162,7 @@ arrives from Melyqra (it implies Safaricom verification already happened).
 
 The merchant dashboard consumes sibling Edge Functions (`payments`,
 `merchant-members`, `api-keys`, `refunds`, `settlements`, `reports-export`,
-`create-payment-intent`) authenticated by the signed-in user's Clerk session
+`create-payment-intent`, `merchant-admin`, `webhooks`) authenticated by the signed-in user's Clerk session
 JWT. Roles — Owner, Admin, Developer, Finance, Operations, Analyst — are
 enforced server-side on every call; the UI only mirrors the matrix. Notable
 rules:
@@ -170,3 +170,18 @@ rules:
 - Refund requester cannot approve their own refund (segregation of duties).
 - Only Owner/Admin can create **live** API keys; Developer may create test keys.
 - CSV exports are limited to a 31-day window and 5,000 rows per request.
+- First sign-in with no membership returns `403 no_membership`; the dashboard
+  then offers onboarding (`POST merchant-admin/merchant`), which creates the
+  merchant with the caller as Owner and a freshly generated, envelope-encrypted
+  webhook signing secret.
+- Destinations (`merchant-admin/destinations`): `type` is `paybill` or
+  `buygoods`, `shortcode` 4–12 digits, passkey 6–64 chars (encrypted at rest,
+  never returned). Duplicate `(type, shortcode)` returns `409 destination_exists`.
+- Webhook URL changes (`PUT webhooks/config`) are validated for HTTPS and the
+  host is resolved via DNS-over-HTTPS; private/loopback/link-local targets are
+  rejected. `POST webhooks/rotate-secret` returns the new 64-hex secret exactly
+  once — store it immediately.
+- Every privileged mutation writes an append-only audit event
+  (`merchant-admin/audit`, Owner/Admin). Merchant-API calls are recorded in
+  `api_request_logs` (endpoint, status, latency — never request bodies or phone
+  numbers), viewable via `GET api-keys/logs`.

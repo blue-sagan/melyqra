@@ -11,6 +11,14 @@ const db = createClient(supabaseUrl, backendSecretKey, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 })
 
+async function auditLog(merchantId: string, actor: string, action: string, detail: Record<string, unknown> = {}) {
+  try {
+    await db.rpc('append_audit_log', { p_merchant_id: merchantId, p_actor: actor, p_action: action, p_detail: detail })
+  } catch {
+    // Audit is best-effort on the request path.
+  }
+}
+
 const VALID_SCOPES = ['payments:read', 'payments:write', 'refunds:request', 'webhooks:manage']
 
 async function handle(request: Request, ctx: { context: { merchantId: string; clerkUserId: string; can: (p: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
@@ -27,6 +35,19 @@ async function handle(request: Request, ctx: { context: { merchantId: string; cl
       .order('created_at', { ascending: false })
     if (error) return jsonResponse(503, { error: 'keys_unavailable' }, origin, allowedOrigins)
     return jsonResponse(200, { keys: data }, origin, allowedOrigins)
+  }
+
+  // API request logs (write-once rows produced by the payment-intents API).
+  if (request.method === 'GET' && parts[1] === 'logs') {
+    if (!context.can('api_keys:manage') && !context.can('api_keys:manage_test')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
+    const { data, error } = await db
+      .from('api_request_logs')
+      .select('id, api_key_id, endpoint, method, status_code, latency_ms, created_at')
+      .eq('merchant_id', context.merchantId)
+      .order('created_at', { ascending: false })
+      .limit(100)
+    if (error) return jsonResponse(503, { error: 'logs_unavailable' }, origin, allowedOrigins)
+    return jsonResponse(200, { logs: data }, origin, allowedOrigins)
   }
 
   if (request.method === 'POST' && parts[1] === 'keys' && parts[2] === 'create') {
@@ -49,6 +70,8 @@ async function handle(request: Request, ctx: { context: { merchantId: string; cl
       p_rate_limit_per_minute: rateLimit,
     })
     if (error) return jsonResponse(503, { error: 'key_creation_failed' }, origin, allowedOrigins)
+    const created = data as { id: string; environment: string }
+    await auditLog(context.merchantId, context.clerkUserId, 'api_key.created', { key_id: created.id, environment: created.environment, scopes: b.scopes })
     return jsonResponse(201, data, origin, allowedOrigins)
   }
 
@@ -56,6 +79,7 @@ async function handle(request: Request, ctx: { context: { merchantId: string; cl
     if (!context.can('api_keys:manage') && !context.can('api_keys:manage_test')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
     const { data, error } = await db.rpc('revoke_api_key', { p_merchant_id: context.merchantId, p_key_id: parts[2], p_revoked_by: context.clerkUserId })
     if (error) return jsonResponse(503, { error: 'revoke_failed' }, origin, allowedOrigins)
+    await auditLog(context.merchantId, context.clerkUserId, 'api_key.revoked', { key_id: parts[2] })
     return jsonResponse(200, data, origin, allowedOrigins)
   }
 
