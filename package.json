@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test": "node --test src/*.test.mjs"
+    "test": "node --test src/*.test.mjs",
+    "check:edge": "npx --yes deno@2.9.6 check --config supabase/functions/deno.json supabase/functions/payment-intents/index.ts supabase/functions/daraja-dispatch/index.ts"
   },
   "dependencies": {
     "@clerk/react": "6.19.7",

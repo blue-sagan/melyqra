@@ -27,7 +27,7 @@ The project already has `merchants`, `payments`, `payment_events`, `settlements`
 
 Before enabling Clerk-backed data access, resolve the identity mapping with a migration plan. The existing `admin_users.id` is a UUID foreign key to Supabase `auth.users`, while Clerk’s default subject is a Clerk user ID. Do not cast Clerk IDs to UUID or use service-role credentials in the browser to work around this mismatch. The `merchant_id` claim must come from trusted server-side membership/authorization data and must agree with the internal user mapping.
 
-The current database has no deployed Supabase Edge Functions. Payment creation, callbacks, secret handling, state transitions, and webhook delivery must be implemented in a trusted backend before any write or payment operation is exposed.
+The current database has no deployed Supabase Edge Functions. Local payment-intent and Daraja-dispatch source is under development, but its migration and callback path are not verified; do not expose it until these are tested in staging.
 
 ## Supabase audit snapshot
 
@@ -42,12 +42,13 @@ The current database has no deployed Supabase Edge Functions. Payment creation, 
 ## Feature state
 
 - **Implemented:** typed Supabase connection layer, Clerk token forwarding, responsive overview and transaction list; payment input validation and payment state transition primitives with automated unit tests.
+- **Local only / not deployed:** API-key-authenticated payment-intent and Daraja dispatch Edge Functions, sandbox adapter, and transactional outbox migration draft. They have not been integrated with verified callbacks or staged database migrations. Runtime flags remain disabled; no real payments are initiated.
 - **Planned / awaiting Clerk configuration:** authenticated tenant data access and identity mapping.
 - **Planned / awaiting approved provider credentials and backend:** Daraja STK Push, callback verification, payment API, API keys, webhooks, refunds, settlements, and all other privileged operations.
 
 ## Local payment-core checks
 
-Run `npm test` to exercise Kenyan phone normalization, safe KES request validation, payment state transition rules, SHA-256/fixed-length digest comparison, and canonical request serialization. These are pure logic checks; they do not contact Daraja or write to Supabase.
+Run `npm test` to exercise Kenyan phone normalization, safe KES request validation, payment state transition rules, API key generation/digest comparison, and payment-intent request authentication. These checks use mocked database dependencies; they do not contact Daraja or write to Supabase. With Deno installed, `npm run check:edge` type-checks the Edge Function.
 
 See [security and launch gates](docs/security-and-launch.md) for verified status, the target authorization matrix, and regulatory/production blockers.
 

@@ -8,8 +8,8 @@ This is an engineering readiness record, not a legal opinion or a declaration th
 - Database: existing Melyqra Supabase project; RLS enabled on observed public tables. Nine merchant-facing read policies target `authenticated`; helper functions use an empty `search_path`.
 - Security Advisor: no warning-level finding in the latest scan; three informational RLS/no-policy findings are for backend-only `audit_logs`, `auth_nonces`, and `schema_migrations`.
 - Performance Advisor: four informational unindexed-foreign-key findings were observed. A local, unapplied migration adds the four covering indexes. Validate it in staging before using it in production.
-- Payment core: pure validation and status-transition helpers have tests, but are not wired to a payment API or database.
-- Edge Functions: none deployed. No M-Pesa calls, callbacks, webhook delivery, refunds, or settlements are operational.
+- Payment core: validation, API-key, provider-dispatch, encryption, and timeout/idempotency paths have unit tests. They are not wired to a deployed API, database migration, or verified callbacks.
+- Edge Functions: `payment-intents` and `daraja-dispatch` source, a sandbox Daraja adapter, and AES-GCM key-ID passkey encryption exist locally. The transactional RPC/outbox migration is unverified in a database; no function is deployed. No real M-Pesa calls, callbacks, webhook delivery, refunds, or settlements are operational.
 - Identity: Clerk production credentials are unavailable. Do not accept a Clerk-provided `merchant_id` claim until the trusted membership mapping has been designed, configured, and verified. The current `admin_users.id` references Supabase `auth.users`, while Clerk subjects are not UUIDs.
 - Hosting: Netlify site exists without a published deploy. The project is private on GitHub; local `main` is synchronized.
 
@@ -39,7 +39,7 @@ This matrix is a target design, not an implemented permission system. Enforce it
 
 - Configure Clerk's supported Supabase third-party integration and trusted server-side user-to-merchant mapping. Add tests for revoked/expired sessions, cross-tenant reads, and role escalation.
 - Establish an isolated Supabase staging branch/environment and verify schema migration drift before applying any additional DDL. Do not copy production personal data into staging.
-- Add a transactional idempotent payment-intent RPC and service-only grants. Add a provider adapter with environment separation and secrets supplied only to the backend.
+- Validate the local transactional idempotent payment-intent RPC/outbox migration and provider dispatcher in staging, with secrets supplied only to the backend.
 - Implement Daraja sandbox OAuth, STK push, callback correlation, server-to-server status verification, timeouts, retries, replay protection, and redaction. Test duplicate, delayed, malformed, and out-of-order callbacks.
 - Add merchant API key lifecycle, hash-only storage, scoped permissions, rate limiting, webhook outbox and SSRF defenses.
 - Run security, dependency, RLS, abuse, integration, and accessibility checks; review logs and incident response.
@@ -54,4 +54,4 @@ This matrix is a target design, not an implemented permission system. Enforce it
 
 ## Completion estimate
 
-Engineering progress is currently approximately **8%** against the requested public payment platform. That estimate counts the responsive read-only dashboard, connection/configuration scaffolding, one live database hardening migration, and a small tested payment-core foundation. It does not count any planned feature as delivered. The product cannot currently sign merchants in, initiate payments, or be reached at a deployed URL.
+Engineering progress is currently approximately **14%** against the requested public payment platform. That estimate counts the responsive read-only dashboard, connection/configuration scaffolding, one live database hardening migration, tested payment primitives, and local-only intent/dispatch/adapter code plus an outbox migration draft. It does not count any un-deployed backend or planned feature as delivered. The product cannot currently sign merchants in, initiate payments, or be reached at a deployed URL.

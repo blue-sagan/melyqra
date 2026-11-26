@@ -1,0 +1,7 @@
+[functions.payment-intents]
+# The endpoint validates the merchant API key itself; Supabase's user JWT gate is not applicable.
+verify_jwt = false
+
+[functions.daraja-dispatch]
+# The function validates a separate high-entropy worker secret itself.
+verify_jwt = false

@@ -10,7 +10,9 @@ const ALLOWED_TRANSITIONS = Object.freeze({
 
 export function normalizeKenyanPhone(value) {
   if (typeof value !== 'string') throw new TypeError('Phone number must be a string')
-  const digits = value.trim().replace(/[\s()+-]/g, '')
+  const raw = value.trim()
+  if (!/^\+?(?:254|0|[17])[\d\s()-]*$/.test(raw)) throw new RangeError('Phone number must be a valid Kenyan mobile number')
+  const digits = raw.replace(/[\s()+-]/g, '')
   const normalized = digits.startsWith('0') ? `254${digits.slice(1)}` : digits.startsWith('7') || digits.startsWith('1') ? `254${digits}` : digits
   if (!/^254[71]\d{8}$/.test(normalized)) throw new RangeError('Phone number must be a valid Kenyan mobile number')
   return normalized
@@ -41,6 +43,16 @@ export function constantTimeEqualBytes(a, b) {
 export async function sha256Bytes(value) {
   if (typeof value !== 'string') throw new TypeError('Value must be a string')
   return new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)))
+}
+
+export async function generateMerchantApiKey(environment = 'test') {
+  if (!['test', 'live'].includes(environment)) throw new RangeError('Environment must be test or live')
+  const random = crypto.getRandomValues(new Uint8Array(32))
+  const opaque = btoa(String.fromCharCode(...random)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+  const token = `mly_${environment}_${opaque}`
+  const prefix = token.slice(0, 16)
+  const keyHash = [...await sha256Bytes(token)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+  return Object.freeze({ token, prefix, keyHash })
 }
 
 export function canonicalRequestHash(request) {
