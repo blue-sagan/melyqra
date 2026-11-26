@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { assertPaymentTransition, canonicalRequestHash, normalizeKenyanPhone, timingSafeEqual, validatePaymentRequest } from './payment-core.mjs'
+import { assertPaymentTransition, canonicalRequestHash, constantTimeEqualBytes, normalizeKenyanPhone, sha256Bytes, validatePaymentRequest } from './payment-core.mjs'
 
 test('normalizes Kenyan mobile numbers without accepting invalid country codes', () => {
   assert.equal(normalizeKenyanPhone('0712 345 678'), '254712345678')
@@ -21,10 +21,10 @@ test('allows only monotonic provider payment transitions', () => {
   for (const [current, next] of [['succeeded', 'failed'], ['failed', 'succeeded'], ['created', 'reversed']]) assert.throws(() => assertPaymentTransition(current, next), RangeError)
 })
 
-test('compares API token candidates without early exit and canonicalizes idempotency input', () => {
-  assert.equal(timingSafeEqual('mly_test_secret', 'mly_test_secret'), true)
-  assert.equal(timingSafeEqual('mly_test_secret', 'mly_test_secreu'), false)
-  assert.equal(timingSafeEqual('a', 'longer'), false)
+test('hashes secrets before fixed-length byte comparison and canonicalizes idempotency input', async () => {
+  assert.equal(constantTimeEqualBytes(await sha256Bytes('mly_test_secret'), await sha256Bytes('mly_test_secret')), true)
+  assert.equal(constantTimeEqualBytes(await sha256Bytes('mly_test_secret'), await sha256Bytes('mly_test_secreu')), false)
+  assert.equal(constantTimeEqualBytes(new Uint8Array([1]), new Uint8Array([1, 0])), false)
   const a = validatePaymentRequest({ amount: 100, phone: '0712345678' })
   const b = validatePaymentRequest({ amount: 100, phone: '254712345678', reference: null, description: null })
   assert.equal(canonicalRequestHash(a), canonicalRequestHash(b))

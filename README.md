@@ -46,7 +46,7 @@ The current database has no deployed Supabase Edge Functions. Payment creation, 
 
 ## Local payment-core checks
 
-Run `npm test` to exercise Kenyan phone normalization, safe KES request validation, payment state transition rules, timing-safe token comparison, and canonical request serialization. These are pure logic checks; they do not contact Daraja or write to Supabase.
+Run `npm test` to exercise Kenyan phone normalization, safe KES request validation, payment state transition rules, SHA-256/fixed-length digest comparison, and canonical request serialization. These are pure logic checks; they do not contact Daraja or write to Supabase.
 
 ## References
 

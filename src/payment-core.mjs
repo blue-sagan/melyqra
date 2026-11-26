@@ -31,12 +31,16 @@ export function assertPaymentTransition(current, next) {
   return true
 }
 
-export function timingSafeEqual(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string') return false
-  let difference = a.length ^ b.length
-  const length = Math.max(a.length, b.length)
-  for (let i = 0; i < length; i += 1) difference |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0)
+export function constantTimeEqualBytes(a, b) {
+  if (!(a instanceof Uint8Array) || !(b instanceof Uint8Array) || a.length !== b.length) return false
+  let difference = 0
+  for (let i = 0; i < a.length; i += 1) difference |= a[i] ^ b[i]
   return difference === 0
+}
+
+export async function sha256Bytes(value) {
+  if (typeof value !== 'string') throw new TypeError('Value must be a string')
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)))
 }
 
 export function canonicalRequestHash(request) {
