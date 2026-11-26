@@ -35,6 +35,7 @@ The current database has no deployed Supabase Edge Functions. Payment creation, 
 - Existing public tables had RLS enabled; the merchant-facing policies currently provide scoped reads.
 - Applied migration `20261126132938_harden_merchant_rls_and_function_paths`: all nine client-facing read policies now target `authenticated`, and `public.current_merchant_id()` execution is unavailable to `anon`/`PUBLIC`. `current_merchant_id`, `payment_events_immutable`, and `set_updated_at` now use an empty `search_path`.
 - Supabase Security Advisor now reports only three informational notices for RLS-enabled backend tables without client policies (`audit_logs`, `auth_nonces`, `schema_migrations`). These remain deny-by-default.
+- Supabase Performance Advisor reported four unindexed foreign keys. A follow-up index migration is tracked locally but not applied; validate it in staging first.
 - The existing schema predates the migration history available to this checkout; the new hardening migration is tracked locally at `supabase/migrations/20261126132938_harden_merchant_rls_and_function_paths.sql`.
 - No Edge Functions were deployed during this milestone.
 
@@ -47,6 +48,8 @@ The current database has no deployed Supabase Edge Functions. Payment creation, 
 ## Local payment-core checks
 
 Run `npm test` to exercise Kenyan phone normalization, safe KES request validation, payment state transition rules, SHA-256/fixed-length digest comparison, and canonical request serialization. These are pure logic checks; they do not contact Daraja or write to Supabase.
+
+See [security and launch gates](docs/security-and-launch.md) for verified status, the target authorization matrix, and regulatory/production blockers.
 
 ## References
 
