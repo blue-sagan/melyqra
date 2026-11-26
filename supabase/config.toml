@@ -45,6 +45,10 @@ verify_jwt = false
 # Clerk-authenticated dashboard endpoint (payment list + event history).
 verify_jwt = false
 
+[functions.reports-export]
+# Clerk-authenticated dashboard endpoint (bounded CSV export).
+verify_jwt = false
+
 [functions.health]
 # Public liveness probe; returns no sensitive data.
 verify_jwt = false

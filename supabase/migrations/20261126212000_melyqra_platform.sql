@@ -61,6 +61,17 @@ create trigger merchant_memberships_set_updated_at
 -- ---------------------------------------------------------------------------
 -- 2. Payment hardening
 -- ---------------------------------------------------------------------------
+-- Append-only guard for payment_events (UPDATE trigger pre-exists in the
+-- target database; DELETE guard added here). Idempotent on re-apply.
+drop trigger if exists payment_events_no_update on public.payment_events;
+create trigger payment_events_no_update
+  before update on public.payment_events
+  for each row execute function public.payment_events_immutable();
+drop trigger if exists payment_events_no_delete on public.payment_events;
+create trigger payment_events_no_delete
+  before delete on public.payment_events
+  for each row execute function public.payment_events_immutable();
+
 alter table public.payments
   add column if not exists provider text not null default 'daraja'
     check (provider = 'daraja');

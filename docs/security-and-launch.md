@@ -4,14 +4,15 @@ This is an engineering readiness record, not a legal opinion or a declaration th
 
 ## Current verified state
 
-- Merchant portal: read-only overview and transaction table.
-- Database: existing Melyqra Supabase project; RLS enabled on observed public tables. Nine merchant-facing read policies target `authenticated`; helper functions use an empty `search_path`.
-- Security Advisor: no warning-level finding in the latest scan; three informational RLS/no-policy findings are for backend-only `audit_logs`, `auth_nonces`, and `schema_migrations`.
-- Performance Advisor: four informational unindexed-foreign-key findings were observed. A local, unapplied migration adds the four covering indexes. Validate it in staging before using it in production.
-- Payment core: validation, API-key, provider-dispatch, encryption, and timeout/idempotency paths have unit tests. They are not wired to a deployed API, database migration, or verified callbacks.
-- Edge Functions: `payment-intents` and `daraja-dispatch` source, a sandbox Daraja adapter, and AES-GCM key-ID passkey encryption exist locally. The transactional RPC/outbox migration is unverified in a database; no function is deployed. No real M-Pesa calls, callbacks, webhook delivery, refunds, or settlements are operational.
-- Identity: Clerk production credentials are unavailable. Do not accept a Clerk-provided `merchant_id` claim until the trusted membership mapping has been designed, configured, and verified. The current `admin_users.id` references Supabase `auth.users`, while Clerk subjects are not UUIDs.
-- Hosting: Netlify site exists without a published deploy. The project is private on GitHub; local `main` is synchronized.
+- Merchant portal: full Clerk-authenticated workspace over Edge Functions — transactions with immutable event history, team management, API keys, refunds (request → approve → execute), settlements/reconciliation, bounded CSV exports. Roles Owner/Admin/Developer/Finance/Operations/Analyst enforced server-side (shared matrix in `supabase/functions/_shared/merchant-permissions.mjs`); the UI only mirrors it.
+- Database: migration `20261126212000_melyqra_platform.sql` fully applied to the production ref and re-applicable (redundant constraints removed, triggers guarded with drop-if-exists). Merchant memberships, callback receipts, refunds, API-key lifecycle, provider-job outbox, and ~30 service_role-only RPCs are live.
+- End-to-end DB flow validated on the production ref inside a rolled-back transaction: payment intent → STK push job → verified callback outcome → signed webhook enqueue → refund with approvals → settlement reconciliation.
+- Tenant-isolation and immutability suite `supabase/tests/db-isolation.test.sql` passes (9/9) on the production ref: cross-merchant destination/refund/key-revoke blocked, role escalation blocked, `payment_events` append-only (UPDATE + DELETE triggers), per-merchant idempotency scoping verified.
+- Two silent DB bugs were found by the suite and fixed on the ref and on disk: `create_api_key` (undeclared variable; base64 line-wrap broke the `mly_<env>_<base64url>` format) and `check_api_rate_limit` (window math pushed window_start to 1970 so the cleanup deleted every row — rate limiting was a no-op; now verified `true,true,false,false` at limit 2).
+- Edge Functions: twelve local entrypoints type-checked (`npm run check:edge`): public payment-intent API, Clerk-authed dashboard endpoints, Daraja callback/requery/dispatch workers, signed webhook delivery worker, health probe. None deployed; runtime flags off; no real M-Pesa traffic.
+- Dependency scan: `npm audit --omit=dev` reports 0 vulnerabilities (2026-11-26).
+- Identity: Clerk production credentials unavailable. The dashboard resolves membership via `merchant_memberships` keyed by the Clerk `sub` (never a client-supplied `merchant_id`); the RLS `merchant_id`-claim path remains reserved for future direct reads.
+- Hosting: Netlify site exists without a published deploy; the dashboard builds cleanly (`npm run build`).
 
 ## Trust boundaries
 
@@ -33,7 +34,7 @@ This is an engineering readiness record, not a legal opinion or a declaration th
 | Manage team membership | yes | delegated | no | no | no | no | no |
 | Platform-wide administration | no | no | no | no | no | no | explicit separate privileged role |
 
-This matrix is a target design, not an implemented permission system. Enforce it server-side and in database policies; the UI must not be the permission boundary.
+This matrix is now implemented server-side in `supabase/functions/_shared/merchant-permissions.mjs` and enforced on every dashboard Edge Function call; database RPCs additionally enforce service_role-only execution and parameterized tenant scoping (`supabase/tests/db-isolation.test.sql` proves the cross-tenant paths fail closed). The UI mirrors the same matrix for display purposes only.
 
 ## Required work before a sandbox payment test
 
@@ -54,4 +55,4 @@ This matrix is a target design, not an implemented permission system. Enforce it
 
 ## Completion estimate
 
-Engineering progress is currently approximately **14%** against the requested public payment platform. That estimate counts the responsive read-only dashboard, connection/configuration scaffolding, one live database hardening migration, tested payment primitives, and local-only intent/dispatch/adapter code plus an outbox migration draft. It does not count any un-deployed backend or planned feature as delivered. The product cannot currently sign merchants in, initiate payments, or be reached at a deployed URL.
+Engineering progress is currently approximately **45%** against the requested public payment platform (updated 2026-11-26; previously 14%). The increase counts the applied and validated platform migration, the end-to-end DB payment/refund/settlement/webhook flow proven on the production ref, the twelve type-checked Edge Functions covering the merchant API and dashboard, the Clerk-authed dashboard with server-enforced roles, and the passing tenant-isolation suite. It does **not** count deployed infrastructure, real Daraja sandbox traffic, monitoring, or any regulatory approval — none exist yet. The product still cannot be reached at a deployed URL and cannot initiate real payments.
