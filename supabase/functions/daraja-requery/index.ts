@@ -17,14 +17,16 @@ const db = createClient(supabaseUrl, backendSecretKey, {
 
 const enabled = Deno.env.get('DARAJA_REQUERY_ENABLED') === 'true'
 const environment = Deno.env.get('DARAJA_ENVIRONMENT') ?? 'sandbox'
-const adapter = createDarajaAdapter({
+// Built only when enabled, so the function boots (and answers 503 'disabled')
+// before Daraja credentials exist instead of crashing at startup.
+const adapter = enabled ? createDarajaAdapter({
   environment,
   productionEnabled: Deno.env.get('DARAJA_PRODUCTION_ENABLED') === 'true',
   consumerKey: Deno.env.get('DARAJA_CONSUMER_KEY') ?? '',
   consumerSecret: Deno.env.get('DARAJA_CONSUMER_SECRET') ?? '',
   callbackUrl: Deno.env.get('DARAJA_CALLBACK_URL') ?? '',
   destinationKeyring: parseKeyring(Deno.env.get('DARAJA_DESTINATION_KEYRING')),
-})
+}) : null
 
 const handler = createPaymentRequeryHandler({
   enabled,
@@ -50,8 +52,10 @@ const handler = createPaymentRequeryHandler({
     if (error) throw error
     return data
   },
-  verifyWithProvider: (args: { destination: Record<string, unknown>; checkoutRequestId: string; expectedAmount: number }) =>
-    adapter.queryStkStatus({ destination: args.destination as never, checkoutRequestId: args.checkoutRequestId, expectedAmount: args.expectedAmount }),
+  verifyWithProvider: (args: { destination: Record<string, unknown>; checkoutRequestId: string; expectedAmount: number }) => {
+    if (!adapter) throw new TypeError('Daraja requery is disabled')
+    return adapter.queryStkStatus({ destination: args.destination as never, checkoutRequestId: args.checkoutRequestId, expectedAmount: args.expectedAmount })
+  },
   async applyVerifiedOutcome(args: {
     payment_id: string; merchant_id: string; outcome: string; result_code: number | null;
     result_desc: string | null; mpesa_receipt: string | null; callback_hash: string | null; verification_source: string;

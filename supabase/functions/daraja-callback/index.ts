@@ -15,14 +15,16 @@ const db = createClient(supabaseUrl, backendSecretKey, {
 
 const enabled = Deno.env.get('DARAJA_CALLBACK_ENABLED') === 'true'
 const environment = Deno.env.get('DARAJA_ENVIRONMENT') ?? 'sandbox'
-const adapter = createDarajaAdapter({
+// Built only when enabled, so the function boots (and answers 503 'disabled')
+// before Daraja credentials exist instead of crashing at startup.
+const adapter = enabled ? createDarajaAdapter({
   environment,
   productionEnabled: Deno.env.get('DARAJA_PRODUCTION_ENABLED') === 'true',
   consumerKey: Deno.env.get('DARAJA_CONSUMER_KEY') ?? '',
   consumerSecret: Deno.env.get('DARAJA_CONSUMER_SECRET') ?? '',
   callbackUrl: Deno.env.get('DARAJA_CALLBACK_URL') ?? '',
   destinationKeyring: parseKeyring(Deno.env.get('DARAJA_DESTINATION_KEYRING')),
-})
+}) : null
 
 const handler = createDarajaCallbackHandler({
   enabled,
@@ -65,6 +67,7 @@ const handler = createDarajaCallbackHandler({
     return data
   },
   async verifyWithProvider(args: { destination: Record<string, unknown>; checkoutRequestId: string; expectedAmount: number }) {
+    if (!adapter) throw new TypeError('Daraja callback verification is disabled')
     return adapter.queryStkStatus({
       destination: args.destination as never,
       checkoutRequestId: args.checkoutRequestId,
