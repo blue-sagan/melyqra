@@ -10,7 +10,7 @@
 //       manifest produced by scripts/bundle-functions.mjs.
 //   node scripts/e2e-sandbox.mjs pay
 //       Create a sandbox STK push through POST /payment-intents and, when a
-//       Clerk token is supplied, poll GET /payments/:id until it is terminal.
+//       Supabase access token is supplied, poll GET /payments/:id until it is terminal.
 //   node scripts/e2e-sandbox.mjs listen [port]
 //       Local webhook receiver that verifies x-melyqra-signature. Expose it
 //       with a public HTTPS tunnel and set that URL as the merchant webhook.
@@ -139,7 +139,7 @@ export async function pollPayment({ baseUrl, paymentId, accessToken, fetchImpl =
       headers: { authorization: `Bearer ${accessToken}` },
     })
     const data = await readJson(response)
-    if (response.status === 401) throw new E2EError('token_expired', 'Clerk token rejected (expired?). Use a JWT template with a longer lifetime, or follow the payment in the dashboard.')
+    if (response.status === 401) throw new E2EError('token_expired', 'Supabase access token rejected (expired?). Copy a fresh access_token from the dashboard session, or follow the payment in the dashboard.')
     if (response.status === 200 && data.payment) {
       const status = data.payment.status
       if (status !== lastStatus) {
