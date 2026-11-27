@@ -66,6 +66,29 @@ export function createPaymentIntentHandler(deps) {
   return async function handlePaymentIntent(request) {
     const origin = request.headers.get('origin')
     const allowedOrigins = deps.allowedOrigins ?? []
+    const startedAt = Date.now()
+    // Filled in as the request is authenticated; logged once at the end.
+    const logEntry = { merchant_id: null, api_key_id: null, endpoint: '/payment-intents', method: 'POST', status_code: 0 }
+    if (request.method !== 'OPTIONS') logEntry.status_code = 500
+    try {
+      const response = await handleAuthenticated(request, { origin, allowedOrigins, logEntry })
+      logEntry.status_code = response.status
+      return response
+    } finally {
+      if (typeof deps.logApiRequest === 'function') {
+        try {
+          await deps.logApiRequest({
+            ...logEntry,
+            latency_ms: Math.min(2_147_483_647, Date.now() - startedAt),
+          })
+        } catch {
+          // Logging must never break the payment path.
+        }
+      }
+    }
+  }
+
+  async function handleAuthenticated(request, { origin, allowedOrigins, logEntry }) {
     if (origin && !allowedOrigins.includes(origin)) return jsonResponse(403, { error: 'origin_not_allowed' })
     if (request.method === 'OPTIONS') {
       if (!origin) return new Response(null, { status: 204 })
@@ -97,6 +120,8 @@ export function createPaymentIntentHandler(deps) {
       if (!Array.isArray(apiKey.scopes) || !apiKey.scopes.includes('payments:write')) return jsonResponse(403, { error: 'insufficient_scope' }, origin)
       const merchant = await deps.findMerchant(apiKey.merchant_id)
       if (!merchant || merchant.status !== 'active') return jsonResponse(403, { error: 'merchant_unavailable' }, origin)
+      logEntry.merchant_id = apiKey.merchant_id
+      logEntry.api_key_id = apiKey.id
 
       const input = await readBoundedJson(request)
       const payment = validateIntentBody(input)

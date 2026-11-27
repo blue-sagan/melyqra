@@ -2,5 +2,8 @@
   "nodeModulesDir": "auto",
   "compilerOptions": {
     "strict": true
+  },
+  "imports": {
+    "jsr:@supabase/functions-js/edge-runtime.d.ts": "./_vendor/edge-runtime.d.ts"
   }
 }

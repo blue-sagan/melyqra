@@ -1,0 +1,159 @@
+import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
+import { createClient } from 'npm:@supabase/supabase-js@2'
+import { withClerkAuth, jsonResponse, readBoundedJson } from '../_shared/context.mjs'
+import { encryptWebhookSecret, validateWebhookUrl, assertPublicHost, resolveHostDoh } from '../_shared/webhook-delivery.mjs'
+import { encryptDestinationPasskey } from '../_shared/daraja-adapter.mjs'
+
+const supabaseUrl = Deno.env.get('SUPABASE_URL')
+const secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>
+const backendSecretKey = secretKeys.default
+if (!supabaseUrl || !backendSecretKey) throw new Error('Missing backend configuration')
+
+const db = createClient(supabaseUrl, backendSecretKey, {
+  auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+})
+
+const webhookKeyring = JSON.parse(Deno.env.get('WEBHOOK_SIGNING_KEYRING') ?? '{}')
+const destinationKeyring = JSON.parse(Deno.env.get('DARAJA_DESTINATION_KEYRING') ?? '{}')
+
+function toHex(bytes: Uint8Array): string {
+  return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+async function auditLog(merchantId: string, actor: string, action: string, detail: Record<string, unknown> = {}) {
+  try {
+    await db.rpc('append_audit_log', { p_merchant_id: merchantId, p_actor: actor, p_action: action, p_detail: detail })
+  } catch {
+    // Audit is best-effort on the request path; failures surface in monitoring.
+  }
+}
+
+async function checkWebhookUrl(url: string): Promise<void> {
+  validateWebhookUrl(url)
+  const hostname = new URL(url).hostname
+  await assertPublicHost(hostname, resolveHostDoh)
+}
+
+async function handle(request: Request, ctx: { context: { clerkUserId: string; email: string | null; merchantId: string | null; hasMembership: boolean; can: (permission: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
+  const { context, origin, allowedOrigins } = ctx
+  const parts = new URL(request.url).pathname.replace(/^\/+|\/+$/g, '').split('/')
+
+  // ---- Merchant onboarding (no membership required; this creates one) ----
+  if (request.method === 'POST' && parts[1] === 'merchant') {
+    if (context.hasMembership) return jsonResponse(409, { error: 'already_has_merchant' }, origin, allowedOrigins)
+    let body: Record<string, unknown>
+    try {
+      body = await readBoundedJson(request) as Record<string, unknown>
+    } catch (error) {
+      if (error instanceof RangeError) return jsonResponse(413, { error: 'body_too_large' }, origin, allowedOrigins)
+      return jsonResponse(400, { error: 'invalid_json' }, origin, allowedOrigins)
+    }
+    if (typeof body.name !== 'string' || !/^[A-Za-z0-9 .&()_-]{2,80}$/.test(body.name.trim())) {
+      return jsonResponse(422, { error: 'invalid_merchant_name' }, origin, allowedOrigins)
+    }
+    const webhookUrl = typeof body.webhook_url === 'string' && body.webhook_url.length > 0 ? body.webhook_url : null
+    if (webhookUrl) {
+      try {
+        await checkWebhookUrl(webhookUrl)
+      } catch (error) {
+        return jsonResponse(422, { error: error instanceof Error && error.name === 'TypeError' ? 'invalid_webhook_url' : 'webhook_url_not_public' }, origin, allowedOrigins)
+      }
+    }
+    if (!webhookKeyring?.activeKeyId) return jsonResponse(503, { error: 'keyring_unavailable' }, origin, allowedOrigins)
+
+    const signingSecret = toHex(crypto.getRandomValues(new Uint8Array(32)))
+    // The RPC validates the envelope shape only; the envelope is immediately
+    // re-bound to the real merchant id once the RPC returns it.
+    const temporaryEnvelope = await encryptWebhookSecret(signingSecret, `onboarding:${context.clerkUserId}`, webhookKeyring)
+    const { data: created, error: createError } = await db.rpc('create_merchant_for_user', {
+      p_clerk_user_id: context.clerkUserId,
+      p_email: context.email ?? `${context.clerkUserId}@melyqra.placeholder`,
+      p_name: body.name.trim(),
+      p_signing_secret_encrypted: temporaryEnvelope,
+      p_webhook_url: webhookUrl,
+    })
+    if (createError) {
+      if (createError.code === '23505') return jsonResponse(409, { error: 'already_has_merchant' }, origin, allowedOrigins)
+      return jsonResponse(503, { error: 'merchant_creation_failed' }, origin, allowedOrigins)
+    }
+    const merchantId = (created as { merchant_id: string }).merchant_id
+    try {
+      const boundEnvelope = await encryptWebhookSecret(signingSecret, merchantId, webhookKeyring)
+      const { error: rebindError } = await db.from('merchants').update({ signing_secret_encrypted: boundEnvelope }).eq('id', merchantId)
+      if (rebindError) throw rebindError
+    } catch {
+      await db.rpc('remove_member', { p_merchant_id: merchantId, p_target_clerk_user_id: context.clerkUserId }).then(() => undefined, () => undefined)
+      return jsonResponse(503, { error: 'merchant_creation_failed' }, origin, allowedOrigins)
+    }
+    await auditLog(merchantId, context.clerkUserId, 'merchant.created', { name: body.name.trim() })
+    return jsonResponse(201, { merchant_id: merchantId, role: 'owner' }, origin, allowedOrigins)
+  }
+
+  if (!context.hasMembership || !context.merchantId) return jsonResponse(403, { error: 'no_membership' }, origin, allowedOrigins)
+
+  // ---- Destinations (read: any role; write: destinations:manage) ----
+  if (request.method === 'GET' && parts[1] === 'destinations') {
+    if (!context.can('payments:read')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
+    const { data, error } = await db
+      .from('destinations')
+      .select('id, type, shortcode, account_reference, status, c2b_registered_at, created_at')
+      .eq('merchant_id', context.merchantId)
+      .order('created_at', { ascending: false })
+    if (error) return jsonResponse(503, { error: 'destinations_unavailable' }, origin, allowedOrigins)
+    return jsonResponse(200, { destinations: data }, origin, allowedOrigins)
+  }
+
+  if (request.method === 'POST' && parts[1] === 'destinations') {
+    if (!context.can('destinations:manage')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
+    let body: Record<string, unknown>
+    try {
+      body = await readBoundedJson(request) as Record<string, unknown>
+    } catch (error) {
+      if (error instanceof RangeError) return jsonResponse(413, { error: 'body_too_large' }, origin, allowedOrigins)
+      return jsonResponse(400, { error: 'invalid_json' }, origin, allowedOrigins)
+    }
+    if (typeof body.type !== 'string' || !['paybill', 'buygoods'].includes(body.type)) return jsonResponse(422, { error: 'invalid_type' }, origin, allowedOrigins)
+    if (typeof body.shortcode !== 'string' || !/^\d{4,12}$/.test(body.shortcode)) return jsonResponse(422, { error: 'invalid_shortcode' }, origin, allowedOrigins)
+    if (typeof body.passkey !== 'string' || body.passkey.length < 6 || body.passkey.length > 64) return jsonResponse(422, { error: 'invalid_passkey' }, origin, allowedOrigins)
+    if (body.account_reference !== undefined && body.account_reference !== null && body.account_reference !== '' && (typeof body.account_reference !== 'string' || !/^[A-Za-z0-9._-]{1,12}$/.test(body.account_reference))) {
+      return jsonResponse(422, { error: 'invalid_account_reference' }, origin, allowedOrigins)
+    }
+    const accountReference = typeof body.account_reference === 'string' && body.account_reference !== '' ? body.account_reference : null
+    if (!destinationKeyring?.activeKeyId) return jsonResponse(503, { error: 'keyring_unavailable' }, origin, allowedOrigins)
+
+    const destinationId = `dst_${toHex(crypto.getRandomValues(new Uint8Array(12)))}`
+    const envelope = await encryptDestinationPasskey(body.passkey, destinationId, destinationKeyring)
+    const { error } = await db.from('destinations').insert({
+      id: destinationId,
+      merchant_id: context.merchantId,
+      type: body.type,
+      shortcode: body.shortcode,
+      account_reference: accountReference,
+      passkey_encrypted: envelope,
+      status: 'active',
+    })
+    if (error?.code === '23505') return jsonResponse(409, { error: 'destination_exists' }, origin, allowedOrigins)
+    if (error) return jsonResponse(503, { error: 'destination_creation_failed' }, origin, allowedOrigins)
+    await auditLog(context.merchantId, context.clerkUserId, 'destination.created', { destination_id: destinationId, type: body.type })
+    return jsonResponse(201, { id: destinationId }, origin, allowedOrigins)
+  }
+
+  // ---- Audit trail (audit:read) ----
+  if (request.method === 'GET' && parts[1] === 'audit') {
+    if (!context.can('audit:read')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
+    const { data, error } = await db
+      .from('audit_logs')
+      .select('id, actor, action, target, detail, created_at')
+      .eq('merchant_id', context.merchantId)
+      .order('created_at', { ascending: false })
+      .limit(100)
+    if (error) return jsonResponse(503, { error: 'audit_unavailable' }, origin, allowedOrigins)
+    return jsonResponse(200, { events: data }, origin, allowedOrigins)
+  }
+
+  return jsonResponse(405, { error: 'method_not_allowed' }, origin, allowedOrigins)
+}
+
+// Onboarding must reach this function before a membership exists.
+const clerkRoute = withClerkAuth(handle, { allowNoMembership: true })
+Deno.serve((request: Request) => clerkRoute(request, { db }))
