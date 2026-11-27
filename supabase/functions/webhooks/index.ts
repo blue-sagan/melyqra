@@ -1,18 +1,19 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { withClerkAuth, jsonResponse, readBoundedJson } from '../_shared/context.mjs'
+import { withClerkAuth, jsonResponse, readBoundedJson, routeSegments } from '../_shared/context.mjs'
 import { encryptWebhookSecret, validateWebhookUrl, assertPublicHost, resolveHostDoh } from '../_shared/webhook-delivery.mjs'
+import { parseKeyring } from '../_shared/keyring.mjs'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
 const secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>
-const backendSecretKey = secretKeys.default
+const backendSecretKey = secretKeys.default ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
 if (!supabaseUrl || !backendSecretKey) throw new Error('Missing backend configuration')
 
 const db = createClient(supabaseUrl, backendSecretKey, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 })
 
-const webhookKeyring = JSON.parse(Deno.env.get('WEBHOOK_SIGNING_KEYRING') ?? '{}')
+const webhookKeyring = parseKeyring(Deno.env.get('WEBHOOK_SIGNING_KEYRING'))
 
 function toHex(bytes: Uint8Array): string {
   return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('')
@@ -28,10 +29,10 @@ async function auditLog(merchantId: string, actor: string, action: string, detai
 
 async function handle(request: Request, ctx: { context: { clerkUserId: string; merchantId: string; can: (permission: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
   const { context, origin, allowedOrigins } = ctx
-  const parts = new URL(request.url).pathname.replace(/^\/+|\/+$/g, '').split('/')
+  const parts = routeSegments(request, 'webhooks')
 
   // ---- Delivery monitor (any role that can read payments) ----
-  if (request.method === 'GET' && parts[1] === 'deliveries') {
+  if (request.method === 'GET' && parts.length === 1 && parts[0] === 'deliveries') {
     if (!context.can('payments:read')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
     const { data, error } = await db
       .from('webhook_deliveries')
@@ -52,7 +53,7 @@ async function handle(request: Request, ctx: { context: { clerkUserId: string; m
   }
 
   // ---- Current webhook configuration ----
-  if (request.method === 'GET' && parts[1] === 'config') {
+  if (request.method === 'GET' && parts.length === 1 && parts[0] === 'config') {
     if (!context.can('webhooks:manage')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
     const { data, error } = await db
       .from('merchants')
@@ -64,7 +65,7 @@ async function handle(request: Request, ctx: { context: { clerkUserId: string; m
   }
 
   // ---- Set webhook URL with SSRF checks ----
-  if (request.method === 'PUT' && parts[1] === 'config') {
+  if (request.method === 'PUT' && parts.length === 1 && parts[0] === 'config') {
     if (!context.can('webhooks:manage')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
     let body: Record<string, unknown>
     try {
@@ -87,7 +88,7 @@ async function handle(request: Request, ctx: { context: { clerkUserId: string; m
   }
 
   // ---- Rotate the webhook signing secret (plaintext shown once) ----
-  if (request.method === 'POST' && parts[1] === 'rotate-secret') {
+  if (request.method === 'POST' && parts.length === 1 && parts[0] === 'rotate-secret') {
     if (!context.can('webhooks:manage')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
     if (!webhookKeyring?.activeKeyId) return jsonResponse(503, { error: 'keyring_unavailable' }, origin, allowedOrigins)
     const signingSecret = toHex(crypto.getRandomValues(new Uint8Array(32)))

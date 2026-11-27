@@ -1,74 +1,54 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { withClerkAuth, jsonResponse } from '../_shared/context.mjs'
+import { withClerkAuth, jsonResponse, corsHeaders, routeSegments } from '../_shared/context.mjs'
+import { toPaymentsCsv, validateExportRange } from '../_shared/csv-export.mjs'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
 const secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>
-const backendSecretKey = secretKeys.default
+const backendSecretKey = secretKeys.default ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
 if (!supabaseUrl || !backendSecretKey) throw new Error('Missing backend configuration')
 
 const db = createClient(supabaseUrl, backendSecretKey, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 })
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+const MAX_ROWS = 5000
 
-function csvEscape(value: unknown): string {
-  if (value === null || value === undefined) return ''
-  const text = String(value)
-  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
-}
-
-function toCsv(rows: Record<string, unknown>[]): string {
-  if (rows.length === 0) return 'id,merchant_reference,amount,currency,status,phone,account_reference,created_at\n'
-  const headers = Object.keys(rows[0])
-  const lines = rows.map((row) => headers.map((header) => csvEscape(row[header])).join(','))
-  return [headers.join(','), ...lines].join('\n') + '\n'
-}
-
+// GET /reports-export/export?from=YYYY-MM-DD&to=YYYY-MM-DD
+// Bounded (both dates required, <= 31 days, <= 5000 rows), phone numbers
+// masked, cells hardened against spreadsheet formula injection.
 async function handle(request: Request, ctx: { context: { merchantId: string; clerkUserId: string; can: (permission: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
   const { context, origin, allowedOrigins } = ctx
-  const url = new URL(request.url)
-  if (request.method !== 'GET' || url.pathname.replace(/^\/+|\/+$/g, '').split('/')[1] !== 'export') {
-    return jsonResponse(405, { error: 'method_not_allowed' }, origin, allowedOrigins)
+  const parts = routeSegments(request, 'reports-export')
+  if (request.method !== 'GET' || parts.length !== 1 || parts[0] !== 'export') {
+    return jsonResponse(404, { error: 'not_found' }, origin, allowedOrigins)
   }
   if (!context.can('reports:export')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
 
-  const from = url.searchParams.get('from')
-  const to = url.searchParams.get('to')
-  if ((from && !ISO_DATE.test(from)) || (to && !ISO_DATE.test(to))) {
-    return jsonResponse(422, { error: 'invalid_date_range' }, origin, allowedOrigins)
-  }
-  // Bounded export: at most 31 days and 5000 rows per request.
-  if (from && to) {
-    const spanDays = (Date.parse(`${to}T23:59:59Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000
-    if (!Number.isFinite(spanDays) || spanDays < 0 || spanDays > 31) {
-      return jsonResponse(422, { error: 'range_too_large' }, origin, allowedOrigins)
-    }
-  }
+  const url = new URL(request.url)
+  const range = validateExportRange(url.searchParams.get('from'), url.searchParams.get('to'))
+  if (!range.ok) return jsonResponse(422, { error: range.error }, origin, allowedOrigins)
 
-  let query = db
+  const { data, error } = await db
     .from('payments')
-    .select('id, merchant_reference, amount, currency, status, phone, account_reference, created_at')
+    .select('id, created_at, status, amount, currency, merchant_reference, account_reference, phone, mpesa_receipt, settlement_id')
     .eq('merchant_id', context.merchantId)
+    .gte('created_at', `${range.from}T00:00:00Z`)
+    .lte('created_at', `${range.to}T23:59:59.999Z`)
     .order('created_at', { ascending: false })
-    .limit(5000)
-  if (from) query = query.gte('created_at', `${from}T00:00:00Z`)
-  if (to) query = query.lte('created_at', `${to}T23:59:59Z`)
-
-  const { data, error } = await query
+    .limit(MAX_ROWS + 1)
   if (error) return jsonResponse(503, { error: 'export_unavailable' }, origin, allowedOrigins)
 
-  const csv = toCsv(data ?? [])
-  return new Response(csv, {
-    status: 200,
-    headers: {
-      'content-type': 'text/csv; charset=utf-8',
-      'content-disposition': `attachment; filename="melyqra-payments-${from ?? 'all'}-${to ?? 'all'}.csv"`,
-      'cache-control': 'no-store',
-    },
-  })
+  const rows = data ?? []
+  const truncated = rows.length > MAX_ROWS
+  const headers = new Headers(corsHeaders(origin, allowedOrigins))
+  headers.set('content-type', 'text/csv; charset=utf-8')
+  headers.set('content-disposition', `attachment; filename="melyqra-payments-${range.from}-to-${range.to}.csv"`)
+  headers.set('cache-control', 'no-store')
+  headers.set('x-melyqra-truncated', truncated ? 'true' : 'false')
+  headers.set('access-control-expose-headers', 'content-disposition, x-melyqra-truncated')
+  return new Response(toPaymentsCsv(rows.slice(0, MAX_ROWS)), { status: 200, headers })
 }
 
-const clerkRoute = withClerkAuth(handle, { requirePermission: 'reports:read' })
+const clerkRoute = withClerkAuth(handle, { requirePermission: 'reports:export' })
 Deno.serve((request: Request) => clerkRoute(request, { db }))

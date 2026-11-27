@@ -155,8 +155,35 @@ function TransactionsView({ payments, loading, onRefresh, getToken, role }: { pa
     return () => { live = false }
   }, [selected, getToken])
 
+  const today = new Date().toISOString().slice(0, 10)
+  const [exportFrom, setExportFrom] = useState(new Date(Date.now() - 29 * 86_400_000).toISOString().slice(0, 10))
+  const [exportTo, setExportTo] = useState(today)
+  const [exportState, setExportState] = useState('')
+
+  async function exportCsv() {
+    setExportState('Preparing…')
+    try {
+      const { blob, truncated } = await api.exportPaymentsCsv(getToken, exportFrom, exportTo)
+      const href = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = href
+      link.download = `melyqra-payments-${exportFrom}-to-${exportTo}.csv`
+      link.click()
+      URL.revokeObjectURL(href)
+      setExportState(truncated ? 'Downloaded the first 5,000 rows — narrow the range for the rest.' : 'Downloaded.')
+    } catch (error) {
+      setExportState(errorMessage(error))
+    }
+  }
+
   return <section className="panel transaction-panel full-transactions">
     <div className="panel-heading"><div><h2>All transactions</h2><p>Showing the latest records permitted for this merchant</p></div><button className="text-action" onClick={onRefresh}>Refresh records <span>↻</span></button></div>
+    {can(role, 'reports:export') && <div className="form-row export-row">
+      <label>From <input className="field-input" type="date" value={exportFrom} max={exportTo} onChange={(event) => setExportFrom(event.target.value)} /></label>
+      <label>To <input className="field-input" type="date" value={exportTo} min={exportFrom} max={today} onChange={(event) => setExportTo(event.target.value)} /></label>
+      <button className="retry-button" onClick={() => void exportCsv()}>Export CSV (max 31 days)</button>
+      {exportState && <small role="status">{exportState}</small>}
+    </div>}
     <TransactionTable payments={payments} loading={loading} onSelect={setSelected} />
     {selected && <div className="payment-detail">
       <div className="panel-heading"><div><h2>Payment {selected.slice(0, 8)}…</h2><p>Immutable event history</p></div><button className="text-action" onClick={() => setSelected(null)}>Close <span>×</span></button></div>

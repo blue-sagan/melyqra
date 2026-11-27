@@ -1,20 +1,21 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { withClerkAuth, jsonResponse, readBoundedJson } from '../_shared/context.mjs'
+import { withClerkAuth, jsonResponse, readBoundedJson, routeSegments } from '../_shared/context.mjs'
 import { encryptWebhookSecret, validateWebhookUrl, assertPublicHost, resolveHostDoh } from '../_shared/webhook-delivery.mjs'
 import { encryptDestinationPasskey } from '../_shared/daraja-adapter.mjs'
+import { parseKeyring } from '../_shared/keyring.mjs'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
 const secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>
-const backendSecretKey = secretKeys.default
+const backendSecretKey = secretKeys.default ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
 if (!supabaseUrl || !backendSecretKey) throw new Error('Missing backend configuration')
 
 const db = createClient(supabaseUrl, backendSecretKey, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 })
 
-const webhookKeyring = JSON.parse(Deno.env.get('WEBHOOK_SIGNING_KEYRING') ?? '{}')
-const destinationKeyring = JSON.parse(Deno.env.get('DARAJA_DESTINATION_KEYRING') ?? '{}')
+const webhookKeyring = parseKeyring(Deno.env.get('WEBHOOK_SIGNING_KEYRING'))
+const destinationKeyring = parseKeyring(Deno.env.get('DARAJA_DESTINATION_KEYRING'))
 
 function toHex(bytes: Uint8Array): string {
   return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('')
@@ -36,10 +37,10 @@ async function checkWebhookUrl(url: string): Promise<void> {
 
 async function handle(request: Request, ctx: { context: { clerkUserId: string; email: string | null; merchantId: string | null; hasMembership: boolean; can: (permission: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
   const { context, origin, allowedOrigins } = ctx
-  const parts = new URL(request.url).pathname.replace(/^\/+|\/+$/g, '').split('/')
+  const parts = routeSegments(request, 'merchant-admin')
 
   // ---- Merchant onboarding (no membership required; this creates one) ----
-  if (request.method === 'POST' && parts[1] === 'merchant') {
+  if (request.method === 'POST' && parts.length === 1 && parts[0] === 'merchant') {
     if (context.hasMembership) return jsonResponse(409, { error: 'already_has_merchant' }, origin, allowedOrigins)
     let body: Record<string, unknown>
     try {
@@ -92,7 +93,7 @@ async function handle(request: Request, ctx: { context: { clerkUserId: string; e
   if (!context.hasMembership || !context.merchantId) return jsonResponse(403, { error: 'no_membership' }, origin, allowedOrigins)
 
   // ---- Destinations (read: any role; write: destinations:manage) ----
-  if (request.method === 'GET' && parts[1] === 'destinations') {
+  if (request.method === 'GET' && parts.length === 1 && parts[0] === 'destinations') {
     if (!context.can('payments:read')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
     const { data, error } = await db
       .from('destinations')
@@ -103,7 +104,7 @@ async function handle(request: Request, ctx: { context: { clerkUserId: string; e
     return jsonResponse(200, { destinations: data }, origin, allowedOrigins)
   }
 
-  if (request.method === 'POST' && parts[1] === 'destinations') {
+  if (request.method === 'POST' && parts.length === 1 && parts[0] === 'destinations') {
     if (!context.can('destinations:manage')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
     let body: Record<string, unknown>
     try {
@@ -139,7 +140,7 @@ async function handle(request: Request, ctx: { context: { clerkUserId: string; e
   }
 
   // ---- Audit trail (audit:read) ----
-  if (request.method === 'GET' && parts[1] === 'audit') {
+  if (request.method === 'GET' && parts.length === 1 && parts[0] === 'audit') {
     if (!context.can('audit:read')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
     const { data, error } = await db
       .from('audit_logs')

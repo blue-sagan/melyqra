@@ -189,7 +189,7 @@ export function withClerkAuth(handler, { requirePermission: required, allowNoMem
         status: 204,
         headers: {
           'access-control-allow-origin': allowedOrigins.includes(origin) ? origin : '',
-          'access-control-allow-methods': 'GET, POST, OPTIONS',
+          'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
           'access-control-allow-headers': 'authorization, content-type, idempotency-key',
           'access-control-max-age': '600',
           vary: 'Origin',
@@ -206,4 +206,19 @@ export function withClerkAuth(handler, { requirePermission: required, allowNoMem
       return jsonResponse(500, { error: 'request_failed' }, origin, allowedOrigins)
     }
   }
+}
+
+/**
+ * Path segments AFTER the function name, independent of how the platform
+ * prefixes the URL (`/<fn>/...` in production, `/functions/v1/<fn>/...` via
+ * some proxies). `/merchant-members/abc/role` -> ['abc', 'role'].
+ * @param {Request | string} request @param {string} functionName @returns {string[]}
+ */
+export function routeSegments(request, functionName) {
+  const pathname = new URL(typeof request === 'string' ? request : request.url).pathname
+  const segments = pathname.split('/').filter(Boolean).map((segment) => {
+    try { return decodeURIComponent(segment) } catch { return segment }
+  })
+  const index = segments.indexOf(functionName)
+  return index === -1 ? segments.slice(1) : segments.slice(index + 1)
 }
