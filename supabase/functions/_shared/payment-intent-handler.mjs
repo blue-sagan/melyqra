@@ -7,6 +7,15 @@ export class IdempotencyConflictError extends Error {
   constructor() { super('idempotency key reused with different request'); this.name = 'IdempotencyConflictError' }
 }
 
+// create_payment_intent raises SQLSTATE 23505 with this exact message when an
+// idempotency key is replayed with a different request body.
+export function mapIntentRpcError(error) {
+  if (error && error.code === '23505' && error.message === 'idempotency key reused with different request') {
+    return new IdempotencyConflictError()
+  }
+  return error
+}
+
 class PayloadTooLargeError extends Error {
   constructor() { super('request body too large'); this.name = 'PayloadTooLargeError' }
 }

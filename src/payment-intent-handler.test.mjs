@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createPaymentIntentHandler, IdempotencyConflictError } from '../supabase/functions/_shared/payment-intent-handler.mjs'
+import { createPaymentIntentHandler, IdempotencyConflictError, mapIntentRpcError } from '../supabase/functions/_shared/payment-intent-handler.mjs'
 import { generateMerchantApiKey, sha256Bytes } from '../supabase/functions/_shared/payment-core.mjs'
 import { DarajaCallError, createDarajaAdapter, decryptDestinationPasskey, darajaTimestamp, encryptDestinationPasskey } from '../supabase/functions/_shared/daraja-adapter.mjs'
 import { createDarajaDispatchHandler } from '../supabase/functions/_shared/daraja-dispatch-handler.mjs'
@@ -267,4 +267,15 @@ test('does not retry after Safaricom accepted a request but the database commit 
   assert.equal(response.status, 503)
   assert.deepEqual(await response.json(), { error: 'submission_reconciliation_required' })
   assert.equal(calls.submitted, 1)
+})
+
+test('create_payment_intent 23505 replay error maps to a 409 idempotency conflict', async () => {
+  const rpcError = { code: '23505', message: 'idempotency key reused with different request' }
+  assert.ok(mapIntentRpcError(rpcError) instanceof IdempotencyConflictError)
+  const other = { code: '23505', message: 'duplicate key value violates unique constraint' }
+  assert.equal(mapIntentRpcError(other), other)
+  const { handler } = makeHandler({ async writeIntent() { throw mapIntentRpcError(rpcError) } })
+  const res = await handler(makeRequest({ body: { ...input, amount: 301 } }))
+  assert.equal(res.status, 409)
+  assert.equal((await res.json()).error, 'idempotency_key_conflict')
 })

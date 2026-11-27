@@ -1,6 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { createPaymentIntentHandler, IdempotencyConflictError } from '../_shared/payment-intent-handler.mjs'
+import { createPaymentIntentHandler, mapIntentRpcError } from '../_shared/payment-intent-handler.mjs'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
 const secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>
@@ -19,10 +19,7 @@ const handler = createPaymentIntentHandler({
   allowedOrigins,
   async findApiKey(prefix: string) {
     const { data, error } = await db.from('api_keys').select('id, merchant_id, key_hash, scopes, revoked_at').eq('key_prefix', prefix).is('revoked_at', null).maybeSingle()
-    if (error) {
-      if (error.code === '23505' && error.message === 'idempotency key reused with different request') throw new IdempotencyConflictError()
-      throw error
-    }
+    if (error) throw error
     return data
   },
   async findMerchant(merchantId: string) {
@@ -42,7 +39,7 @@ const handler = createPaymentIntentHandler({
       p_merchant_reference: args.merchant_reference,
       p_description: args.description,
     })
-    if (error) throw error
+    if (error) throw mapIntentRpcError(error)
     return data as { payment_id: string; status: string; created_at: string; replayed: boolean }
   },
   async markApiKeyUsed(id: string) {
