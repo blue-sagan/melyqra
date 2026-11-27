@@ -16,7 +16,7 @@ Production surfaces:
 | Netlify Deploy Previews (PRs) | ❌ Fail before building — check Site configuration → Build & deploy → Deploy Previews, and whether the commit author is recognised by the Netlify team |
 | Database migrations | ✅ All applied |
 | Edge Function secrets | ✅ `API_ALLOWED_ORIGINS`, `WEBHOOK_SIGNING_KEYRING`, `DARAJA_DESTINATION_KEYRING`, `DARAJA_DISPATCH_SECRET`, `WEBHOOK_DELIVERY_SECRET`, `DARAJA_ENVIRONMENT=sandbox`, `DARAJA_CALLBACK_URL` |
-| Edge Functions | ✅ All 15 deployed from bundles; every `/__build` `astSha256` matches the manifest of `6b5e1b4` (section 4b) |
+| Edge Functions | ✅ All 15 deployed from bundles; every `/__build` `astSha256` matches the manifest of `3617b6c` (section 4b). Unauthenticated probe: 9× 401, 5× 405 (workers + `payment-intents` on GET), `health` 200 |
 | Worker schedules (pg_cron + pg_net) | ✅ Installed, Vault configured, round-trip verified; **schedules OFF** (section 6, step 5) |
 | `deploy-probe` scratch function | ✅ Deleted |
 | `CLERK_DOMAIN` secret + Netlify Clerk key | ⏳ Needs a Clerk application (section 2) |
@@ -168,6 +168,10 @@ from the code it actually runs, so it proves what is live:
 ```bash
 curl -s https://wmtnqtyigmlcahjckpup.supabase.co/functions/v1/payments/__build
 jq -r '.functions.payments.astSha256' /tmp/mb/manifest.json   # must match
+
+# or check all 15 at once (exit 1 if any differ):
+MELYQRA_FUNCTIONS_URL=https://wmtnqtyigmlcahjckpup.supabase.co/functions/v1 \
+  node scripts/e2e-sandbox.mjs builds /tmp/mb/manifest.json
 ```
 
 Notes: a build from a dirty `supabase/functions` tree is labelled
@@ -206,14 +210,55 @@ behavioural change — redeploy those too so every hash matches. A CLI deploy
    `select public.melyqra_configure_worker_schedules(true);`
    — dispatch every 15 s, requery every minute, webhook delivery every 20 s.
    `…(false)` stops them; leave them off whenever the flags are off.
-6. Create an intent with the test key (see `docs/api.md`) using a sandbox test
-   MSISDN. Within ~15 s the dispatch worker sends the STK push; approve it on
-   the handset/simulator. Confirm the callback (`daraja-callback` verifies the
-   result with an STK query before applying it), the `succeeded` status with
-   immutable events in the payment detail, and a signed webhook delivery in
-   the Webhooks view. If a callback is lost, requery settles it within ~1 min.
-   Inspect worker calls with
-   `select id, status_code, left(content,120) from net._http_response order by id desc limit 10;`
+6. **Optional webhook receiver.** To watch signed deliveries arrive, run
+   the bundled receiver and expose it over a public HTTPS tunnel (the worker
+   refuses private/loopback hosts):
+
+   ```bash
+   export MELYQRA_WEBHOOK_SECRET='<secret shown once by Webhooks → Rotate>'
+   node scripts/e2e-sandbox.mjs listen 8787
+   # set the tunnel's https URL as the webhook URL in the portal
+   ```
+
+   It verifies `x-melyqra-signature` exactly as documented in `docs/api.md`,
+   answers 401 to bad signatures, and flags duplicate delivery ids.
+7. **Drive the payment.** From a terminal (secrets only via env vars):
+
+   ```bash
+   export MELYQRA_FUNCTIONS_URL=https://wmtnqtyigmlcahjckpup.supabase.co/functions/v1
+   export MELYQRA_API_KEY='mly_test_…'          # step 4
+   export MELYQRA_DESTINATION_ID='dst_…'        # step 3 (Settings → Destinations)
+   export MELYQRA_TEST_PHONE='07XXXXXXXX'       # a Safaricom line you hold
+   export MELYQRA_CLERK_TOKEN='…'               # optional, enables polling
+   node scripts/e2e-sandbox.mjs pay
+   ```
+
+   The script checks `health`, refuses `mly_live_` keys, sends KES 1 through
+   `POST /payment-intents`, and prints actionable hints for 503/401/422/429.
+   Within ~15 s the dispatch worker sends the STK push — approve it on the
+   handset. With `MELYQRA_CLERK_TOKEN` it polls `GET /payments/:id` until a
+   terminal status and prints the immutable event trail; exit code 0 means
+   `succeeded`. Clerk session tokens live 60 s, so for polling create a JWT
+   template (Clerk → **JWT templates**, lifetime 600 s, no custom claims)
+   and copy a token from the signed-in portal's browser console with
+   `await Clerk.session.getToken({ template: '<name>' })`.
+8. **Confirm each hop** (SQL editor):
+
+   ```sql
+   select status, verification_source, verified_at, result_code
+     from payments where id = '<payment id>';
+   select event_type, from_status, to_status, actor, created_at
+     from payment_events where payment_id = '<payment id>' order by created_at;
+   select event_type, status, attempts, last_status_code
+     from webhook_deliveries where payment_id = '<payment id>';
+   select id, status_code, left(content,120) from net._http_response order by id desc limit 10;
+   ```
+
+   `succeeded` is only applied after `daraja-callback` (or the requery
+   worker, if the callback is lost — within ~1 min) re-verifies the result
+   with an STK query. When done, run
+   `select public.melyqra_configure_worker_schedules(false);` and turn the
+   flags back off until the next test window.
 
 ## CI
 

@@ -86,27 +86,56 @@ never trusted as the terminal state.
 ## Webhooks
 
 Webhooks are signed with HMAC-SHA256 and delivered from the
-`webhook-delivery` worker with automatic retries and exponential backoff.
-Configure destinations per merchant (Owner/Admin: `webhooks:manage`).
+`webhook-delivery` worker with automatic retries and exponential backoff
+(up to 8 attempts). Configure the URL and rotate the signing secret per
+merchant (Owner/Admin: `webhooks:manage`); the secret is shown once.
 
-Verify the signature before trusting a payload:
+Every delivery is a `POST` with these headers:
+
+| Header | Value |
+| --- | --- |
+| `x-melyqra-timestamp` | Unix seconds when the delivery was signed |
+| `x-melyqra-signature` | `v1=<hex HMAC-SHA256(secret, "<timestamp>.<raw body>")>` |
+| `x-melyqra-event` | `payment.succeeded`, `payment.failed`, `payment.cancelled`, `payment.expired`, `payment.reversed` |
+| `x-melyqra-delivery` | Unique delivery id — use it to deduplicate retries |
+
+Verify the signature over the **raw** body (never a re-serialised parse) and
+reject timestamps more than 5 minutes from your clock:
 
 ```js
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
-export function verifyMelyqraWebhook(rawBody, signatureHeader, signingSecret) {
-  const expected = createHmac('sha256', signingSecret).update(rawBody, 'utf8').digest('hex')
-  const provided = String(signatureHeader ?? '').replace(/^sha256=/, '')
-  const a = Buffer.from(expected, 'hex')
-  const b = Buffer.from(provided, 'hex')
-  return a.length === b.length && timingSafeEqual(a, b)
+export function verifyMelyqraWebhook(rawBody, headers, signingSecret, nowSeconds = Math.floor(Date.now() / 1000)) {
+  const header = (name) => String((typeof headers?.get === 'function' ? headers.get(name) : headers?.[name]) ?? '')
+  const timestamp = header('x-melyqra-timestamp')
+  const match = /^v1=([0-9a-f]{64})$/.exec(header('x-melyqra-signature'))
+  if (!match || !/^\d{1,12}$/.test(timestamp)) return false
+  if (Math.abs(nowSeconds - Number(timestamp)) > 300) return false
+  const expected = createHmac('sha256', signingSecret).update(`${timestamp}.${rawBody}`, 'utf8').digest()
+  return timingSafeEqual(expected, Buffer.from(match[1], 'hex'))
 }
 ```
 
-Payloads are JSON envelopes containing the payment `id`, `status`,
-`amount`, `currency`, your `merchant_reference`, and a delivery id for
-deduplication. Store the delivery id and ignore duplicates — deliveries may
-be retried after a partial failure.
+`headers` may be a Fetch `Headers` object or Node's lower-cased
+`request.headers`. The body is a JSON object:
+
+```json
+{
+  "payment_id": "6f1c…",
+  "status": "succeeded",
+  "amount": 1,
+  "currency": "KES",
+  "account_reference": "INV1042",
+  "merchant_reference": "order-1042",
+  "mpesa_receipt": "TKR1ABC2DE",
+  "result_code": 0
+}
+```
+
+Respond with any `2xx` within 10 seconds to acknowledge. Store
+`x-melyqra-delivery` and ignore duplicates — deliveries may be retried after
+a partial failure. After a secret rotation, in-flight deliveries signed with
+the previous secret can fail verification for up to a minute.
 
 ## Minimal integration example
 
