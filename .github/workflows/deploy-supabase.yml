@@ -7,7 +7,7 @@ name: Deploy Supabase Edge Functions
 # One-time setup (repository → Settings → Secrets and variables → Actions):
 #   SUPABASE_ACCESS_TOKEN  personal access token from
 #                          https://supabase.com/dashboard/account/tokens
-# Runtime secrets (keyrings, Daraja, Clerk) live in Supabase, not GitHub.
+# Runtime secrets (keyrings, Daraja) live in Supabase, not GitHub.
 
 on:
   push:

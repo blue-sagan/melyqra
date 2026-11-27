@@ -1,6 +1,6 @@
-// Dashboard API client for the Clerk-authenticated Supabase Edge Functions.
-// Every request carries the Clerk session JWT; the Edge Function verifies it
-// against Clerk's JWKS and resolves the merchant membership server-side. The
+// Dashboard API client for the Supabase Auth-protected Edge Functions.
+// Every request carries the user's Supabase access token; the Edge Function
+// verifies the session with Supabase Auth and resolves the merchant membership server-side. The
 // merchant_id never comes from the browser.
 
 const functionsBase = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1`
@@ -77,7 +77,7 @@ export interface PaymentDetail {
 
 export interface Member {
   id: string
-  clerk_user_id: string
+  user_id: string | null
   email: string | null
   role: string
   status: string
@@ -178,12 +178,12 @@ export const api = {
       headers: { 'idempotency-key': idempotencyKey },
     }),
   members: (getToken: () => Promise<string | null>) => call<{ members: Member[] }>(getToken, 'merchant-members'),
-  inviteMember: (getToken: () => Promise<string | null>, payload: { clerk_user_id: string; email: string; role: string }) =>
-    call<{ ok: boolean }>(getToken, 'merchant-members/invite', jsonBody(payload)),
-  updateMemberRole: (getToken: () => Promise<string | null>, clerkUserId: string, role: string) =>
-    call<{ ok: boolean }>(getToken, `merchant-members/${encodeURIComponent(clerkUserId)}/role`, { method: 'PATCH', body: JSON.stringify({ role }) }),
-  removeMember: (getToken: () => Promise<string | null>, clerkUserId: string) =>
-    call<{ ok: boolean }>(getToken, `merchant-members/${encodeURIComponent(clerkUserId)}`, { method: 'DELETE' }),
+  inviteMember: (getToken: () => Promise<string | null>, payload: { email: string; role: string }) =>
+    call<{ id: string; email: string; role: string; status: string }>(getToken, 'merchant-members/invite', jsonBody(payload)),
+  updateMemberRole: (getToken: () => Promise<string | null>, memberId: string, role: string) =>
+    call<{ ok: boolean }>(getToken, `merchant-members/${encodeURIComponent(memberId)}/role`, { method: 'PATCH', body: JSON.stringify({ role }) }),
+  removeMember: (getToken: () => Promise<string | null>, memberId: string) =>
+    call<{ ok: boolean }>(getToken, `merchant-members/${encodeURIComponent(memberId)}`, { method: 'DELETE' }),
   apiKeys: (getToken: () => Promise<string | null>) => call<{ keys: ApiKeyRow[] }>(getToken, 'api-keys'),
   createApiKey: (getToken: () => Promise<string | null>, payload: { name: string; scopes: string[]; environment: 'live' | 'test' }) =>
     call<CreatedApiKey>(getToken, 'api-keys/create', jsonBody(payload)),

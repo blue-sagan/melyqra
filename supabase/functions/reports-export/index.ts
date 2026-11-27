@@ -1,6 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { withClerkAuth, jsonResponse, corsHeaders, routeSegments } from '../_shared/context.mjs'
+import { withAuth, jsonResponse, corsHeaders, routeSegments } from '../_shared/context.mjs'
 import { toPaymentsCsv, validateExportRange } from '../_shared/csv-export.mjs'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
@@ -17,7 +17,7 @@ const MAX_ROWS = 5000
 // GET /reports-export/export?from=YYYY-MM-DD&to=YYYY-MM-DD
 // Bounded (both dates required, <= 31 days, <= 5000 rows), phone numbers
 // masked, cells hardened against spreadsheet formula injection.
-async function handle(request: Request, ctx: { context: { merchantId: string; clerkUserId: string; can: (permission: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
+async function handle(request: Request, ctx: { context: { merchantId: string; userId: string; can: (permission: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
   const { context, origin, allowedOrigins } = ctx
   const parts = routeSegments(request, 'reports-export')
   if (request.method !== 'GET' || parts.length !== 1 || parts[0] !== 'export') {
@@ -50,5 +50,5 @@ async function handle(request: Request, ctx: { context: { merchantId: string; cl
   return new Response(toPaymentsCsv(rows.slice(0, MAX_ROWS)), { status: 200, headers })
 }
 
-const clerkRoute = withClerkAuth(handle, { requirePermission: 'reports:export' })
-Deno.serve((request: Request) => clerkRoute(request, { db }))
+const authedRoute = withAuth(handle, { requirePermission: 'reports:export' })
+Deno.serve((request: Request) => authedRoute(request, { db }))

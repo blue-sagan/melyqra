@@ -1,6 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { withClerkAuth, jsonResponse, readBoundedJson, routeSegments } from '../_shared/context.mjs'
+import { withAuth, jsonResponse, readBoundedJson, routeSegments } from '../_shared/context.mjs'
 import { encryptWebhookSecret, validateWebhookUrl, assertPublicHost, resolveHostDoh } from '../_shared/webhook-delivery.mjs'
 import { parseKeyring } from '../_shared/keyring.mjs'
 
@@ -27,7 +27,7 @@ async function auditLog(merchantId: string, actor: string, action: string, detai
   }
 }
 
-async function handle(request: Request, ctx: { context: { clerkUserId: string; merchantId: string; can: (permission: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
+async function handle(request: Request, ctx: { context: { userId: string; merchantId: string; can: (permission: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
   const { context, origin, allowedOrigins } = ctx
   const parts = routeSegments(request, 'webhooks')
 
@@ -83,7 +83,7 @@ async function handle(request: Request, ctx: { context: { clerkUserId: string; m
     }
     const { error } = await db.from('merchants').update({ webhook_url: body.webhook_url }).eq('id', context.merchantId)
     if (error) return jsonResponse(503, { error: 'config_update_failed' }, origin, allowedOrigins)
-    await auditLog(context.merchantId, context.clerkUserId, 'webhook.configured', { url: body.webhook_url })
+    await auditLog(context.merchantId, context.userId, 'webhook.configured', { url: body.webhook_url })
     return jsonResponse(200, { ok: true }, origin, allowedOrigins)
   }
 
@@ -95,12 +95,12 @@ async function handle(request: Request, ctx: { context: { clerkUserId: string; m
     const envelope = await encryptWebhookSecret(signingSecret, context.merchantId, webhookKeyring)
     const { error } = await db.from('merchants').update({ signing_secret_encrypted: envelope }).eq('id', context.merchantId)
     if (error) return jsonResponse(503, { error: 'rotation_failed' }, origin, allowedOrigins)
-    await auditLog(context.merchantId, context.clerkUserId, 'webhook.secret_rotated', {})
+    await auditLog(context.merchantId, context.userId, 'webhook.secret_rotated', {})
     return jsonResponse(200, { secret: signingSecret, note: 'Copy it now; it is stored encrypted and never shown again. Existing in-flight deliveries signed with the previous secret will fail verification for up to a minute.' }, origin, allowedOrigins)
   }
 
   return jsonResponse(405, { error: 'method_not_allowed' }, origin, allowedOrigins)
 }
 
-const clerkRoute = withClerkAuth(handle, { requirePermission: 'payments:read' })
-Deno.serve((request: Request) => clerkRoute(request, { db }))
+const authedRoute = withAuth(handle, { requirePermission: 'payments:read' })
+Deno.serve((request: Request) => authedRoute(request, { db }))

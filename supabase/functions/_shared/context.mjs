@@ -1,77 +1,36 @@
-// Shared request context: Clerk JWT verification, trusted membership resolution,
-// and server-side permission enforcement.
+// Shared request context: Supabase Auth session verification, trusted
+// membership resolution, and server-side permission enforcement.
 //
-// The trust boundary is explicit: a caller presents a Clerk session JWT. We
-// verify its signature against Clerk's JWKS, then resolve the trusted
-// membership row in `merchant_memberships` (keyed by the Clerk `sub`). The
-// merchant_id and role come from that database row, never from the token body
-// or from any client-supplied field. Every privileged action re-checks the
-// role's permissions.
+// The trust boundary is explicit: a caller presents a Supabase Auth access
+// token. We hand it to Supabase Auth (`auth.getUser`), which checks the
+// signature, expiry AND that the session has not been signed out or revoked.
+// We then resolve the trusted membership row in `merchant_memberships` (keyed
+// by the auth user id). The merchant_id and role come from that database row,
+// never from the token body or from any client-supplied field. Every
+// privileged action re-checks the role's permissions.
 
 import { can, assertPermission, isMerchantRole } from './merchant-permissions.mjs'
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
 const MAX_BODY_BYTES = 16384
+const JWT_SHAPE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-function base64UrlDecode(value) {
-  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]+$/.test(value)) throw new TypeError('Invalid base64url')
-  const base64 = value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (value.length % 4)) % 4)
-  return new TextDecoder('utf-8', { fatal: true }).decode(
-    Uint8Array.from(atob(base64), (character) => character.charCodeAt(0)),
-  )
-}
-
-function decodeJwt(token) {
-  const segments = token.split('.')
-  if (segments.length !== 3) throw new TypeError('Malformed JWT')
-  const header = JSON.parse(base64UrlDecode(segments[0]))
-  const payload = JSON.parse(base64UrlDecode(segments[1]))
-  const signature = Uint8Array.from(atob(segments[2].replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (segments[2].length % 4)) % 4)), (c) => c.charCodeAt(0))
-  return { header, payload, signature, signingInput: new TextEncoder().encode(`${segments[0]}.${segments[1]}`) }
-}
-
-let jwksCache = null
-let jwksCachedAt = 0
-
-async function fetchJwks(domain, fetchImpl) {
-  const now = Date.now()
-  if (jwksCache && now - jwksCachedAt < 300_000) return jwksCache
-  const response = await fetchImpl(`https://${domain}/.well-known/jwks.json`)
-  if (!response.ok) throw new TypeError('JWKS request failed')
-  const data = await response.json()
-  jwksCache = data.keys ?? []
-  jwksCachedAt = now
-  return jwksCache
-}
-
-async function importRsaPublicKey(jwk) {
-  const keyData = {
-    kty: jwk.kty,
-    n: jwk.n,
-    e: jwk.e,
-    alg: jwk.alg ?? 'RS256',
-    ext: true,
-  }
-  return crypto.subtle.importKey('jwk', keyData, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify'])
-}
-
-export async function verifyClerkToken(token, { domain, fetchImpl = fetch } = {}) {
-  if (!domain) throw new TypeError('Clerk domain is not configured')
-  const { header, payload, signature, signingInput } = decodeJwt(token)
-  if (header.alg !== 'RS256') throw new TypeError('Unsupported JWT algorithm')
-  const keys = await fetchJwks(domain, fetchImpl)
-  const jwk = keys.find((key) => key.kid === header.kid)
-  if (!jwk) throw new TypeError('No matching JWK')
-  const publicKey = await importRsaPublicKey(jwk)
-  const valid = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', publicKey, signature, signingInput)
-  if (!valid) throw new TypeError('Invalid JWT signature')
-  const nowSeconds = Math.floor(Date.now() / 1000)
-  if (typeof payload.exp !== 'number' || payload.exp < nowSeconds) throw new TypeError('JWT expired')
-  if (typeof payload.iat !== 'number' || payload.iat > nowSeconds + 300) throw new TypeError('JWT issued in the future')
-  if (payload.iss && payload.iss !== `https://${domain}` && payload.iss !== `https://${domain}/`) {
-    throw new TypeError('JWT issuer mismatch')
-  }
-  return payload
+/**
+ * Verify a Supabase access token and return the confirmed, non-anonymous user.
+ * @param {any} db service-role supabase-js client
+ * @param {string} token
+ * @returns {Promise<{ id: string, email: string }>}
+ */
+export async function verifySupabaseUser(db, token) {
+  if (typeof token !== 'string' || token.length > 8192 || !JWT_SHAPE.test(token)) throw new TypeError('Malformed token')
+  const { data, error } = await db.auth.getUser(token)
+  const user = data?.user
+  if (error || !user) throw new TypeError('Invalid session')
+  if (!UUID.test(user.id ?? '')) throw new TypeError('Invalid user id')
+  if (user.is_anonymous) throw new TypeError('Anonymous sessions are not allowed')
+  if (!user.email || !user.email_confirmed_at) throw new TypeError('E-mail not confirmed')
+  return { id: user.id, email: String(user.email).trim().toLowerCase() }
 }
 
 export class ContextError extends Error {
@@ -83,48 +42,61 @@ export class ContextError extends Error {
   }
 }
 
-// Resolve the trusted membership for a Clerk `sub`. Never trusts client input.
-export async function resolveMembership(db, clerkUserId) {
+// Resolve the trusted membership for an auth user id. Never trusts client input.
+export async function resolveMembership(db, userId) {
   const { data, error } = await db
     .from('merchant_memberships')
-    .select('merchant_id, role, email, status')
-    .eq('clerk_user_id', clerkUserId)
+    .select('id, merchant_id, role, email, status')
+    .eq('user_id', userId)
     .eq('status', 'active')
     .maybeSingle()
   if (error) throw error
   return data
 }
 
-export async function resolveContext(request, { db, clerkDomain, requirePermission: required, allowNoMembership = false } = {}) {
+/**
+ * @param {Request} request
+ * @param {{ db: any, requirePermission?: string, allowNoMembership?: boolean, verifyUser?: (db: any, token: string) => Promise<{ id: string, email: string }> }} options
+ */
+export async function resolveContext(request, { db, requirePermission: required, allowNoMembership = false, verifyUser = verifySupabaseUser } = /** @type {any} */ ({})) {
   const authHeader = request.headers.get('authorization') ?? ''
   const match = /^Bearer (.+)$/.exec(authHeader)
   if (!match) throw new ContextError(401, 'unauthorized')
-  const token = match[1]
-  let claims
+  let user
   try {
-    claims = await verifyClerkToken(token, { domain: clerkDomain })
+    user = await verifyUser(db, match[1])
   } catch {
     throw new ContextError(401, 'invalid_token')
   }
-  const clerkUserId = claims.sub
-  if (!clerkUserId) throw new ContextError(401, 'invalid_token')
-  const membership = await resolveMembership(db, clerkUserId)
+  const userId = user.id
+  let membership = await resolveMembership(db, userId)
+  if (!membership) {
+    // First request after an invited person signs in with the invited,
+    // confirmed address: bind the pending invitation to this user.
+    const { data: accepted, error } = await db.rpc('accept_member_invite', { p_user_id: userId })
+    if (error) throw error
+    if (accepted) membership = await resolveMembership(db, userId)
+  }
   if (!membership || !isMerchantRole(membership.role)) {
     if (allowNoMembership) {
       return {
-        clerkUserId,
+        userId,
+        memberId: null,
         merchantId: null,
         role: null,
-        email: claims.email ?? null,
+        email: user.email,
         hasMembership: false,
         can: () => false,
       }
     }
     throw new ContextError(403, 'no_membership')
   }
-  if (required) assertPermission(membership.role, required)
+  if (required) {
+    try { assertPermission(membership.role, required) } catch { throw new ContextError(403, 'insufficient_permission') }
+  }
   return {
-    clerkUserId,
+    userId,
+    memberId: membership.id,
     merchantId: membership.merchant_id,
     role: membership.role,
     email: membership.email,
@@ -171,15 +143,9 @@ export async function readBoundedJson(request, maxBytes = MAX_BODY_BYTES) {
   return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bodyBytes))
 }
 
-// Wrap a handler with Clerk auth + optional permission gate + CORS preflight.
-/**
- * @typedef {Object} ClerkAuthOptions
- * @property {string} [requirePermission] permission required before the handler runs
- * @property {boolean} [allowNoMembership] let requests through without a merchant membership (onboarding)
- * @property {string} [clerkDomain] Clerk domain override; defaults to the CLERK_DOMAIN env var
- */
-/** @param {(request: Request, ctx: any) => any} handler @param {{ requirePermission?: string, allowNoMembership?: boolean, clerkDomain?: string }} [options] */
-export function withClerkAuth(handler, { requirePermission: required, allowNoMembership = false, clerkDomain } = {}) {
+// Wrap a handler with Supabase Auth + optional permission gate + CORS preflight.
+/** @param {(request: Request, ctx: any) => any} handler @param {{ requirePermission?: string, allowNoMembership?: boolean }} [options] */
+export function withAuth(handler, { requirePermission: required, allowNoMembership = false } = {}) {
   return async function (request, ctx) {
     const allowedOrigins = (Deno.env.get('API_ALLOWED_ORIGINS') ?? '').split(',').map((s) => s.trim()).filter(Boolean)
     const origin = request.headers.get('origin')
@@ -199,7 +165,7 @@ export function withClerkAuth(handler, { requirePermission: required, allowNoMem
     const db = ctx?.db
     if (!db) return jsonResponse(500, { error: 'server_unavailable' }, origin, allowedOrigins)
     try {
-      const context = await resolveContext(request, { db, clerkDomain: clerkDomain ?? Deno.env.get('CLERK_DOMAIN'), requirePermission: required, allowNoMembership })
+      const context = await resolveContext(request, { db, requirePermission: required, allowNoMembership })
       return await handler(request, { ...ctx, context, origin, allowedOrigins })
     } catch (error) {
       if (error instanceof ContextError) return jsonResponse(error.status, { error: error.code }, origin, allowedOrigins)

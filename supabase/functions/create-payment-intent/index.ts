@@ -1,7 +1,7 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { validatePaymentRequest, sha256Bytes } from '../_shared/payment-core.mjs'
-import { withClerkAuth, jsonResponse, readBoundedJson } from '../_shared/context.mjs'
+import { withAuth, jsonResponse, readBoundedJson } from '../_shared/context.mjs'
 import { paymentIntentsAvailable } from '../_shared/payment-intent-handler.mjs'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
@@ -29,7 +29,7 @@ function validateBody(body: unknown) {
   return { ...payment, destination_id: b.destination_id, merchant_reference: (b.merchant_reference as string | null) ?? null }
 }
 
-async function handle(request: Request, ctx: { context: { merchantId: string; clerkUserId: string; role: string; can: (permission: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
+async function handle(request: Request, ctx: { context: { merchantId: string; userId: string; role: string; can: (permission: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
   const { context, origin, allowedOrigins } = ctx
   if (request.method !== 'POST') return jsonResponse(405, { error: 'method_not_allowed' }, origin, allowedOrigins)
   if (!paymentIntentsAvailable(Deno.env)) return jsonResponse(503, { error: 'payment_intents_unavailable' }, origin, allowedOrigins)
@@ -98,5 +98,5 @@ async function handle(request: Request, ctx: { context: { merchantId: string; cl
   return jsonResponse(202, { id: result.payment_id, status: result.status, created_at: result.created_at, replayed: result.replayed }, origin, allowedOrigins)
 }
 
-const clerkRoute = withClerkAuth(handle, { requirePermission: 'payments:write' })
-Deno.serve((request: Request) => clerkRoute(request, { db }))
+const authedRoute = withAuth(handle, { requirePermission: 'payments:write' })
+Deno.serve((request: Request) => authedRoute(request, { db }))

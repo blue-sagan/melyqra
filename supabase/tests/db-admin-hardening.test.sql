@@ -31,13 +31,14 @@
 -- Usage: run in the Supabase SQL editor or psql as postgres.
 
 do $$
-declare r text := ''; v jsonb; mid uuid; st text;
+declare r text := ''; v jsonb; mid uuid; st text; uid uuid := '0a0a0a0a-0000-4000-8000-0000000000b1';
 begin
-  v := public.create_merchant_for_user('test_onb_1', 'onb@example.com', 'ONB TEST', 'v1.test.envelope', null);
+  insert into auth.users (id, email, email_confirmed_at, aud, role) values (uid, 'onb@example.com', now(), 'authenticated', 'authenticated');
+  v := public.create_merchant_for_user(uid, 'ONB TEST', 'v1.test.envelope', null);
   mid := (v->>'merchant_id')::uuid;
-  r := r || case when exists(select 1 from public.merchant_memberships where merchant_id=mid and clerk_user_id='test_onb_1' and role='owner' and status='active') then 'P' else 'F' end;
+  r := r || case when exists(select 1 from public.merchant_memberships where merchant_id=mid and user_id=uid and role='owner' and status='active') then 'P' else 'F' end;
 
-  begin perform public.create_merchant_for_user('test_onb_1', 'onb@example.com', 'ONB TEST 2', 'v1.x', null); r := r || 'F';
+  begin perform public.create_merchant_for_user(uid, 'ONB TEST 2', 'v1.x', null); r := r || 'F';
   exception when others then get stacked diagnostics st = returned_sqlstate; r := r || case when st='23505' then 'P' else '['||st||']' end; end;
 
   begin insert into public.destinations(id,merchant_id,type,shortcode,passkey_encrypted) values ('dst_t1',mid,'till','1234','v1.pk'); r := r || 'F';
@@ -49,7 +50,7 @@ begin
   begin insert into public.destinations(id,merchant_id,type,shortcode,passkey_encrypted) values ('dst_t3',mid,'buygoods','1234','v1.pk'); r := r || 'F';
   exception when others then get stacked diagnostics st = returned_sqlstate; r := r || case when st='23505' then 'P' else '['||st||']' end; end;
 
-  perform public.append_audit_log(mid, 'test_onb_1', 'merchant.created', '{"name":"ONB TEST"}'::jsonb);
+  perform public.append_audit_log(mid, uid::text, 'merchant.created', '{"name":"ONB TEST"}'::jsonb);
   r := r || case when exists(select 1 from public.audit_logs where merchant_id=mid and action='merchant.created') then 'P' else 'F' end;
 
   set local role service_role;

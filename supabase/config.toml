@@ -21,40 +21,40 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.create-payment-intent]
-# Clerk-authenticated dashboard endpoint; the function verifies the Clerk
-# JWT against JWKS and resolves membership server-side.
+# Supabase Auth dashboard endpoint; the function verifies the Supabase Auth
+# session with Auth (auth.getUser) and resolves membership server-side.
 verify_jwt = false
 
 [functions.merchant-members]
-# Clerk-authenticated dashboard endpoint (team management).
+# Supabase Auth dashboard endpoint (team management).
 verify_jwt = false
 
 [functions.api-keys]
-# Clerk-authenticated dashboard endpoint (API key management).
+# Supabase Auth dashboard endpoint (API key management).
 verify_jwt = false
 
 [functions.refunds]
-# Clerk-authenticated dashboard endpoint (refund workflow).
+# Supabase Auth dashboard endpoint (refund workflow).
 verify_jwt = false
 
 [functions.settlements]
-# Clerk-authenticated dashboard endpoint (settlements + reconciliation).
+# Supabase Auth dashboard endpoint (settlements + reconciliation).
 verify_jwt = false
 
 [functions.payments]
-# Clerk-authenticated dashboard endpoint (payment list + event history).
+# Supabase Auth dashboard endpoint (payment list + event history).
 verify_jwt = false
 
 [functions.merchant-admin]
-# Clerk-authenticated dashboard endpoint (onboarding, destinations, audit).
+# Supabase Auth dashboard endpoint (onboarding, destinations, audit).
 verify_jwt = false
 
 [functions.webhooks]
-# Clerk-authenticated dashboard endpoint (webhook config + delivery monitor).
+# Supabase Auth dashboard endpoint (webhook config + delivery monitor).
 verify_jwt = false
 
 [functions.reports-export]
-# Clerk-authenticated dashboard endpoint (bounded CSV export).
+# Supabase Auth dashboard endpoint (bounded CSV export).
 verify_jwt = false
 
 [functions.health]

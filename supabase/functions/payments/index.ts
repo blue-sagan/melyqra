@@ -1,6 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { withClerkAuth, jsonResponse, routeSegments } from '../_shared/context.mjs'
+import { withAuth, jsonResponse, routeSegments } from '../_shared/context.mjs'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
 const secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>
@@ -59,5 +59,5 @@ async function handle(request: Request, ctx: { context: { merchantId: string; ro
   return jsonResponse(405, { error: 'method_not_allowed' }, origin, allowedOrigins)
 }
 
-const clerkRoute = withClerkAuth(handle, { requirePermission: 'payments:read' })
-Deno.serve((request: Request) => clerkRoute(request, { db }))
+const authedRoute = withAuth(handle, { requirePermission: 'payments:read' })
+Deno.serve((request: Request) => authedRoute(request, { db }))

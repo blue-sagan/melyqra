@@ -1,6 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { withClerkAuth, jsonResponse, readBoundedJson, routeSegments } from '../_shared/context.mjs'
+import { withAuth, jsonResponse, readBoundedJson, routeSegments } from '../_shared/context.mjs'
 import { encryptWebhookSecret, validateWebhookUrl, assertPublicHost, resolveHostDoh } from '../_shared/webhook-delivery.mjs'
 import { encryptDestinationPasskey } from '../_shared/daraja-adapter.mjs'
 import { parseKeyring } from '../_shared/keyring.mjs'
@@ -35,7 +35,7 @@ async function checkWebhookUrl(url: string): Promise<void> {
   await assertPublicHost(hostname, resolveHostDoh)
 }
 
-async function handle(request: Request, ctx: { context: { clerkUserId: string; email: string | null; merchantId: string | null; hasMembership: boolean; can: (permission: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
+async function handle(request: Request, ctx: { context: { userId: string; email: string | null; merchantId: string | null; hasMembership: boolean; can: (permission: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
   const { context, origin, allowedOrigins } = ctx
   const parts = routeSegments(request, 'merchant-admin')
 
@@ -65,16 +65,16 @@ async function handle(request: Request, ctx: { context: { clerkUserId: string; e
     const signingSecret = toHex(crypto.getRandomValues(new Uint8Array(32)))
     // The RPC validates the envelope shape only; the envelope is immediately
     // re-bound to the real merchant id once the RPC returns it.
-    const temporaryEnvelope = await encryptWebhookSecret(signingSecret, `onboarding:${context.clerkUserId}`, webhookKeyring)
+    const temporaryEnvelope = await encryptWebhookSecret(signingSecret, `onboarding:${context.userId}`, webhookKeyring)
     const { data: created, error: createError } = await db.rpc('create_merchant_for_user', {
-      p_clerk_user_id: context.clerkUserId,
-      p_email: context.email ?? `${context.clerkUserId}@melyqra.placeholder`,
+      p_user_id: context.userId,
       p_name: body.name.trim(),
       p_signing_secret_encrypted: temporaryEnvelope,
       p_webhook_url: webhookUrl,
     })
     if (createError) {
       if (createError.code === '23505') return jsonResponse(409, { error: 'already_has_merchant' }, origin, allowedOrigins)
+      if (createError.code === '22023') return jsonResponse(403, { error: 'email_not_confirmed' }, origin, allowedOrigins)
       return jsonResponse(503, { error: 'merchant_creation_failed' }, origin, allowedOrigins)
     }
     const merchantId = (created as { merchant_id: string }).merchant_id
@@ -83,10 +83,10 @@ async function handle(request: Request, ctx: { context: { clerkUserId: string; e
       const { error: rebindError } = await db.from('merchants').update({ signing_secret_encrypted: boundEnvelope }).eq('id', merchantId)
       if (rebindError) throw rebindError
     } catch {
-      await db.rpc('remove_member', { p_merchant_id: merchantId, p_target_clerk_user_id: context.clerkUserId }).then(() => undefined, () => undefined)
+      await db.rpc('abort_merchant_onboarding', { p_merchant_id: merchantId, p_user_id: context.userId }).then(() => undefined, () => undefined)
       return jsonResponse(503, { error: 'merchant_creation_failed' }, origin, allowedOrigins)
     }
-    await auditLog(merchantId, context.clerkUserId, 'merchant.created', { name: body.name.trim() })
+    await auditLog(merchantId, context.userId, 'merchant.created', { name: body.name.trim() })
     return jsonResponse(201, { merchant_id: merchantId, role: 'owner' }, origin, allowedOrigins)
   }
 
@@ -135,7 +135,7 @@ async function handle(request: Request, ctx: { context: { clerkUserId: string; e
     })
     if (error?.code === '23505') return jsonResponse(409, { error: 'destination_exists' }, origin, allowedOrigins)
     if (error) return jsonResponse(503, { error: 'destination_creation_failed' }, origin, allowedOrigins)
-    await auditLog(context.merchantId, context.clerkUserId, 'destination.created', { destination_id: destinationId, type: body.type })
+    await auditLog(context.merchantId, context.userId, 'destination.created', { destination_id: destinationId, type: body.type })
     return jsonResponse(201, { id: destinationId }, origin, allowedOrigins)
   }
 
@@ -156,5 +156,5 @@ async function handle(request: Request, ctx: { context: { clerkUserId: string; e
 }
 
 // Onboarding must reach this function before a membership exists.
-const clerkRoute = withClerkAuth(handle, { allowNoMembership: true })
-Deno.serve((request: Request) => clerkRoute(request, { db }))
+const authedRoute = withAuth(handle, { allowNoMembership: true })
+Deno.serve((request: Request) => authedRoute(request, { db }))

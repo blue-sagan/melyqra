@@ -1,5 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Show, SignInButton, SignUpButton, UserButton, useAuth } from '@clerk/react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useAuth } from './lib/auth'
+import { authConfigured, getAccessToken, supabase } from './lib/supabase'
+import { Link, navigate, safeNext, useLocation } from './lib/router'
+import { LandingPage } from './pages/Landing'
+import { AuthCallbackPage, ForgotPasswordPage, ResetPasswordPage, SignInPage, SignUpPage } from './pages/AuthPages'
+import './pages/site.css'
 import { can } from '../supabase/functions/_shared/merchant-permissions.mjs'
 import './App.css'
 import { api, ApiError } from './api'
@@ -11,9 +16,6 @@ type MerchantRole = 'owner' | 'admin' | 'developer' | 'finance' | 'operations' |
 type TokenGetter = () => Promise<string | null>
 type View = 'overview' | 'transactions' | 'team' | 'api-keys' | 'refunds' | 'settlements' | 'webhooks' | 'settings'
 
-const clerkKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
-
 function money(amount: number, currency = 'KES') {
   return new Intl.NumberFormat('en-KE', { style: 'currency', currency, maximumFractionDigits: 0 }).format(amount)
 }
@@ -24,7 +26,11 @@ function formatDate(value: string) {
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.code === 'no_membership') return 'Your account is not linked to a merchant workspace yet. Ask an owner to invite you.'
+    if (error.code === 'no_membership') return 'Your account is not linked to a merchant workspace yet. If you were invited, sign in with the exact email address the invitation was sent to.'
+    if (error.code === 'invalid_token' || error.code === 'not_signed_in') return 'Your session has ended. Sign in again.'
+    if (error.code === 'already_a_member') return 'That email address is already an active member of this workspace.'
+    if (error.code === 'member_not_found') return 'That member no longer exists. Refresh the list.'
+    if (error.code === 'email_not_confirmed') return 'Confirm your email address before creating a workspace.'
     if (error.code === 'insufficient_permission') return 'Your role does not permit this action.'
     if (error.code === 'rate_limited') return 'Too many requests. Wait a minute and try again.'
     if (error.code === 'payment_intents_unavailable') return 'Payment collection is not switched on yet for this workspace.'
@@ -46,9 +52,8 @@ interface PaymentRow {
   account_reference?: string
 }
 
-function AuthenticatedDashboard() {
-  const { getToken: getClerkToken, userId } = useAuth()
-  const getToken = useMemo(() => async () => getClerkToken(), [getClerkToken]) as TokenGetter
+function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut: () => void }) {
+  const getToken = useMemo<TokenGetter>(() => getAccessToken, [])
   const [view, setView] = useState<View>('overview')
   const [payments, setPayments] = useState<PaymentRow[]>([])
   const [role, setRole] = useState<MerchantRole>('analyst')
@@ -71,6 +76,7 @@ function AuthenticatedDashboard() {
       } catch (loadError) {
         if (!live) return
         if (loadError instanceof ApiError && loadError.code === 'no_membership') setNeedsOnboarding(true)
+        else if (loadError instanceof ApiError && loadError.status === 401) onSignOut()
         else setError(errorMessage(loadError))
       } finally {
         if (live) setLoading(false)
@@ -78,7 +84,7 @@ function AuthenticatedDashboard() {
     }
     void load()
     return () => { live = false }
-  }, [getToken, userId, refreshId])
+  }, [getToken, refreshId, onSignOut])
 
   const successful = payments.filter((payment) => payment.status === 'succeeded')
   const failed = payments.filter((payment) => payment.status === 'failed')
@@ -98,7 +104,7 @@ function AuthenticatedDashboard() {
 
   return <div className="app-shell">
     <aside className="sidebar">
-      <a className="brand" href="#overview" aria-label="Melyqra home"><span className="brand-accent" aria-hidden="true" /><span>MELYQRA<small>PAYMENT INFRASTRUCTURE</small></span></a>
+      <a className="brand" href="/app" aria-label="Melyqra dashboard"><span className="brand-accent" aria-hidden="true" /><span>MELYQRA<small>PAYMENT INFRASTRUCTURE</small></span></a>
       <div className="workspace-label">WORKSPACE</div>
       <div className="merchant-switch"><span className="merchant-avatar">{role.slice(0, 1).toUpperCase()}</span><span><b>{role} workspace</b><small>Server-verified membership</small></span></div>
       <div className="nav-label">PAYMENTS</div>
@@ -107,12 +113,12 @@ function AuthenticatedDashboard() {
           <span className="nav-icon">{item.icon}</span> {item.label}{item.count !== undefined && <span className="nav-count">{item.count}</span>}
         </button>)}
       <div className="nav-label spaced">ACCOUNT</div>
-      <div className="sidebar-note"><span className="secure-dot" /> Secure connection<br /><small>Clerk session · verified membership</small></div>
+      <div className="sidebar-note"><span className="secure-dot" /> Secure connection<br /><small>Supabase Auth session · verified membership</small></div>
       <div className="sidebar-footer"><span className="secure-dot" /><span><b>Protected workspace</b><small>Roles enforced server-side</small></span></div>
     </aside>
 
     <main className="main-area">
-      <header className="topbar"><div className="breadcrumb">Workspace <span>/</span> <b>{views.find((item) => item.id === view)?.label ?? view}</b></div><div className="top-actions"><span className="environment"><i /> {role.toUpperCase()}</span><div className="divider" /><UserButton /></div></header>
+      <header className="topbar"><div className="breadcrumb">Workspace <span>/</span> <b>{views.find((item) => item.id === view)?.label ?? view}</b></div><div className="top-actions"><span className="environment"><i /> {role.toUpperCase()}</span><div className="divider" /><div className="account-menu"><span className="account-email" title={email}>{email}</span><button className="signout-button" onClick={onSignOut}>Sign out</button></div></div></header>
       <div className="content">
         <div className="welcome-row"><div><div className="eyebrow">MELYQRA MERCHANT WORKSPACE <span className="live-label"><i /> VERIFIED SESSION</span></div><h1>{views.find((item) => item.id === view)?.label ?? 'Overview'}</h1><p className="subtitle">A clear view of payments moving through your business.</p></div><div className="range-select" aria-label="Record coverage">Latest 200 records</div></div>
 
@@ -218,7 +224,8 @@ function TeamView({ getToken, role }: { getToken: TokenGetter; role: MerchantRol
   const [members, setMembers] = useState<Awaited<ReturnType<typeof api.members>>['members']>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [form, setForm] = useState({ clerk_user_id: '', email: '', role: 'developer' })
+  const [form, setForm] = useState({ email: '', role: 'developer' })
+  const [invited, setInvited] = useState('')
   const [busy, setBusy] = useState(false)
 
   async function load() {
@@ -232,17 +239,17 @@ function TeamView({ getToken, role }: { getToken: TokenGetter; role: MerchantRol
     event.preventDefault()
     setBusy(true)
     setError('')
-    try { await api.inviteMember(getToken, form); setForm({ clerk_user_id: '', email: '', role: 'developer' }); await load() } catch (inviteError) { setError(errorMessage(inviteError)) } finally { setBusy(false) }
+    try { await api.inviteMember(getToken, { email: form.email.trim(), role: form.role }); setInvited(form.email.trim().toLowerCase()); setForm({ email: '', role: 'developer' }); await load() } catch (inviteError) { setError(errorMessage(inviteError)) } finally { setBusy(false) }
   }
 
-  async function changeRole(clerkUserId: string, next: string) {
+  async function changeRole(memberId: string, next: string) {
     setError('')
-    try { await api.updateMemberRole(getToken, clerkUserId, next); await load() } catch (changeError) { setError(errorMessage(changeError)) }
+    try { await api.updateMemberRole(getToken, memberId, next); await load() } catch (changeError) { setError(errorMessage(changeError)) }
   }
 
-  async function remove(clerkUserId: string) {
+  async function remove(memberId: string) {
     setError('')
-    try { await api.removeMember(getToken, clerkUserId); await load() } catch (removeError) { setError(errorMessage(removeError)) }
+    try { await api.removeMember(getToken, memberId); await load() } catch (removeError) { setError(errorMessage(removeError)) }
   }
 
   return <section className="panel">
@@ -250,30 +257,30 @@ function TeamView({ getToken, role }: { getToken: TokenGetter; role: MerchantRol
     {error && <div className="notice error-notice" role="alert"><span>!</span><div><small>{error}</small></div></div>}
     {loading ? <div className="table-state">Loading members…</div> : <div className="table-scroll"><table><thead><tr><th scope="col">MEMBER</th><th scope="col">ROLE</th><th scope="col">STATUS</th><th scope="col">JOINED</th><th scope="col" /></tr></thead><tbody>
       {members.map((member) => <tr key={member.id}>
-        <td>{member.email ?? member.clerk_user_id}</td>
+        <td>{member.email}</td>
         <td>
           {manage && member.role !== 'owner' && member.status !== 'removed'
-            ? <select className="field-input" value={member.role} onChange={(event) => void changeRole(member.clerk_user_id, event.target.value)}>
+            ? <select className="field-input" value={member.role} onChange={(event) => void changeRole(member.id, event.target.value)}>
               {['admin', 'developer', 'finance', 'operations', 'analyst'].map((option) => <option key={option} value={option}>{option}</option>)}
             </select>
             : member.role}
         </td>
-        <td><span className="status-pill {member.status === 'active' ? 'succeeded' : 'pending'}">{member.status}</span></td>
+        <td><span className={`status-pill ${member.status === 'active' ? 'succeeded' : 'pending'}`}>{member.status === 'invited' ? 'invited · awaiting sign-in' : member.status}</span></td>
         <td>{formatDate(member.created_at)}</td>
-        <td>{manage && member.role !== 'owner' && member.status !== 'removed' && <button className="text-action" onClick={() => void remove(member.clerk_user_id)}>Remove</button>}</td>
+        <td>{manage && member.role !== 'owner' && member.status !== 'removed' && <button className="text-action" onClick={() => void remove(member.id)}>{member.status === 'invited' ? 'Cancel invite' : 'Remove'}</button>}</td>
       </tr>)}
     </tbody></table></div>}
     {manage && <form className="inline-form" onSubmit={(event) => void submit(event)}>
       <h3>Invite a member</h3>
       <div className="form-row">
-        <input className="field-input" placeholder="Clerk user id" value={form.clerk_user_id} onChange={(event) => setForm({ ...form, clerk_user_id: event.target.value })} required />
-        <input className="field-input" type="email" placeholder="Email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} required />
+        <input className="field-input" type="email" placeholder="Work email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} required />
         <select className="field-input" value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}>
           {['admin', 'developer', 'finance', 'operations', 'analyst'].map((option) => <option key={option} value={option}>{option}</option>)}
         </select>
         <button className="primary-action" disabled={busy}>{busy ? 'Inviting…' : 'Invite'}</button>
       </div>
-      <small>Membership is stored server-side; the Clerk user id must match the invitee's account.</small>
+      {invited && <div className="notice info-notice" role="status"><span>i</span><div><b>Invitation saved for {invited}</b><small>Melyqra does not email invitations yet. Send them this link: {window.location.origin}/sign-up. They join automatically once they confirm that email address and sign in.</small></div></div>}
+      <small>Invites are tied to an email address. The invitee joins after signing up or signing in with that confirmed address.</small>
     </form>}
   </section>
 }
@@ -496,7 +503,7 @@ function OnboardingScreen({ getToken, onDone }: { getToken: TokenGetter; onDone:
   }
 
   return <section className="panel">
-    <div className="panel-heading"><div><h2>Create your merchant workspace</h2><p>You are signed in but not linked to a merchant yet. Registering makes you the owner.</p></div></div>
+    <div className="panel-heading"><div><h2>Create your merchant workspace</h2><p>You are signed in but not linked to a merchant yet. Registering makes you the owner. Joining a teammate’s workspace instead? Ask them to invite this email address, then refresh.</p></div></div>
     {error && <div className="notice error-notice" role="alert"><span>!</span><div><small>{error}</small></div></div>}
     <form className="inline-form" onSubmit={(event) => void submit(event)}>
       <div className="form-row">
@@ -665,19 +672,51 @@ function TransactionTable({ payments, loading, onSelect }: { payments: PaymentRo
 }
 
 function InitialSetup() {
-  return <div className="setup-screen"><div className="setup-card"><span className="brand-accent setup-accent" aria-hidden="true" /><p className="eyebrow">{import.meta.env.DEV ? 'INITIAL SETUP' : 'MELYQRA MERCHANT PORTAL'}</p><h1>{import.meta.env.DEV ? 'Connect your Melyqra workspace' : 'Merchant access is being prepared'}</h1><p>{import.meta.env.DEV ? <>Add the Clerk publishable key and the Melyqra Supabase URL to <code>.env.local</code>. No service-role key belongs in the browser.</> : 'Secure merchant sign-in is not configured yet. This preview does not process payments.'}</p>{import.meta.env.DEV && <div className="setup-steps"><span>01</span> Configure Clerk as a Supabase third-party auth provider<span>02</span> Add the member to merchant_memberships keyed by the Clerk user id<span>03</span> Sign in to load data through verified Edge Functions</div>}</div></div>
+  return <div className="setup-screen"><div className="setup-card"><span className="brand-accent setup-accent" aria-hidden="true" /><p className="eyebrow">{import.meta.env.DEV ? 'INITIAL SETUP' : 'MELYQRA MERCHANT PORTAL'}</p><h1>{import.meta.env.DEV ? 'Connect your Melyqra workspace' : 'Merchant access is being prepared'}</h1><p>{import.meta.env.DEV ? <>Add <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> to <code>.env.local</code>. No service-role key belongs in the browser.</> : 'Secure merchant sign-in is not configured yet. This preview does not process payments.'}</p>{import.meta.env.DEV && <div className="setup-steps"><span>01</span> Copy the publishable key from Supabase → Project Settings → API Keys<span>02</span> Add your local URL to Auth → URL Configuration → Redirect URLs<span>03</span> Sign up, confirm your email and create a workspace</div>}</div></div>
 }
 
-function AuthGate() {
-  return <Show when="signed-out"><div className="setup-screen"><div className="setup-card"><span className="brand-accent setup-accent" aria-hidden="true" /><p className="eyebrow">MELYQRA MERCHANT PORTAL</p><h1>Payments, with clarity.</h1><p>Sign in to your secure merchant workspace.</p><div className="auth-actions"><SignInButton mode="modal">Sign in</SignInButton><SignUpButton mode="modal">Create account</SignUpButton></div><small className="auth-caption">Authentication is managed securely by Clerk.</small></div></div></Show>
+function FullPageStatus({ title }: { title: string }) {
+  return <div className="setup-screen"><div className="setup-card"><span className="brand-accent setup-accent" aria-hidden="true" /><p className="eyebrow">MELYQRA MERCHANT PORTAL</p><h1>{title}</h1></div></div>
 }
 
-function SignedInWorkspace() {
-  const { userId, orgId } = useAuth()
-  return <AuthenticatedDashboard key={`${userId ?? 'user'}:${orgId ?? 'merchant'}`} />
+function NotFound() {
+  return <div className="setup-screen"><div className="setup-card"><span className="brand-accent setup-accent" aria-hidden="true" /><p className="eyebrow">404</p><h1>Page not found</h1><p>The page you were looking for does not exist.</p><div className="auth-actions"><Link to="/">Go to home</Link><Link to="/app">Open dashboard</Link></div></div></div>
+}
+
+function Redirect({ to }: { to: string }) {
+  useEffect(() => { navigate(to, { replace: true }) }, [to])
+  return null
+}
+
+function DashboardRoute() {
+  const { session, ready, signOut } = useAuth()
+  const { path } = useLocation()
+  const handleSignOut = useCallback(() => { void signOut().finally(() => navigate('/sign-in', { replace: true })) }, [signOut])
+  if (!ready) return <FullPageStatus title="Loading your workspace…" />
+  if (!session) return <Redirect to={`/sign-in?next=${encodeURIComponent(path)}`} />
+  return <AuthenticatedDashboard key={session.user.id} email={session.user.email ?? ''} onSignOut={handleSignOut} />
+}
+
+/** Signed-in visitors skip the auth screens. */
+function GuestOnly({ children }: { children: ReactNode }) {
+  const { session, ready } = useAuth()
+  const { search } = useLocation()
+  if (ready && session) return <Redirect to={safeNext(search.get('next'))} />
+  return <>{children}</>
 }
 
 export default function App() {
-  if (!clerkKey || !supabaseUrl) return <InitialSetup />
-  return <><Show when="signed-in"><SignedInWorkspace /></Show><AuthGate /></>
+  const { path } = useLocation()
+  if (path === '/') return <LandingPage />
+  if (!authConfigured || !supabase) return <InitialSetup />
+  switch (path) {
+    case '/sign-in': return <GuestOnly><SignInPage /></GuestOnly>
+    case '/sign-up': return <GuestOnly><SignUpPage /></GuestOnly>
+    case '/forgot-password': return <ForgotPasswordPage />
+    case '/reset-password': return <ResetPasswordPage />
+    case '/auth/callback': return <AuthCallbackPage />
+    default:
+      if (path === '/app' || path.startsWith('/app/')) return <DashboardRoute />
+      return <NotFound />
+  }
 }

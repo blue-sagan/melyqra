@@ -10,7 +10,7 @@
 //       manifest produced by scripts/bundle-functions.mjs.
 //   node scripts/e2e-sandbox.mjs pay
 //       Create a sandbox STK push through POST /payment-intents and, when a
-//       Clerk token is supplied, poll GET /payments/:id until it is terminal.
+//       Supabase access token is supplied, poll GET /payments/:id until it is terminal.
 //   node scripts/e2e-sandbox.mjs listen [port]
 //       Local webhook receiver that verifies x-melyqra-signature. Expose it
 //       with a public HTTPS tunnel and set that URL as the merchant webhook.
@@ -21,8 +21,10 @@
 //   MELYQRA_DESTINATION_ID    dst_…                 (pay)
 //   MELYQRA_TEST_PHONE        07XXXXXXXX / 2547…    (pay; a real Safaricom line you hold)
 //   MELYQRA_AMOUNT            whole KES, default 1  (pay)
-//   MELYQRA_CLERK_TOKEN       optional; enables status polling (use a JWT
-//                             template with a >= 10 minute lifetime)
+//   MELYQRA_ACCESS_TOKEN      optional; enables status polling. A Supabase
+//                             access token for a member (browser devtools:
+//                             localStorage sb-…-auth-token → access_token;
+//                             valid for 1 hour)
 //   MELYQRA_POLL_TIMEOUT_S    default 180
 //   MELYQRA_WEBHOOK_SECRET    signing secret from Webhooks → Rotate (listen)
 
@@ -129,15 +131,15 @@ export async function createIntent({ baseUrl, request, fetchImpl = fetch }) {
   return data
 }
 
-export async function pollPayment({ baseUrl, paymentId, clerkToken, fetchImpl = fetch, sleep, now = Date.now, intervalMs = 5000, timeoutMs = 180000, onStatus = () => {} }) {
+export async function pollPayment({ baseUrl, paymentId, accessToken, fetchImpl = fetch, sleep, now = Date.now, intervalMs = 5000, timeoutMs = 180000, onStatus = () => {} }) {
   const deadline = now() + timeoutMs
   let lastStatus = null
   for (;;) {
     const response = await fetchImpl(`${baseUrl}/payments/${encodeURIComponent(paymentId)}`, {
-      headers: { authorization: `Bearer ${clerkToken}` },
+      headers: { authorization: `Bearer ${accessToken}` },
     })
     const data = await readJson(response)
-    if (response.status === 401) throw new E2EError('token_expired', 'Clerk token rejected (expired?). Use a JWT template with a longer lifetime, or follow the payment in the dashboard.')
+    if (response.status === 401) throw new E2EError('token_expired', 'Supabase access token rejected (expired?). Copy a fresh access_token from the dashboard session, or follow the payment in the dashboard.')
     if (response.status === 200 && data.payment) {
       const status = data.payment.status
       if (status !== lastStatus) {
@@ -258,14 +260,14 @@ async function main(argv, env) {
     console.log(`→ STK push KES ${env.MELYQRA_AMOUNT ?? 1} to ${maskPhone(env.MELYQRA_TEST_PHONE)} (idempotency ${idempotencyKey})`)
     const intent = await createIntent({ baseUrl, request })
     console.log(`✓ payment ${intent.id} ${intent.status}${intent.replayed ? ' (replayed)' : ''} — approve the prompt on the handset`)
-    if (!env.MELYQRA_CLERK_TOKEN) {
-      console.log('No MELYQRA_CLERK_TOKEN: follow the payment in Dashboard → Payments, or watch your webhook receiver.')
+    if (!env.MELYQRA_ACCESS_TOKEN) {
+      console.log('No MELYQRA_ACCESS_TOKEN: follow the payment in Dashboard → Payments, or watch your webhook receiver.')
       return
     }
     const result = await pollPayment({
       baseUrl,
       paymentId: intent.id,
-      clerkToken: env.MELYQRA_CLERK_TOKEN,
+      accessToken: env.MELYQRA_ACCESS_TOKEN,
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       timeoutMs: Number(env.MELYQRA_POLL_TIMEOUT_S ?? 180) * 1000,
       onStatus: (status) => console.log(`  status → ${status}`),
