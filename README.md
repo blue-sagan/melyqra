@@ -12,7 +12,7 @@ Provider credentials, live deployment, and real sandbox traffic are still pendin
 
 ## Hosting status
 
-A Netlify project exists, but it has no published deployment yet. Clerk has not been configured, so merchant sign-in is unavailable. No live URL is currently available and this project cannot accept or process payments.
+The portal is deployed from GitHub `main` to Netlify at https://melyqra-merchant-portal.netlify.app. Until `VITE_CLERK_PUBLISHABLE_KEY` is set in Netlify and the Edge Functions are deployed to Supabase, it shows the "Merchant access is being prepared" screen. It cannot accept or process payments. See [`docs/deployment.md`](docs/deployment.md) for the full go-live runbook.
 
 ## Run locally
 
@@ -29,9 +29,9 @@ The project already has `merchants`, `payments`, `payment_events`, `settlements`
 
 Before enabling Clerk-backed data access, resolve the identity mapping with a migration plan. The existing `admin_users.id` is a UUID foreign key to Supabase `auth.users`, while Clerk’s default subject is a Clerk user ID. Do not cast Clerk IDs to UUID or use service-role credentials in the browser to work around this mismatch. The `merchant_id` claim must come from trusted server-side membership/authorization data and must agree with the internal user mapping.
 
-The current database has no deployed Supabase Edge Functions. Local payment-intent and Daraja-dispatch source is under development, but its migration and callback path are not verified; do not expose it until these are tested in staging.
+The Supabase project has no deployed Edge Functions yet (deploy steps: `docs/deployment.md`). Local payment-intent and Daraja-dispatch source is under development, but its migration and callback path are not verified; do not expose it until these are tested in staging.
 
-## Edge Function surface (local, not yet deployed)
+## Edge Function surface (source complete, not yet deployed to Supabase)
 
 All functions validate their own credentials (`verify_jwt = false` in `supabase/config.toml`):
 

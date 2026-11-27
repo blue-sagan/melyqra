@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Unit tests
+        run: npm test
+      - name: Lint
+        run: npm run lint --if-present
+      - name: Type-check Edge Functions
+        run: npm run check:edge
+      - name: Build dashboard
+        run: npm run build
+      - name: Dependency audit (runtime deps)
+        run: npm audit --omit=dev --audit-level=high
