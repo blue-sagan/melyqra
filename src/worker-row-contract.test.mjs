@@ -28,3 +28,12 @@ test('daraja-dispatch: loadPaymentDestination selects destination_id before reso
   const sel = /from\('payments'\)\s*\.select\('([^']+)'\)/.exec(src)
   assert.ok(sel && sel[1].split(',').map((c) => c.trim()).includes('destination_id'))
 })
+
+test('merchant-admin: passkey validation matches the encrypt helper (>= 8 chars, no control chars)', async () => {
+  const src = read('merchant-admin')
+  assert.match(src, /body\.passkey\.length < 8 \|\| body\.passkey\.length > 64/)
+  const { encryptDestinationPasskey } = await import('../supabase/functions/_shared/daraja-adapter.mjs')
+  const keyring = { activeKeyId: 'k', keys: { k: Buffer.alloc(32, 7).toString('base64url') } }
+  await assert.rejects(() => encryptDestinationPasskey('1234567', 'dst_x', keyring))
+  assert.match(await encryptDestinationPasskey('12345678', 'dst_x', keyring), /^v1\.k\./)
+})

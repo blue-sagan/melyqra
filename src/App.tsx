@@ -632,7 +632,7 @@ function SettingsView({ getToken, role }: { getToken: TokenGetter; role: Merchan
             <option value="buygoods">Buy Goods (Till)</option>
           </select>
           <input className="field-input" placeholder="Shortcode (digits)" value={form.shortcode} onChange={(event) => setForm({ ...form, shortcode: event.target.value })} required minLength={4} maxLength={12} pattern="[0-9]{4,12}" />
-          <input className="field-input" type="password" placeholder="Passkey" value={form.passkey} onChange={(event) => setForm({ ...form, passkey: event.target.value })} required minLength={6} maxLength={64} />
+          <input className="field-input" type="password" placeholder="Passkey" value={form.passkey} onChange={(event) => setForm({ ...form, passkey: event.target.value })} required minLength={8} maxLength={64} />
           <input className="field-input" placeholder="Account reference (optional)" value={form.account_reference} onChange={(event) => setForm({ ...form, account_reference: event.target.value })} maxLength={12} />
           <button className="primary-action" disabled={busy}>{busy ? 'Adding…' : 'Add'}</button>
         </div>

@@ -115,7 +115,7 @@ async function handle(request: Request, ctx: { context: { clerkUserId: string; e
     }
     if (typeof body.type !== 'string' || !['paybill', 'buygoods'].includes(body.type)) return jsonResponse(422, { error: 'invalid_type' }, origin, allowedOrigins)
     if (typeof body.shortcode !== 'string' || !/^\d{4,12}$/.test(body.shortcode)) return jsonResponse(422, { error: 'invalid_shortcode' }, origin, allowedOrigins)
-    if (typeof body.passkey !== 'string' || body.passkey.length < 6 || body.passkey.length > 64) return jsonResponse(422, { error: 'invalid_passkey' }, origin, allowedOrigins)
+    if (typeof body.passkey !== 'string' || body.passkey.length < 8 || body.passkey.length > 64 || /[\u0000-\u001f\u007f]/.test(body.passkey)) return jsonResponse(422, { error: 'invalid_passkey' }, origin, allowedOrigins)
     if (body.account_reference !== undefined && body.account_reference !== null && body.account_reference !== '' && (typeof body.account_reference !== 'string' || !/^[A-Za-z0-9._-]{1,12}$/.test(body.account_reference))) {
       return jsonResponse(422, { error: 'invalid_account_reference' }, origin, allowedOrigins)
     }

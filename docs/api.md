@@ -175,7 +175,7 @@ rules:
   merchant with the caller as Owner and a freshly generated, envelope-encrypted
   webhook signing secret.
 - Destinations (`merchant-admin/destinations`): `type` is `paybill` or
-  `buygoods`, `shortcode` 4–12 digits, passkey 6–64 chars (encrypted at rest,
+  `buygoods`, `shortcode` 4–12 digits, passkey 8–64 chars, no control characters (encrypted at rest,
   never returned). Duplicate `(type, shortcode)` returns `409 destination_exists`.
 - Webhook URL changes (`PUT webhooks/config`) are validated for HTTPS and the
   host is resolved via DNS-over-HTTPS; private/loopback/link-local targets are
