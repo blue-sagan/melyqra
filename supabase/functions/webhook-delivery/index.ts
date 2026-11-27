@@ -1,10 +1,11 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { createWebhookDeliveryHandler } from '../_shared/webhook-delivery.mjs'
+import { parseKeyring } from '../_shared/keyring.mjs'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
 const secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>
-const backendSecretKey = secretKeys.default
+const backendSecretKey = secretKeys.default ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
 const workerSecret = Deno.env.get('WEBHOOK_DELIVERY_SECRET')
 if (!supabaseUrl || !backendSecretKey || !workerSecret) throw new Error('Missing backend configuration')
 
@@ -13,7 +14,7 @@ const db = createClient(supabaseUrl, backendSecretKey, {
 })
 
 const enabled = Deno.env.get('WEBHOOK_DELIVERY_ENABLED') === 'true'
-const keyring = JSON.parse(Deno.env.get('WEBHOOK_SIGNING_KEYRING') ?? '{}')
+const keyring = parseKeyring(Deno.env.get('WEBHOOK_SIGNING_KEYRING'))
 
 const handler = createWebhookDeliveryHandler({
   enabled,

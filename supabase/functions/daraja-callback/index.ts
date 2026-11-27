@@ -2,10 +2,11 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { createDarajaAdapter, DarajaCallError } from '../_shared/daraja-adapter.mjs'
 import { createDarajaCallbackHandler } from '../_shared/daraja-callback-handler.mjs'
+import { parseKeyring } from '../_shared/keyring.mjs'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
 const secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>
-const backendSecretKey = secretKeys.default
+const backendSecretKey = secretKeys.default ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
 if (!supabaseUrl || !backendSecretKey) throw new Error('Missing backend configuration')
 
 const db = createClient(supabaseUrl, backendSecretKey, {
@@ -20,7 +21,7 @@ const adapter = createDarajaAdapter({
   consumerKey: Deno.env.get('DARAJA_CONSUMER_KEY') ?? '',
   consumerSecret: Deno.env.get('DARAJA_CONSUMER_SECRET') ?? '',
   callbackUrl: Deno.env.get('DARAJA_CALLBACK_URL') ?? '',
-  destinationKeyring: JSON.parse(Deno.env.get('DARAJA_DESTINATION_KEYRING') ?? '{}'),
+  destinationKeyring: parseKeyring(Deno.env.get('DARAJA_DESTINATION_KEYRING')),
 })
 
 const handler = createDarajaCallbackHandler({

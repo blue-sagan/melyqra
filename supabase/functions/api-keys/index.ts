@@ -1,10 +1,10 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { withClerkAuth, jsonResponse, readBoundedJson } from '../_shared/context.mjs'
+import { withClerkAuth, jsonResponse, readBoundedJson, routeSegments } from '../_shared/context.mjs'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
 const secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>
-const backendSecretKey = secretKeys.default
+const backendSecretKey = secretKeys.default ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
 if (!supabaseUrl || !backendSecretKey) throw new Error('Missing backend configuration')
 
 const db = createClient(supabaseUrl, backendSecretKey, {
@@ -24,9 +24,9 @@ const VALID_SCOPES = ['payments:read', 'payments:write', 'refunds:request', 'web
 async function handle(request: Request, ctx: { context: { merchantId: string; clerkUserId: string; can: (p: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
   const { context, origin, allowedOrigins } = ctx
   const url = new URL(request.url)
-  const parts = url.pathname.replace(/^\/+|\/+$/g, '').split('/')
+  const parts = routeSegments(request, 'api-keys')
 
-  if (request.method === 'GET' && parts[1] === 'keys') {
+  if (request.method === 'GET' && parts.length === 0) {
     if (!context.can('api_keys:manage') && !context.can('api_keys:manage_test')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
     const { data, error } = await db
       .from('api_keys')
@@ -38,7 +38,7 @@ async function handle(request: Request, ctx: { context: { merchantId: string; cl
   }
 
   // API request logs (write-once rows produced by the payment-intents API).
-  if (request.method === 'GET' && parts[1] === 'logs') {
+  if (request.method === 'GET' && parts.length === 1 && parts[0] === 'logs') {
     if (!context.can('api_keys:manage') && !context.can('api_keys:manage_test')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
     const { data, error } = await db
       .from('api_request_logs')
@@ -50,7 +50,7 @@ async function handle(request: Request, ctx: { context: { merchantId: string; cl
     return jsonResponse(200, { logs: data }, origin, allowedOrigins)
   }
 
-  if (request.method === 'POST' && parts[1] === 'keys' && parts[2] === 'create') {
+  if (request.method === 'POST' && parts.length === 1 && parts[0] === 'create') {
     const body = await readBoundedJson(request).catch(() => null)
     const b = body as Record<string, unknown>
     const environment = b?.environment === 'live' ? 'live' : 'test'
@@ -75,11 +75,11 @@ async function handle(request: Request, ctx: { context: { merchantId: string; cl
     return jsonResponse(201, data, origin, allowedOrigins)
   }
 
-  if (request.method === 'DELETE' && parts[1] === 'keys' && parts[2]) {
+  if (request.method === 'DELETE' && parts.length === 1) {
     if (!context.can('api_keys:manage') && !context.can('api_keys:manage_test')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
-    const { data, error } = await db.rpc('revoke_api_key', { p_merchant_id: context.merchantId, p_key_id: parts[2], p_revoked_by: context.clerkUserId })
+    const { data, error } = await db.rpc('revoke_api_key', { p_merchant_id: context.merchantId, p_key_id: parts[0], p_revoked_by: context.clerkUserId })
     if (error) return jsonResponse(503, { error: 'revoke_failed' }, origin, allowedOrigins)
-    await auditLog(context.merchantId, context.clerkUserId, 'api_key.revoked', { key_id: parts[2] })
+    await auditLog(context.merchantId, context.clerkUserId, 'api_key.revoked', { key_id: parts[0] })
     return jsonResponse(200, data, origin, allowedOrigins)
   }
 

@@ -3,10 +3,11 @@ import { createClient } from 'npm:@supabase/supabase-js@2'
 import { createDarajaAdapter } from '../_shared/daraja-adapter.mjs'
 import { createPaymentRequeryHandler } from '../_shared/payment-requery-handler.mjs'
 import { verifyWorkerSecret } from '../_shared/worker-auth.mjs'
+import { parseKeyring } from '../_shared/keyring.mjs'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
 const secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>
-const backendSecretKey = secretKeys.default
+const backendSecretKey = secretKeys.default ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
 const workerSecret = Deno.env.get('DARAJA_DISPATCH_SECRET')
 if (!supabaseUrl || !backendSecretKey || !workerSecret) throw new Error('Missing backend configuration')
 
@@ -22,7 +23,7 @@ const adapter = createDarajaAdapter({
   consumerKey: Deno.env.get('DARAJA_CONSUMER_KEY') ?? '',
   consumerSecret: Deno.env.get('DARAJA_CONSUMER_SECRET') ?? '',
   callbackUrl: Deno.env.get('DARAJA_CALLBACK_URL') ?? '',
-  destinationKeyring: JSON.parse(Deno.env.get('DARAJA_DESTINATION_KEYRING') ?? '{}'),
+  destinationKeyring: parseKeyring(Deno.env.get('DARAJA_DESTINATION_KEYRING')),
 })
 
 const handler = createPaymentRequeryHandler({

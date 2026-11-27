@@ -181,7 +181,7 @@ export const api = {
   inviteMember: (getToken: () => Promise<string | null>, payload: { clerk_user_id: string; email: string; role: string }) =>
     call<{ ok: boolean }>(getToken, 'merchant-members/invite', jsonBody(payload)),
   updateMemberRole: (getToken: () => Promise<string | null>, clerkUserId: string, role: string) =>
-    call<{ ok: boolean }>(getToken, `merchant-members/${encodeURIComponent(clerkUserId)}/role`, jsonBody({ role })),
+    call<{ ok: boolean }>(getToken, `merchant-members/${encodeURIComponent(clerkUserId)}/role`, { method: 'PATCH', body: JSON.stringify({ role }) }),
   removeMember: (getToken: () => Promise<string | null>, clerkUserId: string) =>
     call<{ ok: boolean }>(getToken, `merchant-members/${encodeURIComponent(clerkUserId)}`, { method: 'DELETE' }),
   apiKeys: (getToken: () => Promise<string | null>) => call<{ keys: ApiKeyRow[] }>(getToken, 'api-keys'),
@@ -213,6 +213,17 @@ export const api = {
   deliveries: (getToken: () => Promise<string | null>) =>
     call<{ deliveries: DeliveryRow[]; summary: { pending: number; delivered: number; failed: number } }>(getToken, 'webhooks/deliveries'),
   apiLogs: (getToken: () => Promise<string | null>) => call<{ logs: ApiLogRow[] }>(getToken, 'api-keys/logs'),
+  exportPaymentsCsv: async (getToken: () => Promise<string | null>, from: string, to: string) => {
+    const token = await getToken()
+    if (!token) throw new ApiError(401, 'not_signed_in')
+    const query = new URLSearchParams({ from, to })
+    const response = await fetch(`${functionsBase}/reports-export/export?${query}`, { headers: { authorization: `Bearer ${token}` } })
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({})) as { error?: string }
+      throw new ApiError(response.status, body.error ?? 'request_failed')
+    }
+    return { blob: await response.blob(), truncated: response.headers.get('x-melyqra-truncated') === 'true' }
+  },
 }
 
 export type TokenGetter = () => Promise<string | null>
