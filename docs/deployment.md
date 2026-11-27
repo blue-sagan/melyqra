@@ -13,7 +13,7 @@ Production surfaces:
 | Item | State |
 | --- | --- |
 | Netlify production deploy from `main` | ✅ Working — merge `d85d8ee` is live |
-| Netlify Deploy Previews (PRs) | ❌ Fail before building — check Site configuration → Build & deploy → Deploy Previews, and whether the commit author is recognised by the Netlify team |
+| Netlify Deploy Previews (PRs) | ✅ Working — PR #3 built https://deploy-preview-3--melyqra-merchant-portal.netlify.app (header + redirect rules pass) |
 | Database migrations | ✅ All applied |
 | Edge Function secrets | ✅ `API_ALLOWED_ORIGINS`, `WEBHOOK_SIGNING_KEYRING`, `DARAJA_DESTINATION_KEYRING`, `DARAJA_DISPATCH_SECRET`, `WEBHOOK_DELIVERY_SECRET`, `DARAJA_ENVIRONMENT=sandbox`, `DARAJA_CALLBACK_URL` |
 | Edge Functions | ✅ All 15 deployed from bundles; every `/__build` `astSha256` matches the manifest of `3617b6c` (section 4b). Unauthenticated probe: 9× 401, 5× 405 (workers + `payment-intents` on GET), `health` 200 |
