@@ -22,7 +22,7 @@ verify_jwt = false
 
 [functions.create-payment-intent]
 # Supabase Auth dashboard endpoint; the function verifies the Supabase Auth
-# JWT against JWKS and resolves membership server-side.
+# session with Auth (auth.getUser) and resolves membership server-side.
 verify_jwt = false
 
 [functions.merchant-members]
