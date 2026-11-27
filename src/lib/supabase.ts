@@ -1,9 +1,13 @@
 // Browser Supabase client. Only the publishable (anon) key belongs here; it
 // grants nothing beyond what RLS and the Edge Functions allow.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { PUBLIC_SUPABASE_PUBLISHABLE_KEY, PUBLIC_SUPABASE_URL } from './public-config'
 
-const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
-const key = (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? import.meta.env.VITE_SUPABASE_ANON_KEY) as string | undefined
+// Build variables win; the committed public defaults keep production sign-in
+// working when the host forgets to pass them to the build.
+export const supabaseUrl: string = ((import.meta.env.VITE_SUPABASE_URL as string | undefined) || PUBLIC_SUPABASE_URL).replace(/\/+$/, '')
+const key: string = ((import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? import.meta.env.VITE_SUPABASE_ANON_KEY) as string | undefined) || PUBLIC_SUPABASE_PUBLISHABLE_KEY
+const url = supabaseUrl
 
 export const authConfigured = Boolean(url && key)
 
