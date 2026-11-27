@@ -3,7 +3,9 @@
 // verifies the session with Supabase Auth and resolves the merchant membership server-side. The
 // merchant_id never comes from the browser.
 
-const functionsBase = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1`
+import { supabaseUrl } from './lib/supabase'
+
+const functionsBase = `${supabaseUrl}/functions/v1`
 
 export class ApiError extends Error {
   status: number
