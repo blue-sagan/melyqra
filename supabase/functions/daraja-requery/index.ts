@@ -1,7 +1,7 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { createDarajaAdapter } from '../_shared/daraja-adapter.mjs'
-import { createPaymentRequeryHandler } from '../_shared/payment-requery-handler.mjs'
+import { createPaymentRequeryHandler, loadDestinationForPayment } from '../_shared/payment-requery-handler.mjs'
 import { verifyWorkerSecret } from '../_shared/worker-auth.mjs'
 import { parseKeyring } from '../_shared/keyring.mjs'
 
@@ -42,15 +42,8 @@ const handler = createPaymentRequeryHandler({
       amount: row.amount,
     }))
   },
-  async loadDestination(payment: { merchant_id: string; destination_id: string }) {
-    const { data, error } = await db
-      .from('destinations')
-      .select('id, merchant_id, type, shortcode, passkey_encrypted, status')
-      .eq('id', payment.destination_id)
-      .eq('merchant_id', payment.merchant_id)
-      .maybeSingle()
-    if (error) throw error
-    return data
+  async loadDestination(payment: { id: string; merchant_id: string }) {
+    return await loadDestinationForPayment(db, payment)
   },
   verifyWithProvider: (args: { destination: Record<string, unknown>; checkoutRequestId: string; expectedAmount: number }) => {
     if (!adapter) throw new TypeError('Daraja requery is disabled')

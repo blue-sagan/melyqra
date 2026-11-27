@@ -83,3 +83,27 @@ export function createPaymentRequeryHandler(deps) {
     return json(200, { processed: true, verified, still_pending: stillPending, failed })
   }
 }
+
+// claim_stale_pending_payments returns (id, merchant_id, checkout_request_id,
+// amount) — no destination_id. Resolve the destination through the payment
+// row, merchant-scoped at both hops, so a payment can never be verified
+// against another merchant's shortcode/passkey.
+export async function loadDestinationForPayment(db, payment) {
+  if (!payment?.id || !payment?.merchant_id) return null
+  const { data: row, error: paymentError } = await db
+    .from('payments')
+    .select('destination_id')
+    .eq('id', payment.id)
+    .eq('merchant_id', payment.merchant_id)
+    .maybeSingle()
+  if (paymentError) throw paymentError
+  if (!row?.destination_id) return null
+  const { data: destination, error } = await db
+    .from('destinations')
+    .select('id, merchant_id, type, shortcode, passkey_encrypted, status')
+    .eq('id', row.destination_id)
+    .eq('merchant_id', payment.merchant_id)
+    .maybeSingle()
+  if (error) throw error
+  return destination ?? null
+}
