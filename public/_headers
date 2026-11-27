@@ -10,3 +10,21 @@
 
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+
+# Service worker must always be revalidated so new deploys take over promptly.
+/sw.js
+  Cache-Control: no-cache
+  Service-Worker-Allowed: /
+
+/manifest.webmanifest
+  Content-Type: application/manifest+json; charset=utf-8
+  Cache-Control: public, max-age=3600
+
+/offline.html
+  Cache-Control: no-cache
+
+/brand/*
+  Cache-Control: public, max-age=604800
+
+/icons/*
+  Cache-Control: public, max-age=604800

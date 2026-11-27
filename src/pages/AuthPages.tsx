@@ -3,6 +3,7 @@ import type { AuthError } from '@supabase/supabase-js'
 import { supabase, siteUrl } from '../lib/supabase'
 import { Link, navigate, safeNext, useLocation } from '../lib/router'
 import { useAuth } from '../lib/auth'
+import { BrandLockup, BrandLogo } from '../lib/brand'
 
 const MIN_PASSWORD = 10
 
@@ -24,7 +25,7 @@ export function authErrorMessage(error: unknown): string {
 function AuthShell({ eyebrow, title, subtitle, children, footer }: { eyebrow: string; title: string; subtitle?: ReactNode; children: ReactNode; footer?: ReactNode }) {
   return <div className="auth-page">
     <aside className="auth-aside" aria-hidden="true">
-      <Link to="/" className="auth-wordmark" tabIndex={-1}><span className="brand-accent" />MELYQRA</Link>
+      <Link to="/" className="auth-wordmark" tabIndex={-1}><BrandLogo tone="onDark" width={132} /></Link>
       <div className="auth-aside-copy">
         <p className="auth-kicker">M-PESA PAYMENT INFRASTRUCTURE</p>
         <h2>Every shilling accounted for.</h2>
@@ -37,7 +38,7 @@ function AuthShell({ eyebrow, title, subtitle, children, footer }: { eyebrow: st
       </ul>
     </aside>
     <main className="auth-main">
-      <Link to="/" className="auth-wordmark auth-wordmark-mobile"><span className="brand-accent" />MELYQRA</Link>
+      <Link to="/" className="auth-wordmark auth-wordmark-mobile" aria-label="Melyqra Pay home"><BrandLockup tone="onLight" /></Link>
       <section className="auth-card" aria-labelledby="auth-title">
         <p className="auth-eyebrow">{eyebrow}</p>
         <h1 id="auth-title">{title}</h1>
@@ -128,8 +129,8 @@ export function SignInPage() {
     setResent(true)
   }
 
-  return <AuthShell eyebrow="WELCOME TO MELYQRA" title="Sign in" subtitle="Access your merchant workspace."
-    footer={<>New to Melyqra? <Link to={`/sign-up${next !== '/app' ? `?next=${encodeURIComponent(next)}` : ''}`}>Create an account</Link></>}>
+  return <AuthShell eyebrow="WELCOME TO MELYQRA PAY" title="Sign in" subtitle="Access your merchant workspace."
+    footer={<>New to Melyqra Pay? <Link to={`/sign-up${next !== '/app' ? `?next=${encodeURIComponent(next)}` : ''}`}>Create an account</Link></>}>
     <GitHubButton next={next} label="Continue with GitHub" />
     <Divider />
     <form className="auth-form" onSubmit={(event) => void submit(event)} noValidate={false}>
@@ -202,7 +203,7 @@ export function SignUpPage() {
       {error && <Alert>{error}</Alert>}
       <button className="auth-submit" disabled={busy}>{busy ? 'Creating account…' : 'Create account'}</button>
     </form>
-    <p className="auth-note">Melyqra is in sandbox preview: live M-Pesa payments are not enabled yet.</p>
+    <p className="auth-note">Melyqra Pay is in sandbox preview: live M-Pesa payments are not enabled yet.</p>
   </AuthShell>
 }
 

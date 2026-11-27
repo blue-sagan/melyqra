@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { useAuth } from './lib/auth'
 import { authConfigured, getAccessToken, supabase } from './lib/supabase'
 import { Link, navigate, safeNext, useLocation } from './lib/router'
+import { BrandLockup, BrandLogo } from './lib/brand'
 import { LandingPage } from './pages/Landing'
 import { AuthCallbackPage, ForgotPasswordPage, ResetPasswordPage, SignInPage, SignUpPage } from './pages/AuthPages'
 import './pages/site.css'
@@ -104,7 +105,7 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
 
   return <div className="app-shell">
     <aside className="sidebar">
-      <a className="brand" href="/app" aria-label="Melyqra dashboard"><span className="brand-accent" aria-hidden="true" /><span>MELYQRA<small>PAYMENT INFRASTRUCTURE</small></span></a>
+      <a className="brand" href="/app" aria-label="Melyqra Pay dashboard"><BrandLockup tone="onDark" tagline /></a>
       <div className="workspace-label">WORKSPACE</div>
       <div className="merchant-switch"><span className="merchant-avatar">{role.slice(0, 1).toUpperCase()}</span><span><b>{role} workspace</b><small>Server-verified membership</small></span></div>
       <div className="nav-label">PAYMENTS</div>
@@ -134,7 +135,7 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
             <Metric title="FAILED PAYMENTS" value={loading ? '—' : failed.length.toLocaleString('en-KE')} change="In the latest 200 visible records" icon="×" tone="red" />
           </section>
           <section className="panel transaction-panel"><div className="panel-heading"><div><h2>Recent transactions</h2><p>Latest payment activity from your account</p></div><button className="text-action" onClick={() => setView('transactions')}>View records <span>→</span></button></div><TransactionTable payments={payments.slice(0, 6)} loading={loading} /></section>
-          <section className="trust-row"><span className="lock" aria-hidden="true">◈</span><span>Payments verified with Safaricom before settlement</span><span className="trust-divider" aria-hidden="true">·</span><span>Roles enforced on the server</span>{!loading && !error && <span className="trust-status"><i /> Connected to Melyqra</span>}</section>
+          <section className="trust-row"><span className="lock" aria-hidden="true">◈</span><span>Payments verified with Safaricom before settlement</span><span className="trust-divider" aria-hidden="true">·</span><span>Roles enforced on the server</span>{!loading && !error && <span className="trust-status"><i /> Connected to Melyqra Pay</span>}</section>
         </>}
         {view === 'transactions' && !needsOnboarding && <TransactionsView payments={payments} loading={loading} onRefresh={() => setRefreshId((current) => current + 1)} getToken={getToken} role={role} />}
         {view === 'team' && !needsOnboarding && <TeamView getToken={getToken} role={role} />}
@@ -143,7 +144,7 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
         {view === 'settlements' && !needsOnboarding && <SettlementsView getToken={getToken} role={role} />}
         {view === 'webhooks' && !needsOnboarding && <WebhooksView getToken={getToken} role={role} />}
         {view === 'settings' && !needsOnboarding && <SettingsView getToken={getToken} role={role} />}
-        <footer className="page-footer"><span>© 2026 Melyqra</span><span>Independent payment infrastructure for Kenya</span></footer>
+        <footer className="page-footer"><span>© {new Date().getFullYear()} Melyqra Pay</span><span>Independent payment infrastructure for Kenya</span></footer>
       </div>
     </main>
   </div>
@@ -672,15 +673,15 @@ function TransactionTable({ payments, loading, onSelect }: { payments: PaymentRo
 }
 
 function InitialSetup() {
-  return <div className="setup-screen"><div className="setup-card"><span className="brand-accent setup-accent" aria-hidden="true" /><p className="eyebrow">{import.meta.env.DEV ? 'INITIAL SETUP' : 'MELYQRA MERCHANT PORTAL'}</p><h1>{import.meta.env.DEV ? 'Connect your Melyqra workspace' : 'Merchant access is being prepared'}</h1><p>{import.meta.env.DEV ? <>Add <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> to <code>.env.local</code>. No service-role key belongs in the browser.</> : 'Secure merchant sign-in is not configured yet. This preview does not process payments.'}</p>{import.meta.env.DEV && <div className="setup-steps"><span>01</span> Copy the publishable key from Supabase → Project Settings → API Keys<span>02</span> Add your local URL to Auth → URL Configuration → Redirect URLs<span>03</span> Sign up, confirm your email and create a workspace</div>}</div></div>
+  return <div className="setup-screen"><div className="setup-card"><BrandLogo className="setup-logo" width={96} /><p className="eyebrow">{import.meta.env.DEV ? 'INITIAL SETUP' : 'MELYQRA PAY MERCHANT PORTAL'}</p><h1>{import.meta.env.DEV ? 'Connect your Melyqra workspace' : 'Merchant access is being prepared'}</h1><p>{import.meta.env.DEV ? <>Add <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> to <code>.env.local</code>. No service-role key belongs in the browser.</> : 'Secure merchant sign-in is not configured yet. This preview does not process payments.'}</p>{import.meta.env.DEV && <div className="setup-steps"><span>01</span> Copy the publishable key from Supabase → Project Settings → API Keys<span>02</span> Add your local URL to Auth → URL Configuration → Redirect URLs<span>03</span> Sign up, confirm your email and create a workspace</div>}</div></div>
 }
 
 function FullPageStatus({ title }: { title: string }) {
-  return <div className="setup-screen"><div className="setup-card"><span className="brand-accent setup-accent" aria-hidden="true" /><p className="eyebrow">MELYQRA MERCHANT PORTAL</p><h1>{title}</h1></div></div>
+  return <div className="setup-screen"><div className="setup-card"><BrandLogo className="setup-logo" width={96} /><p className="eyebrow">MELYQRA PAY MERCHANT PORTAL</p><h1>{title}</h1></div></div>
 }
 
 function NotFound() {
-  return <div className="setup-screen"><div className="setup-card"><span className="brand-accent setup-accent" aria-hidden="true" /><p className="eyebrow">404</p><h1>Page not found</h1><p>The page you were looking for does not exist.</p><div className="auth-actions"><Link to="/">Go to home</Link><Link to="/app">Open dashboard</Link></div></div></div>
+  return <div className="setup-screen"><div className="setup-card"><BrandLogo className="setup-logo" width={96} /><p className="eyebrow">404</p><h1>Page not found</h1><p>The page you were looking for does not exist.</p><div className="auth-actions"><Link to="/">Go to home</Link><Link to="/app">Open dashboard</Link></div></div></div>
 }
 
 function Redirect({ to }: { to: string }) {

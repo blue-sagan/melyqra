@@ -4,7 +4,7 @@ Production surfaces:
 
 | Layer | Where | How it deploys |
 | --- | --- | --- |
-| Merchant portal (static SPA: landing, sign-in, dashboard) | Cloudflare Workers — https://melyqra.melyqrapay.workers.dev | Automatically from GitHub `main` (Workers Builds: `npm run build` → `dist`, headers from `public/_headers`) |
+| Merchant portal (static SPA: landing, sign-in, dashboard) | Cloudflare Workers — **https://melyqra.melyqratech.site** (custom domain; https://melyqra.melyqrapay.workers.dev stays as a fallback) | Automatically from GitHub `main` (Workers Builds: `npm run build` → `dist`, headers from `public/_headers`) |
 | Legacy portal | Netlify — https://melyqra-merchant-portal.netlify.app | Still builds from `main` via `netlify.toml`; retire once Cloudflare is confirmed |
 | Sign-in | Supabase Auth on `wmtnqtyigmlcahjckpup` | Email + password (confirmation required) and GitHub OAuth |
 | Database | Supabase project `wmtnqtyigmlcahjckpup` (eu-west-1) | Migrations in `supabase/migrations/` (all applied, incl. `supabase_auth_memberships`) |
@@ -58,18 +58,39 @@ Unconfirmed and anonymous users are refused.
 
 Dashboard settings (Authentication):
 
-1. **URL Configuration** — Site URL `https://melyqra.melyqrapay.workers.dev`;
-   Redirect URLs `https://melyqra.melyqrapay.workers.dev/**`,
-   `http://localhost:5173/**` (already set).
+1. **URL Configuration** — Site URL `https://melyqra.melyqratech.site`;
+   Redirect URLs `https://melyqra.melyqratech.site/**`,
+   `https://melyqra.melyqrapay.workers.dev/**`,
+   `https://melyqra-merchant-portal.netlify.app/**`, `http://localhost:5173/**`
+   (already set).
 2. **Sign In / Providers → Email** — enabled, *Confirm email* on, minimum
    password length **10**, leaked-password protection on if your plan allows.
 3. **GitHub** — create an OAuth app at GitHub → Settings → Developer settings →
-   OAuth Apps: Homepage `https://melyqra.melyqrapay.workers.dev`, callback
+   OAuth Apps: Homepage `https://melyqra.melyqratech.site`, callback
    `https://wmtnqtyigmlcahjckpup.supabase.co/auth/v1/callback`. Paste the Client
    ID and a generated Client Secret into Supabase → Providers → GitHub. Until
    then the GitHub button shows "GitHub sign-in is not switched on yet".
-4. **SMTP** — the built-in mailer allows only a couple of emails per hour.
-   Configure custom SMTP (Resend, Postmark, SES, …) before inviting real users.
+4. **SMTP via Resend** — the built-in mailer allows only a couple of emails per
+   hour, so auth email goes through Resend:
+   1. Resend → **Domains** → add `melyqratech.site` and create the DNS records
+      it lists (SPF/DKIM `TXT`/`MX` on `send.melyqratech.site`, plus the
+      recommended `_dmarc` `TXT`) in Cloudflare DNS, set to **DNS only**
+      (grey cloud). Wait until Resend shows *Verified*.
+   2. Resend → **API Keys** → create a key with *Sending access* restricted to
+      `melyqratech.site`.
+   3. Supabase → Authentication → **Emails → SMTP Settings** → enable custom
+      SMTP: sender email `no-reply@melyqratech.site`, sender name
+      `Melyqra Pay`, host `smtp.resend.com`, port `465`, username `resend`,
+      password = the Resend API key. Save.
+   4. Authentication → **Rate Limits**: raise *emails sent per hour* (e.g. 100);
+      it only becomes editable once custom SMTP is on.
+   5. Authentication → **Emails → Templates**: paste each file from
+      `supabase/templates/` with the subject from `supabase/config.toml`
+      (Confirm signup, Invite, Magic link, Change email, Reset password,
+      Reauthentication).
+   Verify: Sign in → *Forgot password* to your own address; the email should
+   arrive from `no-reply@melyqratech.site` with the Melyqra Pay logo, and the
+   Resend → Emails log should show it *Delivered*.
 
 ### Team membership
 
@@ -94,7 +115,7 @@ rest with `supabase secrets set --project-ref wmtnqtyigmlcahjckpup ...`:
 
 | Secret | Required for | Value |
 | --- | --- | --- |
-| `API_ALLOWED_ORIGINS` | CORS | `https://melyqra.melyqrapay.workers.dev,https://melyqra-merchant-portal.netlify.app` (comma-separated) |
+| `API_ALLOWED_ORIGINS` | CORS | `https://melyqra.melyqratech.site,https://melyqra.melyqrapay.workers.dev,https://melyqra-merchant-portal.netlify.app` (comma-separated; already set) |
 | `WEBHOOK_SIGNING_KEYRING` | onboarding, rotation, delivery | `k1:<32 random bytes, base64url>` |
 | `DARAJA_DESTINATION_KEYRING` | destinations, dispatch | same shape, a **different** 32-byte key |
 | `DARAJA_DISPATCH_SECRET` | dispatch/requery workers | random ≥32-char string |

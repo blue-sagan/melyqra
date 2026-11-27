@@ -60,3 +60,41 @@ verify_jwt = false
 [functions.health]
 # Public liveness probe; returns no sensitive data.
 verify_jwt = false
+
+# ── Auth e-mail (Resend) ──────────────────────────────────────────────────────
+# Production SMTP is configured in the Supabase dashboard (Authentication →
+# Emails → SMTP Settings); see docs/deployment.md §2. The block below mirrors it
+# for `supabase config push` / local stacks. It stays commented so a local
+# `supabase start` does not require a Resend key. Never commit the key itself.
+# [auth.email.smtp]
+# enabled = true
+# host = "smtp.resend.com"
+# port = 465
+# user = "resend"
+# pass = "env(RESEND_API_KEY)"
+# admin_email = "no-reply@melyqratech.site"
+# sender_name = "Melyqra Pay"
+
+[auth.email.template.confirmation]
+subject = "Confirm your Melyqra Pay account"
+content_path = "./supabase/templates/confirmation.html"
+
+[auth.email.template.recovery]
+subject = "Reset your Melyqra Pay password"
+content_path = "./supabase/templates/recovery.html"
+
+[auth.email.template.magic_link]
+subject = "Your Melyqra Pay sign-in link"
+content_path = "./supabase/templates/magic_link.html"
+
+[auth.email.template.email_change]
+subject = "Confirm your new email for Melyqra Pay"
+content_path = "./supabase/templates/email_change.html"
+
+[auth.email.template.invite]
+subject = "You're invited to Melyqra Pay"
+content_path = "./supabase/templates/invite.html"
+
+[auth.email.template.reauthentication]
+subject = "Your Melyqra Pay verification code"
+content_path = "./supabase/templates/reauthentication.html"
