@@ -9,17 +9,22 @@
 //     and is resolved by the Supabase runtime;
 //   * drops the types-only `jsr:@supabase/functions-js/edge-runtime.d.ts` import;
 //   * wraps the code in `async function __melyqra_main(__serve){...}` and serves
-//     `GET /<fn>/__build` -> { sha256, commit } where sha256 is computed at boot
-//     from `__melyqra_main.toString()` — i.e. the exact source text that was
-//     deployed. Comparing it with the `sha256` printed here proves the deployed
-//     code is byte-identical to this build.
+//     `GET /<fn>/__build` -> { commit, astSha256 }. astSha256 is computed inside
+//     the running function from `__melyqra_main.toString()`: the source is
+//     parsed with acorn and the ESTree is canonicalised (positions, raw
+//     spellings and parentheses dropped; every identifier, operator, string,
+//     number and regex kept) before hashing. Supabase re-emits deployed JS
+//     through its compiler (whitespace/parentheses change), so a text hash can
+//     never match — but the AST is invariant under re-emission and changes on
+//     any real code difference. A matching astSha256 proves the deployed
+//     program is the one built here.
 //
 // Usage: node scripts/bundle-functions.mjs [outDir=/tmp/melyqra-bundles] [fn ...]
 
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { ACORN_VERSION, __melyqra_canon, astSha256 } from './bundle-hash.mjs'
 
 const root = new URL('..', import.meta.url).pathname
 const functionsDir = join(root, 'supabase/functions')
@@ -51,14 +56,17 @@ for (const name of names) {
   code = code.replace('Deno.serve(', '__serve(')
 
   const main = `async function __melyqra_main(__serve){${code}}`
-  const sha256 = createHash('sha256').update(main, 'utf8').digest('hex')
+  const expected = astSha256(main)
   const footer = [
-    'const __melyqra_sha=crypto.subtle.digest("SHA-256",new TextEncoder().encode(__melyqra_main.toString())).then(b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,"0")).join(""));',
-    `__melyqra_main(h=>Deno.serve(async(r,i)=>new URL(r.url).pathname.endsWith("/__build")?new Response(JSON.stringify({fn:${JSON.stringify(name)},commit:${JSON.stringify(label)},sha256:await __melyqra_sha}),{headers:{"content-type":"application/json","cache-control":"no-store"}}):h(r,i)));`,
+    __melyqra_canon.toString(),
+    'let __melyqra_hash;',
+    'function __melyqra_build(){return __melyqra_hash??=crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(__melyqra_canon(__melyqra_acorn.parse(__melyqra_main.toString(),{ecmaVersion:"latest",sourceType:"script"}).body[0])))).then(b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,"0")).join(""))}',
+    `__melyqra_main(h=>Deno.serve(async(r,i)=>new URL(r.url).pathname.endsWith("/__build")?new Response(JSON.stringify({fn:${JSON.stringify(name)},commit:${JSON.stringify(label)},astSha256:await __melyqra_build()}),{headers:{"content-type":"application/json","cache-control":"no-store"}}):h(r,i)));`,
   ].join('\n')
+  imports.push(`import*as __melyqra_acorn from"npm:acorn@${ACORN_VERSION}";`)
   const bundle = `${imports.join('\n')}\n${main}\n${footer}\n`
   writeFileSync(join(outDir, `${name}.js`), bundle)
-  manifest[name] = { sha256, bytes: Buffer.byteLength(bundle) }
+  manifest[name] = { astSha256: expected, bytes: Buffer.byteLength(bundle) }
 }
 
 writeFileSync(join(outDir, 'manifest.json'), JSON.stringify({ commit: label, functions: manifest }, null, 2) + '\n')
