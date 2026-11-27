@@ -27,6 +27,7 @@ function errorMessage(error: unknown): string {
     if (error.code === 'no_membership') return 'Your account is not linked to a merchant workspace yet. Ask an owner to invite you.'
     if (error.code === 'insufficient_permission') return 'Your role does not permit this action.'
     if (error.code === 'rate_limited') return 'Too many requests. Wait a minute and try again.'
+    if (error.code === 'payment_intents_unavailable') return 'Payment collection is not switched on yet for this workspace.'
     if (error.code === 'live_keys_require_owner_admin') return 'Only owners and admins can create or revoke live keys.'
     if (error.code === 'refund_execution_unavailable') return 'Refund execution is not enabled yet: M-Pesa reversals are not connected. The refund stays approved.'
     return error.code.replace(/_/g, ' ')

@@ -2,6 +2,7 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { validatePaymentRequest, sha256Bytes } from '../_shared/payment-core.mjs'
 import { withClerkAuth, jsonResponse, readBoundedJson } from '../_shared/context.mjs'
+import { paymentIntentsAvailable } from '../_shared/payment-intent-handler.mjs'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
 const secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>
@@ -30,6 +31,8 @@ function validateBody(body: unknown) {
 
 async function handle(request: Request, ctx: { context: { merchantId: string; clerkUserId: string; role: string; can: (permission: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
   const { context, origin, allowedOrigins } = ctx
+  if (request.method !== 'POST') return jsonResponse(405, { error: 'method_not_allowed' }, origin, allowedOrigins)
+  if (!paymentIntentsAvailable(Deno.env)) return jsonResponse(503, { error: 'payment_intents_unavailable' }, origin, allowedOrigins)
   const idempotencyKey = request.headers.get('idempotency-key')
   if (!idempotencyKey || !IDENTITY_RE.test(idempotencyKey)) {
     return jsonResponse(400, { error: 'valid_idempotency_key_required' }, origin, allowedOrigins)

@@ -279,3 +279,14 @@ test('create_payment_intent 23505 replay error maps to a 409 idempotency conflic
   assert.equal(res.status, 409)
   assert.equal((await res.json()).error, 'idempotency_key_conflict')
 })
+
+test('payment intents require both intake and STK worker flags', async () => {
+  const { paymentIntentsAvailable } = await import('../supabase/functions/_shared/payment-intent-handler.mjs')
+  assert.equal(paymentIntentsAvailable({}), false)
+  assert.equal(paymentIntentsAvailable({ PAYMENT_INTENTS_ENABLED: 'true' }), false)
+  assert.equal(paymentIntentsAvailable({ DARAJA_STK_WORKER_ENABLED: 'true' }), false)
+  assert.equal(paymentIntentsAvailable({ PAYMENT_INTENTS_ENABLED: '1', DARAJA_STK_WORKER_ENABLED: 'true' }), false)
+  assert.equal(paymentIntentsAvailable({ PAYMENT_INTENTS_ENABLED: 'true', DARAJA_STK_WORKER_ENABLED: 'true' }), true)
+  const env = new Map([['PAYMENT_INTENTS_ENABLED', 'true'], ['DARAJA_STK_WORKER_ENABLED', 'true']])
+  assert.equal(paymentIntentsAvailable({ get: (k) => env.get(k) }), true)
+})

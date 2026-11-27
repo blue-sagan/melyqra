@@ -7,6 +7,15 @@ export class IdempotencyConflictError extends Error {
   constructor() { super('idempotency key reused with different request'); this.name = 'IdempotencyConflictError' }
 }
 
+// Both intent entry points (API-key /payment-intents and dashboard
+// /create-payment-intent) must refuse to queue payments unless intake AND the
+// STK worker are on; otherwise queued jobs would fire stale STK prompts at
+// customers when the worker is later enabled.
+export function paymentIntentsAvailable(env) {
+  const get = (k) => (typeof env?.get === 'function' ? env.get(k) : env?.[k])
+  return get('PAYMENT_INTENTS_ENABLED') === 'true' && get('DARAJA_STK_WORKER_ENABLED') === 'true'
+}
+
 // create_payment_intent raises SQLSTATE 23505 with this exact message when an
 // idempotency key is replayed with a different request body.
 export function mapIntentRpcError(error) {
