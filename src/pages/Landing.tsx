@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from '../lib/router'
 import { useAuth } from '../lib/auth'
+import { BrandLockup } from '../lib/brand'
 
 const features = [
   { icon: '⇄', title: 'STK Push collections', body: 'Send Lipa na M-Pesa prompts to your customers on your own Paybill or Buy Goods number, with idempotent payment intents.' },
@@ -33,7 +34,7 @@ export function LandingPage() {
 
   return <div className="landing">
     <header className="landing-nav">
-      <Link to="/" className="landing-wordmark" aria-label="Melyqra home"><span className="brand-accent" aria-hidden="true" /><span>MELYQRA<small>PAYMENT INFRASTRUCTURE</small></span></Link>
+      <Link to="/" className="landing-wordmark" aria-label="Melyqra Pay home"><BrandLockup tone="onDark" tagline /></Link>
       <button className="menu-toggle" aria-expanded={menuOpen} aria-controls="landing-links" onClick={() => setMenuOpen((current) => !current)}>{menuOpen ? 'Close' : 'Menu'}</button>
       <nav id="landing-links" className={`landing-links ${menuOpen ? 'open' : ''}`} onClick={() => setMenuOpen(false)}>
         <a href="#features">Features</a>
@@ -50,7 +51,7 @@ export function LandingPage() {
       <div className="hero-copy">
         <p className="preview-badge"><i aria-hidden="true" /> Sandbox preview · live payments not enabled yet</p>
         <h1>M-Pesa payments, with a ledger you can trust.</h1>
-        <p className="hero-lede">Melyqra gives Kenyan businesses STK Push collections, verified payment status and signed webhooks, in one workspace for your whole team.</p>
+        <p className="hero-lede">Melyqra Pay is the M-Pesa merchant dashboard for Kenyan businesses: STK Push collections, verified payment status, signed webhooks, refunds and settlements, in one secure workspace for your whole team.</p>
         <div className="hero-actions">
           {session
             ? <Link to="/app" className="cta-primary">Open your dashboard</Link>
@@ -120,9 +121,12 @@ export function LandingPage() {
     </section>
 
     <footer className="landing-footer">
-      <span className="landing-wordmark small"><span className="brand-accent" aria-hidden="true" />MELYQRA</span>
-      <span>© {new Date().getFullYear()} Melyqra · Nairobi, Kenya</span>
-      <span>M-Pesa is a trademark of Safaricom PLC. Melyqra is not affiliated with Safaricom.</span>
+      <div className="landing-footer-about">
+        <span className="landing-wordmark small"><BrandLockup tone="onLight" size="sm" /></span>
+        <p>Accept M-Pesa payments with STK Push, verified payment status, signed webhooks, refunds and settlements: one secure dashboard for Kenyan businesses. Install it on your phone or desktop from your browser.</p>
+      </div>
+      <span>© {new Date().getFullYear()} Melyqra Pay · Nairobi, Kenya</span>
+      <span>M-Pesa is a trademark of Safaricom PLC. Melyqra Pay is not affiliated with Safaricom.</span>
     </footer>
   </div>
 }

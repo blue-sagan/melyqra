@@ -3,7 +3,7 @@
 
 /* ---------- Landing ---------- */
 .landing{background:var(--paper);color:var(--ink);min-height:100vh}
-.landing-nav{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px clamp(18px,5vw,64px);background:rgba(16,27,45,.97);backdrop-filter:blur(8px);border-bottom:1px solid #22324a}
+.landing-nav{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px clamp(18px,5vw,64px);background:rgba(11,26,61,.97);backdrop-filter:blur(8px);border-bottom:1px solid #22324a}
 .landing-wordmark{display:flex;align-items:center;gap:11px;color:#f4f2ed;font:700 15px 'Manrope Variable',Manrope,sans-serif;letter-spacing:1.5px}
 .landing-wordmark small{display:block;color:#9ca9ba;font:500 8px 'DM Sans Variable','DM Sans',sans-serif;letter-spacing:1.45px;margin-top:3px}
 .landing-wordmark.small{color:var(--ink);font-size:13px}
@@ -11,19 +11,19 @@
 .landing-links{display:flex;align-items:center;gap:26px;font-size:13px;color:#c3ccd8}
 .landing-links a:hover{color:#fff}
 .nav-signin{color:#e8edf5!important;font-weight:600}
-.nav-cta{background:var(--gold);color:var(--navy)!important;font-weight:700;padding:9px 16px;border-radius:7px}
-.nav-cta:hover{background:#dfc283}
+.nav-cta{background:var(--accent);color:var(--navy)!important;font-weight:700;padding:9px 16px;border-radius:7px}
+.nav-cta:hover{background:#4fcc78}
 .menu-toggle{display:none;border:1px solid #3a4a62;background:transparent;color:#e8edf5;border-radius:6px;padding:7px 12px;font-size:12px}
 
-.hero{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:clamp(28px,5vw,72px);align-items:center;padding:clamp(48px,8vw,104px) clamp(18px,5vw,64px) clamp(56px,8vw,112px);background:radial-gradient(circle at 85% 10%,#21334c 0,#111d30 38%,#0c1524 80%);color:#e8edf5}
-.preview-badge{display:inline-flex;align-items:center;gap:8px;border:1px solid #3b4a60;background:#17243a;color:#e6d3a6;font-size:12px;font-weight:600;padding:7px 12px;border-radius:999px;margin:0 0 22px}
-.preview-badge i{width:7px;height:7px;border-radius:50%;background:var(--gold)}
+.hero{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:clamp(28px,5vw,72px);align-items:center;padding:clamp(48px,8vw,104px) clamp(18px,5vw,64px) clamp(56px,8vw,112px);background:radial-gradient(circle at 85% 10%,#17306b 0,#0b1a3d 38%,#07112a 80%);color:#e8edf5}
+.preview-badge{display:inline-flex;align-items:center;gap:8px;border:1px solid #3b4a60;background:#17243a;color:#8fe0ab;font-size:12px;font-weight:600;padding:7px 12px;border-radius:999px;margin:0 0 22px}
+.preview-badge i{width:7px;height:7px;border-radius:50%;background:var(--accent)}
 .hero h1{font:800 clamp(34px,5.2vw,58px)/1.05 'Manrope Variable',Manrope,sans-serif;letter-spacing:-1.6px;color:#fff;margin:0 0 20px;max-width:13ch}
 .hero-lede{font-size:clamp(15px,1.5vw,18px);line-height:1.65;color:#b8c3d2;max-width:52ch;margin:0 0 30px}
 .hero-actions{display:flex;flex-wrap:wrap;gap:12px}
 .cta-primary,.cta-secondary{display:inline-flex;align-items:center;justify-content:center;height:48px;padding:0 22px;border-radius:8px;font-weight:700;font-size:14px}
-.cta-primary{background:var(--gold);color:var(--navy)}
-.cta-primary:hover{background:#dfc283}
+.cta-primary{background:var(--accent);color:var(--navy)}
+.cta-primary:hover{background:#4fcc78}
 .cta-secondary{border:1px solid #475873;color:#f1f4f8}
 .cta-secondary:hover{border-color:#7d8ca3}
 .hero-footnote{font-size:12px;color:#8695a9;margin:18px 0 0}
@@ -35,26 +35,26 @@
 .flow-steps b{display:block;font:700 14px 'Manrope Variable',Manrope,sans-serif;color:var(--ink)}
 .flow-steps small{display:block;color:#7b8796;font-size:12px;margin-top:3px}
 .flow-dot{width:14px;height:14px;border-radius:50%;background:#fff;border:3px solid #c5ccd6;flex:none;margin-top:2px;position:relative;z-index:1}
-.flow-dot.gold{border-color:var(--gold)}
+.flow-dot.gold{border-color:var(--accent)}
 .flow-dot.green{border-color:var(--emerald);background:var(--emerald)}
 .flow-caption{font-size:11px;color:#9aa3ae;border-top:1px solid #eef0f2;padding-top:12px;margin:0}
 
 .landing-section{padding:clamp(56px,8vw,96px) clamp(18px,5vw,64px)}
 .landing-section.alt{background:#fff;border-block:1px solid var(--line)}
-.section-kicker{font-size:11px;font-weight:700;letter-spacing:1.6px;color:#a38449;margin:0 0 10px}
+.section-kicker{font-size:11px;font-weight:700;letter-spacing:1.6px;color:#13803f;margin:0 0 10px}
 .landing-section h2,.landing-cta h2{font:800 clamp(26px,3.4vw,38px)/1.15 'Manrope Variable',Manrope,sans-serif;letter-spacing:-1px;color:var(--ink);margin:0 0 34px;max-width:22ch}
 .feature-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
 .feature-card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:24px;box-shadow:0 2px 6px #10243a08}
-.feature-icon{display:grid;place-items:center;width:38px;height:38px;border-radius:9px;background:#f8f2e6;color:#a38449;font-size:18px;margin-bottom:16px}
+.feature-icon{display:grid;place-items:center;width:38px;height:38px;border-radius:9px;background:#e9f6ed;color:#13803f;font-size:18px;margin-bottom:16px}
 .feature-card h3,.steps-grid h3{font:700 16px 'Manrope Variable',Manrope,sans-serif;color:var(--ink);margin:0 0 8px}
 .feature-card p,.steps-grid p{font-size:14px;line-height:1.6;color:#66727f;margin:0}
 .steps-grid{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px}
 .steps-grid li{border-top:2px solid var(--line);padding-top:18px}
-.steps-grid li:first-child{border-top-color:var(--gold)}
-.step-number{display:block;font:800 13px 'Manrope Variable',Manrope,sans-serif;color:#a38449;margin-bottom:10px}
+.steps-grid li:first-child{border-top-color:var(--accent)}
+.step-number{display:block;font:800 13px 'Manrope Variable',Manrope,sans-serif;color:#13803f;margin-bottom:10px}
 .security{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:clamp(28px,5vw,64px);background:var(--navy);color:#dfe5ee}
 .security h2{color:#fff}
-.security .section-kicker{color:var(--gold)}
+.security .section-kicker{color:var(--accent)}
 .security-lede{font-size:15px;line-height:1.7;color:#aeb9c8;margin:-14px 0 0}
 .security-list{list-style:none;margin:0;padding:0;display:grid;gap:12px}
 .security-list li{background:var(--navy-raised);border:1px solid #2b3a52;border-radius:10px;padding:18px 20px}
@@ -63,12 +63,14 @@
 .faq-list{max-width:780px;display:grid;gap:10px}
 .faq-item{background:#fff;border:1px solid var(--line);border-radius:10px}
 .faq-item button{width:100%;display:flex;justify-content:space-between;align-items:center;gap:16px;text-align:left;border:0;background:none;padding:18px 20px;font:700 15px 'Manrope Variable',Manrope,sans-serif;color:var(--ink)}
-.faq-item button span{color:#a38449;font-size:20px;line-height:1}
+.faq-item button span{color:#13803f;font-size:20px;line-height:1}
 .faq-item p{margin:0;padding:0 20px 18px;font-size:14px;line-height:1.65;color:#66727f}
-.faq-item.open{border-color:#e6d6b0}
+.faq-item.open{border-color:#bfe3cb}
 .landing-cta{text-align:center;padding:clamp(56px,8vw,88px) 18px;background:#fff;border-top:1px solid var(--line)}
 .landing-cta h2{margin:0 auto 12px}
 .landing-cta p{color:#66727f;font-size:15px;margin:0 0 26px}
+.landing-footer-about{display:grid;gap:8px;max-width:420px}
+.landing-footer-about p{margin:0;line-height:1.55;color:#6d7887}
 .landing-footer{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center;justify-content:space-between;padding:26px clamp(18px,5vw,64px);font-size:12px;color:#8a94a1;border-top:1px solid var(--line)}
 
 @media(max-width:960px){
@@ -88,20 +90,20 @@
 
 /* ---------- Auth ---------- */
 .auth-page{min-height:100vh;display:grid;grid-template-columns:minmax(320px,.85fr) minmax(0,1.15fr);background:var(--paper)}
-.auth-aside{background:radial-gradient(circle at 80% 12%,#21334c 0,#111d30 40%,#0c1524 85%);color:#dfe5ee;padding:36px clamp(28px,4vw,56px);display:flex;flex-direction:column;gap:40px}
+.auth-aside{background:radial-gradient(circle at 80% 12%,#17306b 0,#0b1a3d 40%,#07112a 85%);color:#dfe5ee;padding:36px clamp(28px,4vw,56px);display:flex;flex-direction:column;gap:40px}
 .auth-wordmark{display:inline-flex;align-items:center;gap:11px;font:700 15px 'Manrope Variable',Manrope,sans-serif;letter-spacing:1.5px;color:#f4f2ed}
 .auth-wordmark .brand-accent{height:26px}
 .auth-wordmark-mobile{display:none;color:var(--ink);margin-bottom:22px}
 .auth-aside-copy{margin-top:auto}
-.auth-kicker{font-size:11px;font-weight:700;letter-spacing:1.6px;color:var(--gold);margin:0 0 14px}
+.auth-kicker{font-size:11px;font-weight:700;letter-spacing:1.6px;color:var(--accent);margin:0 0 14px}
 .auth-aside h2{font:800 clamp(28px,3vw,40px)/1.1 'Manrope Variable',Manrope,sans-serif;letter-spacing:-1px;color:#fff;margin:0 0 14px;max-width:14ch}
 .auth-aside-copy p{font-size:15px;line-height:1.65;color:#aeb9c8;max-width:40ch;margin:0}
 .auth-points{list-style:none;margin:0 0 auto;padding:0;display:grid;gap:12px;font-size:13px;color:#c3ccd8}
 .auth-points li{display:flex;gap:10px;align-items:flex-start;line-height:1.5}
-.auth-points i{width:6px;height:6px;border-radius:50%;background:var(--gold);flex:none;margin-top:7px}
+.auth-points i{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none;margin-top:7px}
 .auth-main{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:40px 20px}
 .auth-card{width:min(100%,420px);background:#fff;border:1px solid var(--line);border-radius:14px;padding:34px 34px 28px;box-shadow:0 18px 50px #10243a12}
-.auth-eyebrow{font-size:10px;font-weight:700;letter-spacing:1.5px;color:#a38449;margin:0 0 8px}
+.auth-eyebrow{font-size:10px;font-weight:700;letter-spacing:1.5px;color:#13803f;margin:0 0 8px}
 .auth-card h1{font:800 26px 'Manrope Variable',Manrope,sans-serif;letter-spacing:-.7px;color:var(--ink);margin:0 0 6px}
 .auth-subtitle{font-size:14px;line-height:1.55;color:#6d7887;margin:0 0 22px}
 .auth-form{display:grid;gap:14px}
@@ -109,11 +111,11 @@
 .auth-field>span,.auth-field-row>span{font-size:12px;font-weight:600;color:#3d4959}
 .auth-field small{font-size:11px;color:#8a94a1}
 .auth-field-row{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:-8px}
-.auth-field-row a,.auth-footer a,.inline-link{color:#94763b;font-weight:600;font-size:12px}
+.auth-field-row a,.auth-footer a,.inline-link{color:#13803f;font-weight:600;font-size:12px}
 .auth-field-row a:hover,.auth-footer a:hover,.inline-link:hover{text-decoration:underline}
 .inline-link{border:0;background:none;padding:0;font-size:inherit}
 .auth-input{width:100%;height:44px;border:1px solid #d9dee5;border-radius:8px;padding:0 13px;font:inherit;font-size:14px;color:var(--ink);background:#fff}
-.auth-input:focus{outline:none;border-color:var(--gold);box-shadow:0 0 0 3px #d4b56f40}
+.auth-input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px #2bb45740}
 .password-wrap{position:relative;display:block}
 .password-wrap .auth-input{padding-right:64px}
 .password-toggle{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:none;color:#6d7887;font-size:12px;font-weight:600;padding:6px 8px;border-radius:5px}
@@ -136,7 +138,7 @@
 .auth-alert.success{background:#eef7f1;border:1px solid #d4eadb;color:#3c7553}
 .auth-note{font-size:12px;line-height:1.55;color:#8a94a1;margin:16px 0 0}
 .auth-footer{margin-top:18px;font-size:13px;color:#6d7887}
-.check-email{display:grid;place-items:center;width:56px;height:56px;border-radius:14px;background:#f8f2e6;color:#a38449;font-size:26px;margin:4px 0 4px}
+.check-email{display:grid;place-items:center;width:56px;height:56px;border-radius:14px;background:#e9f6ed;color:#13803f;font-size:26px;margin:4px 0 4px}
 
 @media(max-width:860px){
   .auth-page{grid-template-columns:1fr}

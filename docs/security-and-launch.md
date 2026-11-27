@@ -15,7 +15,8 @@ This is an engineering readiness record, not a legal opinion or a declaration th
 - Edge Functions: fifteen local entrypoints type-checked (`npm run check:edge`): public payment-intent API, Supabase Auth dashboard endpoints, Daraja callback/requery/dispatch workers, signed webhook delivery worker, health probe. None deployed; runtime flags off; no real M-Pesa traffic.
 - Dependency scan: `npm audit --omit=dev` reports 0 vulnerabilities (2026-11-26).
 - Identity: Supabase Auth (Clerk removed). Edge Functions verify each access token with `auth.getUser`, refuse unconfirmed/anonymous users, and resolve membership via `merchant_memberships.user_id` → `auth.users` (never a client-supplied `merchant_id`). Email invites bind only to a confirmed address. `supabase/tests/db-auth-memberships.test.sql` passes 22/22.
-- Hosting: the portal auto-deploys from GitHub `main` to Cloudflare Workers at https://melyqra.melyqrapay.workers.dev (headers in `public/_headers`); the legacy Netlify site still builds from `main`. CI (`.github/workflows/ci.yml`) gates PRs on tests, Edge Function type-checks, build and dependency audit. Go-live steps: `docs/deployment.md`.
+- PWA: `public/sw.js` caches only same-origin fingerprinted static files (`/assets/`, `/brand/`, `/icons/`) and an offline page. Navigations, Supabase/Edge Function traffic and non-GET requests bypass it, so no payment data, session or signed-in HTML is ever stored in Cache Storage. `/sw.js` is served `no-cache` and versioned per build. Rules are pinned by `src/service-worker.test.mjs`.
+- Hosting: the portal auto-deploys from GitHub `main` to Cloudflare Workers at https://melyqra.melyqratech.site (fallback https://melyqra.melyqrapay.workers.dev; headers in `public/_headers`); the legacy Netlify site still builds from `main`. CI (`.github/workflows/ci.yml`) gates PRs on tests, Edge Function type-checks, build and dependency audit. Go-live steps: `docs/deployment.md`.
 
 ## Trust boundaries
 

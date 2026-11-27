@@ -1,4 +1,6 @@
-# Melyqra
+# Melyqra Pay
+
+> Accept M-Pesa payments with STK Push, verified payment status, signed webhooks, refunds and settlements: one secure dashboard for Kenyan businesses.
 
 Melyqra is an independent payment gateway workspace. This checkout is wired to the **existing Melyqra Supabase project** (`wmtnqtyigmlcahjckpup`, `eu-west-1`). It does not create or use the separate Ihotel project.
 
@@ -12,7 +14,13 @@ All fifteen Edge Functions are deployed to the production ref from verifiable bu
 
 ## Hosting status
 
-The portal deploys from GitHub `main` to Cloudflare Workers at https://melyqra.melyqrapay.workers.dev (the legacy Netlify site, https://melyqra-merchant-portal.netlify.app, still builds too). It needs the `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` build variables; without them the landing page works but sign-in shows "Merchant access is being prepared". It cannot accept or process payments yet. See [`docs/deployment.md`](docs/deployment.md) for the full go-live runbook.
+The portal deploys from GitHub `main` to Cloudflare Workers. Production domain: **https://melyqra.melyqratech.site** (custom domain on the `melyqra` Worker; https://melyqra.melyqrapay.workers.dev keeps working, and the legacy Netlify site, https://melyqra-merchant-portal.netlify.app, still builds too). It needs the `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` build variables; without them the landing page works but sign-in shows "Merchant access is being prepared". It cannot accept or process payments yet. See [`docs/deployment.md`](docs/deployment.md) for the full go-live runbook.
+
+## Brand and PWA
+
+- Logo assets live in `public/brand/` (full stacked logo and square mark, each with a `-light` variant for navy backgrounds); app icons in `public/icons/`, plus `favicon.ico`, `apple-touch-icon.png` and the 1200×630 social card `og-image.jpg`. In React use `BrandLockup` / `BrandLogo` from `src/lib/brand.tsx`, never a raw `<img>`.
+- The portal is installable: `public/manifest.webmanifest` + `public/sw.js`. The service worker caches only fingerprinted static files and shows `offline.html` when offline. It never caches HTML, API calls, Supabase traffic or any non-GET request, so payment data and sessions never reach Cache Storage. `vite.config.ts` stamps `dist/sw.js` with a bundle hash on every build; `src/service-worker.test.mjs` pins the caching rules.
+- Auth emails are branded templates in `supabase/templates/`, sent through Resend SMTP (see `docs/deployment.md` §2).
 
 ## Run locally
 
