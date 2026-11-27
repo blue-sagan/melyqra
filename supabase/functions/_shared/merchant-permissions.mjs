@@ -142,3 +142,12 @@ export const API_KEY_SCOPES = Object.freeze([
 export function keyHasScope(scopes, scope) {
   return Array.isArray(scopes) && scopes.includes(scope)
 }
+
+// Live keys move real money: only api_keys:manage (owner/admin) may create or
+// revoke them. api_keys:manage_test (developer) is limited to test keys.
+// Unknown environments are denied.
+export function canManageApiKeyEnvironment(role, environment) {
+  if (environment === 'live') return can(role, 'api_keys:manage')
+  if (environment === 'test') return can(role, 'api_keys:manage') || can(role, 'api_keys:manage_test')
+  return false
+}
