@@ -4,22 +4,22 @@ Production surfaces:
 
 | Layer | Where | How it deploys |
 | --- | --- | --- |
-| Merchant portal (static SPA) | Netlify — https://melyqra-merchant-portal.netlify.app | Automatically from GitHub `main` (`netlify.toml`: `npm run build` → `dist`) |
-| Database | Supabase project `wmtnqtyigmlcahjckpup` (eu-west-1) | Migrations in `supabase/migrations/` (all applied as of 2026-11-27, incl. `worker_schedules`) |
-| Edge Functions (API + dashboard backend) | Supabase project `wmtnqtyigmlcahjckpup` | GitHub Actions `deploy-supabase.yml` on push to `main` (needs `SUPABASE_ACCESS_TOKEN` repo secret), or `supabase functions deploy` |
+| Merchant portal (static SPA: landing, sign-in, dashboard) | Cloudflare Workers — https://melyqra.melyqrapay.workers.dev | Automatically from GitHub `main` (Workers Builds: `npm run build` → `dist`, headers from `public/_headers`) |
+| Legacy portal | Netlify — https://melyqra-merchant-portal.netlify.app | Still builds from `main` via `netlify.toml`; retire once Cloudflare is confirmed |
+| Sign-in | Supabase Auth on `wmtnqtyigmlcahjckpup` | Email + password (confirmation required) and GitHub OAuth |
+| Database | Supabase project `wmtnqtyigmlcahjckpup` (eu-west-1) | Migrations in `supabase/migrations/` (all applied, incl. `supabase_auth_memberships`) |
+| Edge Functions (API + dashboard backend) | Supabase project `wmtnqtyigmlcahjckpup` | GitHub Actions `deploy-supabase.yml` on push to `main` (needs `SUPABASE_ACCESS_TOKEN` repo secret), or bundles (section 4b) |
 
 ## Current status (2026-11-27)
 
 | Item | State |
 | --- | --- |
-| Netlify production deploy from `main` | ✅ Working — merge `d85d8ee` is live |
-| Netlify Deploy Previews (PRs) | ✅ Working — PR #3 built https://deploy-preview-3--melyqra-merchant-portal.netlify.app (header + redirect rules pass) |
-| Database migrations | ✅ All applied |
+| Cloudflare Workers deploy from `main` | ✅ Connected; needs the build variables in section 1 |
+| Database migrations | ✅ All applied; `db-auth-memberships` 22/22, `db-isolation` 9/9, `db-admin-hardening` 20/20 |
+| Supabase Auth | ✅ Email sign-up with confirmation, site URL + redirect allow-list set. ⏳ GitHub provider, custom SMTP, min password length 10 (section 2) |
 | Edge Function secrets | ✅ `API_ALLOWED_ORIGINS`, `WEBHOOK_SIGNING_KEYRING`, `DARAJA_DESTINATION_KEYRING`, `DARAJA_DISPATCH_SECRET`, `WEBHOOK_DELIVERY_SECRET`, `DARAJA_ENVIRONMENT=sandbox`, `DARAJA_CALLBACK_URL` |
-| Edge Functions | ✅ All 15 deployed from bundles; every `/__build` `astSha256` matches the manifest of `3617b6c` (section 4b). Unauthenticated probe: 9× 401, 5× 405 (workers + `payment-intents` on GET), `health` 200 |
-| Worker schedules (pg_cron + pg_net) | ✅ Installed, Vault configured, round-trip verified; **schedules OFF** (section 6, step 5) |
-| `deploy-probe` scratch function | ✅ Deleted |
-| `CLERK_DOMAIN` secret + Netlify Clerk key | ⏳ Needs a Clerk application (section 2) |
+| Edge Functions | ✅ All 15 deployed from bundles; every `/__build` `astSha256` matches the manifest (section 4b) |
+| Worker schedules (pg_cron + pg_net) | ✅ Installed, Vault configured; **schedules OFF** (section 6, step 5) |
 | `DARAJA_CONSUMER_KEY` / `DARAJA_CONSUMER_SECRET` | ⏳ Needs a Daraja sandbox app (section 6) |
 | Payment feature flags | 🔒 All unset (= off) |
 
@@ -27,49 +27,64 @@ The keyrings currently set were generated during setup for the **pre-production
 sandbox phase**. Before real merchants or live money, generate fresh keyrings
 yourself (command below), keep an offline backup, and set them in Supabase.
 
-The portal is only a shell: every data call goes to
-`https://wmtnqtyigmlcahjckpup.supabase.co/functions/v1/<function>`. Until the
-Edge Functions are deployed and Clerk is configured, the live site shows the
-"Merchant access is being prepared" screen.
+The portal is a static SPA: every data call goes to
+`https://wmtnqtyigmlcahjckpup.supabase.co/functions/v1/<function>` with the
+user's Supabase access token. Until the build variables are set, the landing
+page works but sign-in shows "Merchant access is being prepared".
 
-## 1. Netlify environment variables
+## 1. Cloudflare build variables
 
-Site settings → Environment variables (scope: Builds). Changing these needs a
-redeploy (Deploys → Trigger deploy).
+Workers & Pages → **melyqra** → Settings → Build → **Variables and secrets**.
+They are read at build time, so trigger a new build after changing them
+(Deployments → Retry, or push to `main`).
 
 | Variable | Value |
 | --- | --- |
 | `VITE_SUPABASE_URL` | `https://wmtnqtyigmlcahjckpup.supabase.co` |
-| `VITE_CLERK_PUBLISHABLE_KEY` | Clerk Dashboard → API keys → Publishable key (`pk_live_…` for production, `pk_test_…` for a staging instance) |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | Supabase → Project Settings → API Keys → **Publishable key** (`sb_publishable_…`, public by design) |
+| `NODE_VERSION` | `22` |
 
-Never put a service-role key, Daraja credential, passkey, or keyring in a
-`VITE_*` variable — those are shipped to every browser.
+Never put a secret/service-role key, Daraja credential, passkey, or keyring in a
+`VITE_*` variable — those are shipped to every browser. Deep links (`/sign-in`,
+`/app`, …) must fall back to `index.html` (single-page-application mode).
 
-If the Clerk instance uses a custom domain (e.g. `clerk.melyqra.com`), add it to
-`script-src`, `connect-src`, `frame-src` and `form-action` in `netlify.toml`'s
-CSP; the current policy allows `*.clerk.accounts.dev` and `*.clerk.com` only.
+## 2. Supabase Auth (merchant sign-in)
 
-## 2. Clerk (merchant sign-in)
+The portal has its own branded screens (`/sign-in`, `/sign-up`,
+`/forgot-password`, `/reset-password`, `/auth/callback`) built on Supabase Auth
+with the PKCE flow. Edge Functions verify every request with
+`auth.getUser(token)`, so signed-out or deleted users are rejected immediately.
+Unconfirmed and anonymous users are refused.
 
-1. Sign up at https://dashboard.clerk.com and **Create application** named
-   `Melyqra`. Enable **Email** (and optionally Google). Leave it in
-   **Development** mode for the sandbox phase.
-2. **Configure → Restrictions**: set sign-up to the mode you want (e.g.
-   allowlist your own email while testing).
-3. **API keys**: copy the **Publishable key** (`pk_test_…`). It is public.
-   - Netlify → Site configuration → Environment variables →
-     `VITE_CLERK_PUBLISHABLE_KEY` = that value, then **Deploys → Trigger deploy**.
-4. The **Frontend API URL** on the same page (e.g.
-   `https://helpful-cat-12.clerk.accounts.dev`) without `https://` is the
-   `CLERK_DOMAIN` Supabase secret. (It is also the base64 payload of the
-   publishable key, so sharing the key is enough to derive it.)
-5. **Domains / allowed origins**: add `https://melyqra-merchant-portal.netlify.app`.
-6. Edge Functions verify session JWTs against
-   `https://<CLERK_DOMAIN>/.well-known/jwks.json`; no Clerk secret key is needed
-   on the server.
+Dashboard settings (Authentication):
 
-Verify: open the portal → Sign in → you land on **Create your merchant
-workspace** (no membership yet) → create it → Overview loads, and Settings →
+1. **URL Configuration** — Site URL `https://melyqra.melyqrapay.workers.dev`;
+   Redirect URLs `https://melyqra.melyqrapay.workers.dev/**`,
+   `http://localhost:5173/**` (already set).
+2. **Sign In / Providers → Email** — enabled, *Confirm email* on, minimum
+   password length **10**, leaked-password protection on if your plan allows.
+3. **GitHub** — create an OAuth app at GitHub → Settings → Developer settings →
+   OAuth Apps: Homepage `https://melyqra.melyqrapay.workers.dev`, callback
+   `https://wmtnqtyigmlcahjckpup.supabase.co/auth/v1/callback`. Paste the Client
+   ID and a generated Client Secret into Supabase → Providers → GitHub. Until
+   then the GitHub button shows "GitHub sign-in is not switched on yet".
+4. **SMTP** — the built-in mailer allows only a couple of emails per hour.
+   Configure custom SMTP (Resend, Postmark, SES, …) before inviting real users.
+
+### Team membership
+
+- Memberships live in `merchant_memberships` keyed by `auth.users.id`.
+- Creating a workspace (`POST merchant-admin/merchant`) needs a confirmed
+  email and makes the caller Owner.
+- Invites are by email (`POST merchant-members/invite`). Melyqra does not send
+  the email yet; the inviter shares the sign-up link. When the invitee signs in
+  with that **confirmed** address, the first dashboard request accepts the
+  invite (`accept_member_invite`).
+- Members are addressed by membership id: `PATCH merchant-members/<id>/role`,
+  `DELETE merchant-members/<id>`. The last Owner cannot be removed.
+
+Verify: open the portal → Create account → confirm the email → you land on
+**Create your merchant workspace** → create it → Overview loads, and Settings →
 Audit trail shows `merchant.created`.
 
 ## 3. Supabase Edge Function secrets
@@ -79,8 +94,7 @@ rest with `supabase secrets set --project-ref wmtnqtyigmlcahjckpup ...`:
 
 | Secret | Required for | Value |
 | --- | --- | --- |
-| `CLERK_DOMAIN` | all dashboard functions | Clerk Frontend API domain (no scheme) |
-| `API_ALLOWED_ORIGINS` | CORS | `https://melyqra-merchant-portal.netlify.app` (comma-separate extra origins, e.g. deploy previews) |
+| `API_ALLOWED_ORIGINS` | CORS | `https://melyqra.melyqrapay.workers.dev,https://melyqra-merchant-portal.netlify.app` (comma-separated) |
 | `WEBHOOK_SIGNING_KEYRING` | onboarding, rotation, delivery | `k1:<32 random bytes, base64url>` |
 | `DARAJA_DESTINATION_KEYRING` | destinations, dispatch | same shape, a **different** 32-byte key |
 | `DARAJA_DISPATCH_SECRET` | dispatch/requery workers | random ≥32-char string |
@@ -142,7 +156,7 @@ checking); deploys resolve the real `jsr:`/`npm:` packages.
 
 This deploys every function under `supabase/functions/` with the
 `verify_jwt = false` settings from `supabase/config.toml` (each function
-authenticates itself: Clerk JWT, merchant API key, worker secret, or Daraja
+authenticates itself: Supabase Auth session, merchant API key, worker secret, or Daraja
 callback validation). Verify:
 
 ```bash
@@ -182,12 +196,14 @@ behavioural change — redeploy those too so every hash matches. A CLI deploy
 
 ## 5. Smoke test after deploy
 
-1. Open the portal, sign in with Clerk → onboarding screen appears (no membership yet).
+1. Open the portal, create an account, confirm the email and sign in → onboarding screen appears (no membership yet).
 2. Create the workspace → Overview loads; Settings → Audit trail shows `merchant.created`.
 3. Webhooks → set an HTTPS URL, rotate the secret (shown once).
 4. API keys → create a **test** key; `GET api-keys/logs` stays empty until the API is called.
-5. Run `supabase/tests/db-isolation.test.sql` and `supabase/tests/db-admin-hardening.test.sql`
-   in the SQL editor; both must report all PASS.
+5. Run `supabase/tests/db-isolation.test.sql`, `db-admin-hardening.test.sql` and
+   `db-auth-memberships.test.sql` in the SQL editor; all must report all PASS.
+6. Team → invite a second email address, sign up with it in a private window,
+   confirm, sign in → that user lands in the workspace with the invited role.
 
 ## 6. Daraja sandbox (first STK Push)
 
@@ -229,19 +245,18 @@ behavioural change — redeploy those too so every hash matches. A CLI deploy
    export MELYQRA_API_KEY='mly_test_…'          # step 4
    export MELYQRA_DESTINATION_ID='dst_…'        # step 3 (Settings → Destinations)
    export MELYQRA_TEST_PHONE='07XXXXXXXX'       # a Safaricom line you hold
-   export MELYQRA_CLERK_TOKEN='…'               # optional, enables polling
+   export MELYQRA_ACCESS_TOKEN='…'              # optional, enables polling
    node scripts/e2e-sandbox.mjs pay
    ```
 
    The script checks `health`, refuses `mly_live_` keys, sends KES 1 through
    `POST /payment-intents`, and prints actionable hints for 503/401/422/429.
    Within ~15 s the dispatch worker sends the STK push — approve it on the
-   handset. With `MELYQRA_CLERK_TOKEN` it polls `GET /payments/:id` until a
+   handset. With `MELYQRA_ACCESS_TOKEN` it polls `GET /payments/:id` until a
    terminal status and prints the immutable event trail; exit code 0 means
-   `succeeded`. Clerk session tokens live 60 s, so for polling create a JWT
-   template (Clerk → **JWT templates**, lifetime 600 s, no custom claims)
-   and copy a token from the signed-in portal's browser console with
-   `await Clerk.session.getToken({ template: '<name>' })`.
+   `succeeded`. Access tokens live 1 hour; copy one from the signed-in
+   portal's browser console with
+   `JSON.parse(localStorage['sb-wmtnqtyigmlcahjckpup-auth-token']).access_token`.
 8. **Confirm each hop** (SQL editor):
 
    ```sql

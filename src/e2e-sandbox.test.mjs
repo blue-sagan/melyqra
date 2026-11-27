@@ -159,7 +159,7 @@ test('pollPayment reports transitions, stops at a terminal status, and tolerates
   const result = await pollPayment({
     baseUrl: BASE,
     paymentId: 'pay 1',
-    clerkToken: 'jwt',
+    accessToken: 'jwt',
     fetchImpl: async (url, init) => {
       urls.push(url)
       assert.equal(init.headers.authorization, 'Bearer jwt')
@@ -178,13 +178,13 @@ test('pollPayment reports transitions, stops at a terminal status, and tolerates
 
 test('pollPayment fails clearly on token expiry and on timeout', async () => {
   await assert.rejects(
-    pollPayment({ baseUrl: BASE, paymentId: 'p', clerkToken: 't', fetchImpl: async () => jsonResponse(401, { error: 'invalid_token' }), sleep: async () => {} }),
+    pollPayment({ baseUrl: BASE, paymentId: 'p', accessToken: 't', fetchImpl: async () => jsonResponse(401, { error: 'invalid_token' }), sleep: async () => {} }),
     (error) => error.code === 'token_expired',
   )
   let clock = 0
   await assert.rejects(
     pollPayment({
-      baseUrl: BASE, paymentId: 'p', clerkToken: 't',
+      baseUrl: BASE, paymentId: 'p', accessToken: 't',
       fetchImpl: async () => jsonResponse(200, { payment: { status: 'pending' } }),
       sleep: async (ms) => { clock += ms }, now: () => clock, intervalMs: 5000, timeoutMs: 12000,
     }),

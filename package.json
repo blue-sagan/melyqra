@@ -11,7 +11,6 @@
     "check:edge": "npx --yes deno@2.9.6 check --config supabase/functions/deno.check.json supabase/functions/payment-intents/index.ts supabase/functions/daraja-dispatch/index.ts supabase/functions/daraja-callback/index.ts supabase/functions/daraja-requery/index.ts supabase/functions/webhook-delivery/index.ts supabase/functions/create-payment-intent/index.ts supabase/functions/merchant-members/index.ts supabase/functions/api-keys/index.ts supabase/functions/refunds/index.ts supabase/functions/settlements/index.ts supabase/functions/payments/index.ts supabase/functions/reports-export/index.ts supabase/functions/merchant-admin/index.ts supabase/functions/webhooks/index.ts supabase/functions/health/index.ts"
   },
   "dependencies": {
-    "@clerk/react": "6.19.7",
     "@fontsource-variable/dm-sans": "5.3.0",
     "@fontsource-variable/manrope": "5.3.0",
     "@supabase/supabase-js": "2.119.2",

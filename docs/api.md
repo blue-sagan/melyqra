@@ -197,12 +197,12 @@ arrives from Melyqra (it implies Safaricom verification already happened).
 | 503 | `payment_intents_unavailable` | Payment intake is switched off (feature flags) — not retryable until enabled |
 | 503 | `rate_limit_unavailable` / `payment_intent_unavailable` | Transient backend failure — safe to retry with the same idempotency key |
 
-## Dashboard API (Clerk-authenticated)
+## Dashboard API (Supabase Auth)
 
 The merchant dashboard consumes sibling Edge Functions (`payments`,
 `merchant-members`, `api-keys`, `refunds`, `settlements`, `reports-export`,
-`create-payment-intent`, `merchant-admin`, `webhooks`) authenticated by the signed-in user's Clerk session
-JWT. Roles — Owner, Admin, Developer, Finance, Operations, Analyst — are
+`create-payment-intent`, `merchant-admin`, `webhooks`) authenticated by the signed-in user's Supabase Auth
+access token (verified server-side with `auth.getUser`). Roles — Owner, Admin, Developer, Finance, Operations, Analyst — are
 enforced server-side on every call; the UI only mirrors the matrix. Notable
 rules:
 
@@ -228,14 +228,16 @@ rules:
 ### Dashboard routes
 
 All under `https://wmtnqtyigmlcahjckpup.supabase.co/functions/v1/`, with
-`Authorization: Bearer <Clerk session JWT>`. Unauthenticated calls get `401`;
-a valid user without a membership gets `403 no_membership`.
+`Authorization: Bearer <Supabase access token>`. Missing or invalid sessions get
+`401 unauthorized` / `401 invalid_token`; a valid user without a membership (and
+no pending invite for their confirmed email) gets `403 no_membership`; a role
+without the route's permission gets `403 insufficient_permission`.
 
 | Function | Route | Permission |
 | --- | --- | --- |
 | `payments` | `GET /` (`?status=&limit≤200`), `GET /<id>` (UUID or `pay_<24 hex>`, includes events) | `payments:read` |
 | `create-payment-intent` | `POST /` + `Idempotency-Key` — dashboard “request payment”. `503 payment_intents_unavailable` unless `PAYMENT_INTENTS_ENABLED` **and** `DARAJA_STK_WORKER_ENABLED` are `true` | `payments:write` |
-| `merchant-members` | `GET /`, `POST /invite`, `PATCH /<id>/role`, `DELETE /<id>` | read: any member; writes: `team:manage` |
+| `merchant-members` | `GET /`, `POST /invite` `{email, role}`, `PATCH /<membership id>/role`, `DELETE /<membership id>` | read: any member; writes: `team:manage`. `409 already_a_member`, `404 member_not_found` |
 | `api-keys` | `GET /`, `GET /logs`, `POST /create`, `DELETE /<id>` | live keys: `api_keys:manage` (Owner/Admin); test keys: also `api_keys:manage_test` (Developer). Revoking follows the same rule as creating — a Developer gets `403 live_keys_require_owner_admin` on a live key |
 | `refunds` | `GET /`, `POST /request`, `POST /<id>/approve`, `POST /<id>/execute` | `refunds:request` / `refunds:approve` (not the requester) / `refunds:execute`. `execute` returns `501 refund_execution_unavailable` unless sandbox simulated execution is enabled (`REFUNDS_SIMULATED_EXECUTION_ENABLED=true`, sandbox only) |
 | `settlements` | `GET /`, `POST /reconcile` | `settlements:read` / `settlements:manage` |

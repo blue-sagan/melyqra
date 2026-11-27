@@ -5,34 +5,32 @@
 ```mermaid
 sequenceDiagram
   participant Browser
-  participant Clerk
-  participant SupabaseAPI as Supabase Data API
-  participant Postgres as Melyqra Postgres / RLS
-  Browser->>Clerk: Sign in or create account
-  Clerk-->>Browser: Signed session
-  Browser->>Clerk: Request session JWT
-  Clerk-->>Browser: JWT signed by Clerk
-  Browser->>SupabaseAPI: Read-only request + publishable key + Clerk bearer JWT
-  SupabaseAPI->>SupabaseAPI: Verify JWT using configured Clerk third-party issuer
-  SupabaseAPI->>Postgres: Execute as authenticated role
-  Postgres->>Postgres: RLS checks trusted merchant_id claim
-  Postgres-->>Browser: Authorized merchant rows only
+  participant Auth as Supabase Auth
+  participant Fn as Dashboard Edge Function
+  participant Postgres as Melyqra Postgres
+  Browser->>Auth: Sign up / sign in (email + password or GitHub, PKCE)
+  Auth-->>Browser: Session (access + refresh token)
+  Browser->>Fn: Request + Authorization: Bearer <access token>
+  Fn->>Auth: auth.getUser(token) (rejects revoked/expired/unconfirmed)
+  Fn->>Postgres: merchant_memberships where user_id = auth user and status = active
+  Postgres-->>Fn: merchant_id + role (or accept a pending e-mail invite)
+  Fn->>Fn: Check role permission for the route
+  Fn->>Postgres: service_role RPC scoped to that merchant_id
+  Postgres-->>Browser: Authorized merchant data only
 ```
 
-The browser uses the Supabase publishable key and Clerk session JWT. The key identifies the project; it does not grant privileged database access. Postgres RLS remains the tenant boundary. Client-side role or merchant selection is never an authorization source.
+The browser holds only the Supabase publishable key and the user's own session. It never chooses a merchant or a role: both come from the `merchant_memberships` row resolved on the server. Privileged RPCs are executable by `service_role` only, and each re-checks the acting user's membership.
 
-## Identity mapping gate
+## Identity model
 
-The current schema has `admin_users.id uuid` referencing `auth.users(id)`. Clerk's default `sub` is a Clerk user identifier, not a UUID. Existing `public.current_merchant_id()` reads the `merchant_id` claim, while the `admin_users_self` policy compares `auth.uid()` to the UUID column. Before relying on Clerk sessions in this schema, create a reviewed migration and trusted mapping from Clerk subject to internal identity and merchant membership. Build the merchant claim from authoritative membership data; never accept it from editable user metadata or browser input.
-
-Until that mapping and the Clerk third-party issuer are configured, authenticated reads are pending. Do not work around the mismatch with `service_role` in the browser or broaden RLS policies.
+`merchant_memberships.user_id` references `auth.users(id)` (cascade on delete). A user has at most one active membership. Invites are stored by canonical (lower-case) email with `user_id = null` and `status = 'invited'`. `accept_member_invite` binds them only to a user whose email is confirmed. Members are addressed by membership id in the API. The RLS `merchant_id`-claim path (`current_merchant_id()`) remains reserved for future direct reads and is not used by the dashboard.
 
 ## Privileged payment flow (planned)
 
 ```mermaid
 flowchart LR
   MerchantClient[Merchant client] -->|authenticated, idempotent request| API[Trusted Melyqra API / Edge Function]
-  API -->|verify Clerk session or scoped API key| AuthZ[Authentication and merchant authorization]
+  API -->|verify Supabase Auth session or scoped API key| AuthZ[Authentication and merchant authorization]
   AuthZ --> Engine[Payment engine]
   Engine --> DB[(Melyqra Postgres)]
   Engine --> Daraja[Daraja adapter]
