@@ -1,6 +1,7 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { withClerkAuth, jsonResponse, readBoundedJson, routeSegments } from '../_shared/context.mjs'
+import { refundExecutionMode, SIMULATED_REVERSAL_REFERENCE } from '../_shared/refund-execution.mjs'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
 const secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>
@@ -65,11 +66,13 @@ async function handle(request: Request, ctx: { context: { merchantId: string; cl
 
   if (request.method === 'POST' && parts.length === 2 && parts[1] === 'execute') {
     if (!context.can('refunds:execute')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
+    // Fail closed before touching state: there is no real Reversal API call yet.
+    if (refundExecutionMode(Deno.env) !== 'simulated') return jsonResponse(501, { error: 'refund_execution_unavailable' }, origin, allowedOrigins)
     const { error: startError } = await db.rpc('execute_refund', { p_merchant_id: context.merchantId, p_refund_id: parts[0], p_executed_by: context.clerkUserId })
     if (startError) return jsonResponse(503, { error: 'refund_execute_failed' }, origin, allowedOrigins)
-    // In production this is where the Daraja reversal API is called. Sandbox
-    // marks the reversal completed with a synthetic provider reference.
-    const { data, error } = await db.rpc('finalize_refund', { p_merchant_id: context.merchantId, p_refund_id: parts[0], p_provider_reference: 'SANDBOX-REVERSAL', p_status: 'completed' })
+    // Sandbox-only simulated reversal (guarded above). A production build must
+    // call the Daraja Reversal API here and finalize from its result callback.
+    const { data, error } = await db.rpc('finalize_refund', { p_merchant_id: context.merchantId, p_refund_id: parts[0], p_provider_reference: SIMULATED_REVERSAL_REFERENCE, p_status: 'completed' })
     if (error) return jsonResponse(503, { error: 'refund_finalize_failed' }, origin, allowedOrigins)
     await auditLog(context.merchantId, context.clerkUserId, 'refund.executed', { refund_id: parts[0] })
     return jsonResponse(200, data, origin, allowedOrigins)
