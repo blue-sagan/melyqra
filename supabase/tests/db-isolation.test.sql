@@ -19,29 +19,35 @@
 begin;
 
 -- ===== Fixture: merchant A (existing first merchant) + merchant B =====
-insert into public.merchant_memberships (merchant_id, clerk_user_id, email, role, status)
-select m.id, 'test_clerk_789', 'owner@example.com', 'owner', 'active' from public.merchants m limit 1
-on conflict (merchant_id, clerk_user_id) do update set status='active', role='owner';
+insert into auth.users (id, email, email_confirmed_at, aud, role) values
+  ('aaaaaaaa-0000-4000-8000-000000000789', 'owner@example.com', now(), 'authenticated', 'authenticated'),
+  ('bbbbbbbb-0000-4000-8000-00000000000b', 'b@example.com', now(), 'authenticated', 'authenticated'),
+  ('bbbbbbbb-0000-4000-8000-0000000000de', 'bdev@example.com', now(), 'authenticated', 'authenticated')
+on conflict (id) do nothing;
+
+insert into public.merchant_memberships (merchant_id, user_id, email, role, status)
+select m.id, 'aaaaaaaa-0000-4000-8000-000000000789'::uuid, 'owner@example.com', 'owner', 'active' from public.merchants m order by m.created_at limit 1
+on conflict do nothing;
 
 insert into public.merchants (id, name, status, signing_secret_encrypted)
 values ('11111111-1111-1111-1111-111111111111', 'ISOLATION-TEST-MERCHANT-B', 'active', 'enc-test-b')
 on conflict (id) do update set status='active';
 
-insert into public.merchant_memberships (merchant_id, clerk_user_id, email, role, status)
+insert into public.merchant_memberships (id, merchant_id, user_id, email, role, status)
 values
-  ('11111111-1111-1111-1111-111111111111', 'test_clerk_B', 'b@example.com', 'owner', 'active'),
-  ('11111111-1111-1111-1111-111111111111', 'test_clerk_B_dev', 'bdev@example.com', 'developer', 'active')
-on conflict (merchant_id, clerk_user_id) do nothing;
+  ('b0000000-0000-4000-8000-000000000001', '11111111-1111-1111-1111-111111111111', 'bbbbbbbb-0000-4000-8000-00000000000b', 'b@example.com', 'owner', 'active'),
+  ('b0000000-0000-4000-8000-000000000002', '11111111-1111-1111-1111-111111111111', 'bbbbbbbb-0000-4000-8000-0000000000de', 'bdev@example.com', 'developer', 'active')
+on conflict do nothing;
 
 insert into public.destinations (id, merchant_id, type, shortcode, account_reference, passkey_encrypted)
 values
-  ('ISO-DA-1', (select merchant_id from public.merchant_memberships where clerk_user_id='test_clerk_789' limit 1), 'paybill', '174379', 'A', 'pk-a'),
+  ('ISO-DA-1', (select merchant_id from public.merchant_memberships where user_id='aaaaaaaa-0000-4000-8000-000000000789' limit 1), 'paybill', '174379', 'A', 'pk-a'),
   ('ISO-DB-1', '11111111-1111-1111-1111-111111111111', 'paybill', '174380', 'B', 'pk-b')
 on conflict (id) do nothing;
 
 create temp table iso_ctx as
 select
-  (select merchant_id from public.merchant_memberships where clerk_user_id='test_clerk_789' limit 1) as a_merchant,
+  (select merchant_id from public.merchant_memberships where user_id='aaaaaaaa-0000-4000-8000-000000000789' limit 1) as a_merchant,
   '11111111-1111-1111-1111-111111111111'::uuid as b_merchant;
 
 create temp table iso_payment as
@@ -53,7 +59,7 @@ select (public.create_payment_intent(
 
 create temp table iso_key as
 select (public.create_api_key(
-  (select a_merchant from iso_ctx), 'iso key', array['payments:read'], 'test', 'test_clerk_789'
+  (select a_merchant from iso_ctx), 'iso key', array['payments:read'], 'test', 'aaaaaaaa-0000-4000-8000-000000000789'
 )->>'id')::uuid as key_id;
 
 -- ===== Harness: assert a statement raises a specific SQLSTATE =====
@@ -95,25 +101,25 @@ select
 union all
 select
   pg_temp.iso_expect_error('T2_B_refunds_A_payment', 'P0001',
-    format('select public.request_refund(%L::uuid, %L, 100, ''cross'', ''test_clerk_B'')',
+    format('select public.request_refund(%L::uuid, %L, 100, ''cross'', ''bbbbbbbb-0000-4000-8000-00000000000b'')',
       (select b_merchant::text from iso_ctx), (select payment_id from iso_payment)))
 union all
 select
   pg_temp.iso_expect_error('T3_B_revokes_A_key', 'P0001',
-    format('select public.revoke_api_key(%L::uuid, %L::uuid, ''test_clerk_B'')',
+    format('select public.revoke_api_key(%L::uuid, %L::uuid, ''bbbbbbbb-0000-4000-8000-00000000000b'')',
       (select b_merchant::text from iso_ctx), (select key_id::text from iso_key)))
 union all
 select
   pg_temp.iso_expect_error('T4a_developer_cannot_set_roles', '42501',
-    'select public.update_member_role(''11111111-1111-1111-1111-111111111111''::uuid, ''test_clerk_B'', ''admin'', ''test_clerk_B_dev'')')
+    'select public.update_member_role(''11111111-1111-1111-1111-111111111111''::uuid, ''b0000000-0000-4000-8000-000000000001''::uuid, ''admin'', ''bbbbbbbb-0000-4000-8000-0000000000de''::uuid)')
 union all
 select
   pg_temp.iso_expect_error('T4b_owner_cannot_assign_owner_role_directly', '22023',
-    'select public.update_member_role(''11111111-1111-1111-1111-111111111111''::uuid, ''test_clerk_B_dev'', ''owner'', ''test_clerk_B'')')
+    'select public.update_member_role(''11111111-1111-1111-1111-111111111111''::uuid, ''b0000000-0000-4000-8000-000000000002''::uuid, ''owner'', ''bbbbbbbb-0000-4000-8000-00000000000b''::uuid)')
 union all
 select
   pg_temp.iso_expect_error('T4c_owner_cannot_invite_owner', '22023',
-    'select public.invite_member(''11111111-1111-1111-1111-111111111111''::uuid, ''new_clerk_9'', ''new@example.com'', ''owner'', ''test_clerk_B'')')
+    'select public.invite_member(''11111111-1111-1111-1111-111111111111''::uuid, ''new@example.com'', ''owner'', ''bbbbbbbb-0000-4000-8000-00000000000b''::uuid)')
 union all
 select
   pg_temp.iso_expect_error('T5_update_payment_event', 'P0001',
