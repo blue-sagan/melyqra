@@ -1,6 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { withClerkAuth, jsonResponse, readBoundedJson, routeSegments } from '../_shared/context.mjs'
+import { withAuth, jsonResponse, readBoundedJson, routeSegments } from '../_shared/context.mjs'
 import { canManageApiKeyEnvironment } from '../_shared/merchant-permissions.mjs'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
@@ -23,7 +23,7 @@ async function auditLog(merchantId: string, actor: string, action: string, detai
 const VALID_SCOPES = ['payments:read', 'payments:write', 'refunds:request', 'webhooks:manage']
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-async function handle(request: Request, ctx: { context: { merchantId: string; clerkUserId: string; role: string; can: (p: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
+async function handle(request: Request, ctx: { context: { merchantId: string; userId: string; role: string; can: (p: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
   const { context, origin, allowedOrigins } = ctx
   const url = new URL(request.url)
   const parts = routeSegments(request, 'api-keys')
@@ -67,12 +67,12 @@ async function handle(request: Request, ctx: { context: { merchantId: string; cl
       p_name: b.name,
       p_scopes: b.scopes,
       p_environment: environment,
-      p_created_by: context.clerkUserId,
+      p_created_by: context.userId,
       p_rate_limit_per_minute: rateLimit,
     })
     if (error) return jsonResponse(503, { error: 'key_creation_failed' }, origin, allowedOrigins)
     const created = data as { id: string; environment: string }
-    await auditLog(context.merchantId, context.clerkUserId, 'api_key.created', { key_id: created.id, environment: created.environment, scopes: b.scopes })
+    await auditLog(context.merchantId, context.userId, 'api_key.created', { key_id: created.id, environment: created.environment, scopes: b.scopes })
     return jsonResponse(201, data, origin, allowedOrigins)
   }
 
@@ -87,14 +87,14 @@ async function handle(request: Request, ctx: { context: { merchantId: string; cl
     if (!canManageApiKeyEnvironment(context.role, key.environment)) {
       return jsonResponse(403, { error: key.environment === 'live' ? 'live_keys_require_owner_admin' : 'insufficient_permission' }, origin, allowedOrigins)
     }
-    const { data, error } = await db.rpc('revoke_api_key', { p_merchant_id: context.merchantId, p_key_id: parts[0], p_revoked_by: context.clerkUserId })
+    const { data, error } = await db.rpc('revoke_api_key', { p_merchant_id: context.merchantId, p_key_id: parts[0], p_revoked_by: context.userId })
     if (error) return jsonResponse(503, { error: 'revoke_failed' }, origin, allowedOrigins)
-    await auditLog(context.merchantId, context.clerkUserId, 'api_key.revoked', { key_id: parts[0] })
+    await auditLog(context.merchantId, context.userId, 'api_key.revoked', { key_id: parts[0] })
     return jsonResponse(200, data, origin, allowedOrigins)
   }
 
   return jsonResponse(405, { error: 'method_not_allowed' }, origin, allowedOrigins)
 }
 
-const clerkRoute = withClerkAuth(handle, { requirePermission: 'payments:read' })
-Deno.serve((request: Request) => clerkRoute(request, { db }))
+const authedRoute = withAuth(handle, { requirePermission: 'payments:read' })
+Deno.serve((request: Request) => authedRoute(request, { db }))
