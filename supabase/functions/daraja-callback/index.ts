@@ -31,7 +31,7 @@ const handler = createDarajaCallbackHandler({
   async findPaymentByCheckout(checkoutRequestId: string) {
     const { data, error } = await db
       .from('payments')
-      .select('id, merchant_id, amount, status, checkout_request_id')
+      .select('id, merchant_id, destination_id, amount, status, checkout_request_id')
       .eq('checkout_request_id', checkoutRequestId)
       .maybeSingle()
     if (error) throw error
