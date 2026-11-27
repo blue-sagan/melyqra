@@ -18,9 +18,19 @@ const handler = createPaymentIntentHandler({
   liveEnabled: Deno.env.get('PAYMENTS_LIVE_ENABLED') === 'true',
   allowedOrigins,
   async findApiKey(prefix: string) {
-    const { data, error } = await db.from('api_keys').select('id, merchant_id, key_hash, scopes, revoked_at').eq('key_prefix', prefix).is('revoked_at', null).maybeSingle()
+    const { data, error } = await db.from('api_keys').select('id, merchant_id, key_hash, scopes, revoked_at, rate_limit_per_minute').eq('key_prefix', prefix).is('revoked_at', null).maybeSingle()
     if (error) throw error
     return data
+  },
+  async checkRateLimit(args: { merchant_id: string; bucket: string; limit: number; window_seconds: number }) {
+    const { data, error } = await db.rpc('check_api_rate_limit', {
+      p_merchant_id: args.merchant_id,
+      p_bucket: args.bucket,
+      p_limit: args.limit,
+      p_window_seconds: args.window_seconds,
+    })
+    if (error) throw error
+    return data === true
   },
   async findMerchant(merchantId: string) {
     const { data, error } = await db.from('merchants').select('status').eq('id', merchantId).maybeSingle()

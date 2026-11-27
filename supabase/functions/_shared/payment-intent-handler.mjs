@@ -80,6 +80,20 @@ function validateIntentBody(body) {
   return { ...payment, destination_id: body.destination_id, merchant_reference: body.merchant_reference ?? null }
 }
 
+export const DEFAULT_RATE_LIMIT_PER_MINUTE = 120
+export const RATE_LIMIT_WINDOW_SECONDS = 60
+
+export function rateLimitForKey(apiKey) {
+  const limit = apiKey?.rate_limit_per_minute
+  return Number.isInteger(limit) && limit >= 1 && limit <= 10000 ? limit : DEFAULT_RATE_LIMIT_PER_MINUTE
+}
+
+// Seconds until the current window (aligned like check_api_rate_limit) ends.
+export function retryAfterSeconds(nowMs, windowSeconds = RATE_LIMIT_WINDOW_SECONDS) {
+  const elapsed = Math.floor(nowMs / 1000) % windowSeconds
+  return Math.max(1, windowSeconds - elapsed)
+}
+
 export function createPaymentIntentHandler(deps) {
   return async function handlePaymentIntent(request) {
     const origin = request.headers.get('origin')
@@ -140,6 +154,26 @@ export function createPaymentIntentHandler(deps) {
       if (!merchant || merchant.status !== 'active') return jsonResponse(403, { error: 'merchant_unavailable' }, origin)
       logEntry.merchant_id = apiKey.merchant_id
       logEntry.api_key_id = apiKey.id
+
+      // Per-key fixed-window limit (api_keys.rate_limit_per_minute). Fails
+      // closed: no limiter or a limiter error means no write.
+      if (typeof deps.checkRateLimit !== 'function') return jsonResponse(503, { error: 'rate_limit_unavailable' }, origin)
+      let allowed
+      try {
+        allowed = await deps.checkRateLimit({
+          merchant_id: apiKey.merchant_id,
+          bucket: `payment_intents:${apiKey.id}`,
+          limit: rateLimitForKey(apiKey),
+          window_seconds: RATE_LIMIT_WINDOW_SECONDS,
+        })
+      } catch {
+        return jsonResponse(503, { error: 'rate_limit_unavailable' }, origin)
+      }
+      if (allowed !== true) {
+        const limited = jsonResponse(429, { error: 'rate_limited' }, origin)
+        limited.headers.set('retry-after', String(retryAfterSeconds(deps.now?.() ?? Date.now())))
+        return limited
+      }
 
       const input = await readBoundedJson(request)
       const payment = validateIntentBody(input)

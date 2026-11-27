@@ -67,7 +67,8 @@ Responses:
 - `409 idempotency_key_conflict` — the key was reused with a **different**
   body. Never retry with the same key and changed fields; generate a new key.
 - `422 invalid_payment_request` — a field failed validation.
-- `429 rate_limited` — wait for `retry-after` seconds.
+- `429 rate_limited` — per-key limit reached; wait `Retry-After` seconds.
+- `503 payment_intents_unavailable` — intake is switched off; see the error table.
 
 ### Idempotency
 
@@ -151,12 +152,21 @@ arrives from Melyqra (it implies Safaricom verification already happened).
 
 | Status | `error` | Meaning |
 | --- | --- | --- |
-| 401 | `unauthorized` / `invalid_api_key` | Missing or malformed bearer token |
+| 400 | `valid_idempotency_key_required` | Missing/invalid `Idempotency-Key` (8–128 chars `[A-Za-z0-9._:-]`) |
+| 400 | `invalid_json` | Body is not valid UTF-8 JSON |
+| 401 | `invalid_api_key` | Missing, malformed, unknown, or revoked bearer key |
 | 403 | `insufficient_scope` | Key lacks `payments:write` |
+| 403 | `live_payments_disabled` | A `mly_live_` key was used while live payments are off |
+| 403 | `merchant_unavailable` | The key's merchant is suspended |
+| 403 | `origin_not_allowed` | Browser call from an origin not in the allowlist |
+| 405 | `method_not_allowed` | Only `POST` (and CORS `OPTIONS`) |
 | 409 | `idempotency_key_conflict` | Key reused with a different body |
+| 413 | `request_too_large` | Body over 8 KiB |
+| 415 | `content_type_must_be_json` | `Content-Type` must be `application/json` |
 | 422 | `invalid_payment_request` | Field validation failed |
-| 429 | `rate_limited` | Fixed-window rate limit exceeded |
-| 503 | `payment_intent_unavailable` | Transient backend failure — safe to retry with the same key |
+| 429 | `rate_limited` | Per-key limit (`rate_limit_per_minute`, default 120) hit for this 60 s window; wait `Retry-After` seconds |
+| 503 | `payment_intents_unavailable` | Payment intake is switched off (feature flags) — not retryable until enabled |
+| 503 | `rate_limit_unavailable` / `payment_intent_unavailable` | Transient backend failure — safe to retry with the same idempotency key |
 
 ## Dashboard API (Clerk-authenticated)
 
@@ -185,3 +195,26 @@ rules:
   (`merchant-admin/audit`, Owner/Admin). Merchant-API calls are recorded in
   `api_request_logs` (endpoint, status, latency — never request bodies or phone
   numbers), viewable via `GET api-keys/logs`.
+
+### Dashboard routes
+
+All under `https://wmtnqtyigmlcahjckpup.supabase.co/functions/v1/`, with
+`Authorization: Bearer <Clerk session JWT>`. Unauthenticated calls get `401`;
+a valid user without a membership gets `403 no_membership`.
+
+| Function | Route | Permission |
+| --- | --- | --- |
+| `payments` | `GET /` (`?status=&limit≤200`), `GET /<id>` (UUID or `pay_<24 hex>`, includes events) | `payments:read` |
+| `create-payment-intent` | `POST /` + `Idempotency-Key` — dashboard “request payment”. `503 payment_intents_unavailable` unless `PAYMENT_INTENTS_ENABLED` **and** `DARAJA_STK_WORKER_ENABLED` are `true` | `payments:write` |
+| `merchant-members` | `GET /`, `POST /invite`, `PATCH /<id>/role`, `DELETE /<id>` | read: any member; writes: `team:manage` |
+| `api-keys` | `GET /`, `GET /logs`, `POST /create`, `DELETE /<id>` | live keys: `api_keys:manage` (Owner/Admin); test keys: also `api_keys:manage_test` (Developer). Revoking follows the same rule as creating — a Developer gets `403 live_keys_require_owner_admin` on a live key |
+| `refunds` | `GET /`, `POST /request`, `POST /<id>/approve`, `POST /<id>/execute` | `refunds:request` / `refunds:approve` (not the requester) / `refunds:execute`. `execute` returns `501 refund_execution_unavailable` unless sandbox simulated execution is enabled (`REFUNDS_SIMULATED_EXECUTION_ENABLED=true`, sandbox only) |
+| `settlements` | `GET /`, `POST /reconcile` | `settlements:read` / `settlements:manage` |
+| `reports-export` | `GET /export?from=YYYY-MM-DD&to=YYYY-MM-DD` → CSV; ≤31 days, ≤5000 rows, `x-melyqra-truncated: true\|false`; phones masked | `reports:export` |
+| `merchant-admin` | `POST /merchant` (onboarding, no membership needed), `GET`/`POST /destinations`, `GET /audit` | `destinations:manage`, `audit:read` |
+| `webhooks` | `GET /deliveries`, `GET`/`PUT /config`, `POST /rotate-secret` | `payments:read` / `webhooks:manage` |
+
+Worker endpoints (`daraja-dispatch`, `daraja-requery`, `webhook-delivery`)
+accept only `POST` with `x-melyqra-worker-secret` and no `Origin`;
+`daraja-callback` accepts only Safaricom's `POST` and verifies every result
+with an STK query before applying it. `health` is public.

@@ -5,7 +5,7 @@ Production surfaces:
 | Layer | Where | How it deploys |
 | --- | --- | --- |
 | Merchant portal (static SPA) | Netlify — https://melyqra-merchant-portal.netlify.app | Automatically from GitHub `main` (`netlify.toml`: `npm run build` → `dist`) |
-| Database | Supabase project `wmtnqtyigmlcahjckpup` (eu-west-1) | Migrations in `supabase/migrations/` (all applied as of 2026-11-26) |
+| Database | Supabase project `wmtnqtyigmlcahjckpup` (eu-west-1) | Migrations in `supabase/migrations/` (all applied as of 2026-11-27, incl. `worker_schedules`) |
 | Edge Functions (API + dashboard backend) | Supabase project `wmtnqtyigmlcahjckpup` | GitHub Actions `deploy-supabase.yml` on push to `main` (needs `SUPABASE_ACCESS_TOKEN` repo secret), or `supabase functions deploy` |
 
 ## Current status (2026-11-27)
@@ -16,8 +16,9 @@ Production surfaces:
 | Netlify Deploy Previews (PRs) | ❌ Fail before building — check Site configuration → Build & deploy → Deploy Previews, and whether the commit author is recognised by the Netlify team |
 | Database migrations | ✅ All applied |
 | Edge Function secrets | ✅ `API_ALLOWED_ORIGINS`, `WEBHOOK_SIGNING_KEYRING`, `DARAJA_DESTINATION_KEYRING`, `DARAJA_DISPATCH_SECRET`, `WEBHOOK_DELIVERY_SECRET`, `DARAJA_ENVIRONMENT=sandbox`, `DARAJA_CALLBACK_URL` |
-| `health` function | ✅ Live: `https://wmtnqtyigmlcahjckpup.supabase.co/functions/v1/health` |
-| Other 14 functions | ⏳ Deploy via the GitHub workflow once `SUPABASE_ACCESS_TOKEN` is added |
+| Edge Functions | ✅ All 15 deployed from bundles; every `/__build` `astSha256` matches the manifest of `6b5e1b4` (section 4b) |
+| Worker schedules (pg_cron + pg_net) | ✅ Installed, Vault configured, round-trip verified; **schedules OFF** (section 6, step 5) |
+| `deploy-probe` scratch function | ✅ Deleted |
 | `CLERK_DOMAIN` secret + Netlify Clerk key | ⏳ Needs a Clerk application (section 2) |
 | `DARAJA_CONSUMER_KEY` / `DARAJA_CONSUMER_SECRET` | ⏳ Needs a Daraja sandbox app (section 6) |
 | Payment feature flags | 🔒 All unset (= off) |
@@ -84,9 +85,18 @@ rest with `supabase secrets set --project-ref wmtnqtyigmlcahjckpup ...`:
 | `DARAJA_DESTINATION_KEYRING` | destinations, dispatch | same shape, a **different** 32-byte key |
 | `DARAJA_DISPATCH_SECRET` | dispatch/requery workers | random ≥32-char string |
 | `WEBHOOK_DELIVERY_SECRET` | delivery worker | random ≥32-char string |
+| `REFUNDS_SIMULATED_EXECUTION_ENABLED` | refunds `/execute` | optional, sandbox only: `true` lets an approved refund complete with reference `SANDBOX-REVERSAL`. Ignored unless `DARAJA_ENVIRONMENT=sandbox` and production is off. Unset ⇒ `/execute` returns 501 |
 | `DARAJA_ENVIRONMENT` | Daraja | `sandbox` |
 | `DARAJA_CONSUMER_KEY` / `DARAJA_CONSUMER_SECRET` | Daraja | from the Safaricom developer portal app |
 | `DARAJA_CALLBACK_URL` | Daraja | `https://wmtnqtyigmlcahjckpup.supabase.co/functions/v1/daraja-callback` |
+
+The two worker secrets are **mirrored in Supabase Vault** (`melyqra_dispatch_secret`,
+`melyqra_webhook_delivery_secret`) so pg_cron can call the workers. When you
+rotate one, update both places:
+
+```sql
+select vault.update_secret(id, '<new value>') from vault.secrets where name = 'melyqra_dispatch_secret';
+```
 
 Generate a 32-byte base64url key:
 
@@ -139,6 +149,33 @@ callback validation). Verify:
 curl -s https://wmtnqtyigmlcahjckpup.supabase.co/functions/v1/health
 ```
 
+### 4b. Bundle deploy (what production currently runs)
+
+The Supabase connector/API deploy path cannot resolve relative `../_shared`
+imports or remote `https://` imports, so production was deployed from
+self-contained bundles:
+
+```bash
+node scripts/bundle-functions.mjs /tmp/mb            # all 15, or list names
+# -> /tmp/mb/<fn>.js (deploy body), <fn>.raw.js, manifest.json
+```
+
+Each bundle keeps `npm:` imports external, wraps the code in
+`__melyqra_main`, and adds `GET /functions/v1/<fn>/__build` returning
+`{fn, commit, astSha256}`. The AST hash is computed in the deployed isolate
+from the code it actually runs, so it proves what is live:
+
+```bash
+curl -s https://wmtnqtyigmlcahjckpup.supabase.co/functions/v1/payments/__build
+jq -r '.functions.payments.astSha256' /tmp/mb/manifest.json   # must match
+```
+
+Notes: a build from a dirty `supabase/functions` tree is labelled
+`<sha>-dirty`. Changing exports of a shared `_shared/*.mjs` module can shift
+minified identifiers in *other* bundles, changing their hash without a
+behavioural change — redeploy those too so every hash matches. A CLI deploy
+(`supabase functions deploy`) is equivalent but has no `/__build` route.
+
 ## 5. Smoke test after deploy
 
 1. Open the portal, sign in with Clerk → onboarding screen appears (no membership yet).
@@ -165,10 +202,18 @@ curl -s https://wmtnqtyigmlcahjckpup.supabase.co/functions/v1/health
    `DARAJA_STK_WORKER_ENABLED=true`, `DARAJA_CALLBACK_ENABLED=true`,
    `DARAJA_REQUERY_ENABLED=true`, `WEBHOOK_DELIVERY_ENABLED=true`.
    Never set `DARAJA_PRODUCTION_ENABLED` or `PAYMENTS_LIVE_ENABLED` here.
+   Then start the workers (SQL editor):
+   `select public.melyqra_configure_worker_schedules(true);`
+   — dispatch every 15 s, requery every minute, webhook delivery every 20 s.
+   `…(false)` stops them; leave them off whenever the flags are off.
 6. Create an intent with the test key (see `docs/api.md`) using a sandbox test
-   MSISDN; trigger the dispatch worker; approve the STK prompt in the Daraja
-   simulator; confirm the callback, the `succeeded` status with immutable
-   events, and a signed webhook delivery in the Webhooks view.
+   MSISDN. Within ~15 s the dispatch worker sends the STK push; approve it on
+   the handset/simulator. Confirm the callback (`daraja-callback` verifies the
+   result with an STK query before applying it), the `succeeded` status with
+   immutable events in the payment detail, and a signed webhook delivery in
+   the Webhooks view. If a callback is lost, requery settles it within ~1 min.
+   Inspect worker calls with
+   `select id, status_code, left(content,120) from net._http_response order by id desc limit 10;`
 
 ## CI
 
