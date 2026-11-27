@@ -3,7 +3,7 @@
 //
 // Why vendored: this repository's type-check runs `deno check` in an
 // environment without network access to jsr.io, so the JSR specifier is
-// remapped to this file via the "imports" entry in ../deno.json. On the
+// remapped to this file via the "imports" entry in ../deno.check.json (type-check only; deploys resolve the real JSR package). On the
 // Supabase hosted runtime the real package is available and this file is
 // not used.
 //

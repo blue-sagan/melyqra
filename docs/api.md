@@ -67,7 +67,8 @@ Responses:
 - `409 idempotency_key_conflict` — the key was reused with a **different**
   body. Never retry with the same key and changed fields; generate a new key.
 - `422 invalid_payment_request` — a field failed validation.
-- `429 rate_limited` — wait for `retry-after` seconds.
+- `429 rate_limited` — per-key limit reached; wait `Retry-After` seconds.
+- `503 payment_intents_unavailable` — intake is switched off; see the error table.
 
 ### Idempotency
 
@@ -85,27 +86,56 @@ never trusted as the terminal state.
 ## Webhooks
 
 Webhooks are signed with HMAC-SHA256 and delivered from the
-`webhook-delivery` worker with automatic retries and exponential backoff.
-Configure destinations per merchant (Owner/Admin: `webhooks:manage`).
+`webhook-delivery` worker with automatic retries and exponential backoff
+(up to 8 attempts). Configure the URL and rotate the signing secret per
+merchant (Owner/Admin: `webhooks:manage`); the secret is shown once.
 
-Verify the signature before trusting a payload:
+Every delivery is a `POST` with these headers:
+
+| Header | Value |
+| --- | --- |
+| `x-melyqra-timestamp` | Unix seconds when the delivery was signed |
+| `x-melyqra-signature` | `v1=<hex HMAC-SHA256(secret, "<timestamp>.<raw body>")>` |
+| `x-melyqra-event` | `payment.succeeded`, `payment.failed`, `payment.cancelled`, `payment.expired`, `payment.reversed` |
+| `x-melyqra-delivery` | Unique delivery id — use it to deduplicate retries |
+
+Verify the signature over the **raw** body (never a re-serialised parse) and
+reject timestamps more than 5 minutes from your clock:
 
 ```js
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
-export function verifyMelyqraWebhook(rawBody, signatureHeader, signingSecret) {
-  const expected = createHmac('sha256', signingSecret).update(rawBody, 'utf8').digest('hex')
-  const provided = String(signatureHeader ?? '').replace(/^sha256=/, '')
-  const a = Buffer.from(expected, 'hex')
-  const b = Buffer.from(provided, 'hex')
-  return a.length === b.length && timingSafeEqual(a, b)
+export function verifyMelyqraWebhook(rawBody, headers, signingSecret, nowSeconds = Math.floor(Date.now() / 1000)) {
+  const header = (name) => String((typeof headers?.get === 'function' ? headers.get(name) : headers?.[name]) ?? '')
+  const timestamp = header('x-melyqra-timestamp')
+  const match = /^v1=([0-9a-f]{64})$/.exec(header('x-melyqra-signature'))
+  if (!match || !/^\d{1,12}$/.test(timestamp)) return false
+  if (Math.abs(nowSeconds - Number(timestamp)) > 300) return false
+  const expected = createHmac('sha256', signingSecret).update(`${timestamp}.${rawBody}`, 'utf8').digest()
+  return timingSafeEqual(expected, Buffer.from(match[1], 'hex'))
 }
 ```
 
-Payloads are JSON envelopes containing the payment `id`, `status`,
-`amount`, `currency`, your `merchant_reference`, and a delivery id for
-deduplication. Store the delivery id and ignore duplicates — deliveries may
-be retried after a partial failure.
+`headers` may be a Fetch `Headers` object or Node's lower-cased
+`request.headers`. The body is a JSON object:
+
+```json
+{
+  "payment_id": "6f1c…",
+  "status": "succeeded",
+  "amount": 1,
+  "currency": "KES",
+  "account_reference": "INV1042",
+  "merchant_reference": "order-1042",
+  "mpesa_receipt": "TKR1ABC2DE",
+  "result_code": 0
+}
+```
+
+Respond with any `2xx` within 10 seconds to acknowledge. Store
+`x-melyqra-delivery` and ignore duplicates — deliveries may be retried after
+a partial failure. After a secret rotation, in-flight deliveries signed with
+the previous secret can fail verification for up to a minute.
 
 ## Minimal integration example
 
@@ -151,12 +181,21 @@ arrives from Melyqra (it implies Safaricom verification already happened).
 
 | Status | `error` | Meaning |
 | --- | --- | --- |
-| 401 | `unauthorized` / `invalid_api_key` | Missing or malformed bearer token |
+| 400 | `valid_idempotency_key_required` | Missing/invalid `Idempotency-Key` (8–128 chars `[A-Za-z0-9._:-]`) |
+| 400 | `invalid_json` | Body is not valid UTF-8 JSON |
+| 401 | `invalid_api_key` | Missing, malformed, unknown, or revoked bearer key |
 | 403 | `insufficient_scope` | Key lacks `payments:write` |
+| 403 | `live_payments_disabled` | A `mly_live_` key was used while live payments are off |
+| 403 | `merchant_unavailable` | The key's merchant is suspended |
+| 403 | `origin_not_allowed` | Browser call from an origin not in the allowlist |
+| 405 | `method_not_allowed` | Only `POST` (and CORS `OPTIONS`) |
 | 409 | `idempotency_key_conflict` | Key reused with a different body |
+| 413 | `request_too_large` | Body over 8 KiB |
+| 415 | `content_type_must_be_json` | `Content-Type` must be `application/json` |
 | 422 | `invalid_payment_request` | Field validation failed |
-| 429 | `rate_limited` | Fixed-window rate limit exceeded |
-| 503 | `payment_intent_unavailable` | Transient backend failure — safe to retry with the same key |
+| 429 | `rate_limited` | Per-key limit (`rate_limit_per_minute`, default 120) hit for this 60 s window; wait `Retry-After` seconds |
+| 503 | `payment_intents_unavailable` | Payment intake is switched off (feature flags) — not retryable until enabled |
+| 503 | `rate_limit_unavailable` / `payment_intent_unavailable` | Transient backend failure — safe to retry with the same idempotency key |
 
 ## Dashboard API (Clerk-authenticated)
 
@@ -175,7 +214,7 @@ rules:
   merchant with the caller as Owner and a freshly generated, envelope-encrypted
   webhook signing secret.
 - Destinations (`merchant-admin/destinations`): `type` is `paybill` or
-  `buygoods`, `shortcode` 4–12 digits, passkey 6–64 chars (encrypted at rest,
+  `buygoods`, `shortcode` 4–12 digits, passkey 8–64 chars, no control characters (encrypted at rest,
   never returned). Duplicate `(type, shortcode)` returns `409 destination_exists`.
 - Webhook URL changes (`PUT webhooks/config`) are validated for HTTPS and the
   host is resolved via DNS-over-HTTPS; private/loopback/link-local targets are
@@ -185,3 +224,26 @@ rules:
   (`merchant-admin/audit`, Owner/Admin). Merchant-API calls are recorded in
   `api_request_logs` (endpoint, status, latency — never request bodies or phone
   numbers), viewable via `GET api-keys/logs`.
+
+### Dashboard routes
+
+All under `https://wmtnqtyigmlcahjckpup.supabase.co/functions/v1/`, with
+`Authorization: Bearer <Clerk session JWT>`. Unauthenticated calls get `401`;
+a valid user without a membership gets `403 no_membership`.
+
+| Function | Route | Permission |
+| --- | --- | --- |
+| `payments` | `GET /` (`?status=&limit≤200`), `GET /<id>` (UUID or `pay_<24 hex>`, includes events) | `payments:read` |
+| `create-payment-intent` | `POST /` + `Idempotency-Key` — dashboard “request payment”. `503 payment_intents_unavailable` unless `PAYMENT_INTENTS_ENABLED` **and** `DARAJA_STK_WORKER_ENABLED` are `true` | `payments:write` |
+| `merchant-members` | `GET /`, `POST /invite`, `PATCH /<id>/role`, `DELETE /<id>` | read: any member; writes: `team:manage` |
+| `api-keys` | `GET /`, `GET /logs`, `POST /create`, `DELETE /<id>` | live keys: `api_keys:manage` (Owner/Admin); test keys: also `api_keys:manage_test` (Developer). Revoking follows the same rule as creating — a Developer gets `403 live_keys_require_owner_admin` on a live key |
+| `refunds` | `GET /`, `POST /request`, `POST /<id>/approve`, `POST /<id>/execute` | `refunds:request` / `refunds:approve` (not the requester) / `refunds:execute`. `execute` returns `501 refund_execution_unavailable` unless sandbox simulated execution is enabled (`REFUNDS_SIMULATED_EXECUTION_ENABLED=true`, sandbox only) |
+| `settlements` | `GET /`, `POST /reconcile` | `settlements:read` / `settlements:manage` |
+| `reports-export` | `GET /export?from=YYYY-MM-DD&to=YYYY-MM-DD` → CSV; ≤31 days, ≤5000 rows, `x-melyqra-truncated: true\|false`; phones masked | `reports:export` |
+| `merchant-admin` | `POST /merchant` (onboarding, no membership needed), `GET`/`POST /destinations`, `GET /audit` | `destinations:manage`, `audit:read` |
+| `webhooks` | `GET /deliveries`, `GET`/`PUT /config`, `POST /rotate-secret` | `payments:read` / `webhooks:manage` |
+
+Worker endpoints (`daraja-dispatch`, `daraja-requery`, `webhook-delivery`)
+accept only `POST` with `x-melyqra-worker-secret` and no `Origin`;
+`daraja-callback` accepts only Safaricom's `POST` and verifies every result
+with an STK query before applying it. `health` is public.

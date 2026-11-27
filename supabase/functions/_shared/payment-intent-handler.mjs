@@ -7,6 +7,24 @@ export class IdempotencyConflictError extends Error {
   constructor() { super('idempotency key reused with different request'); this.name = 'IdempotencyConflictError' }
 }
 
+// Both intent entry points (API-key /payment-intents and dashboard
+// /create-payment-intent) must refuse to queue payments unless intake AND the
+// STK worker are on; otherwise queued jobs would fire stale STK prompts at
+// customers when the worker is later enabled.
+export function paymentIntentsAvailable(env) {
+  const get = (k) => (typeof env?.get === 'function' ? env.get(k) : env?.[k])
+  return get('PAYMENT_INTENTS_ENABLED') === 'true' && get('DARAJA_STK_WORKER_ENABLED') === 'true'
+}
+
+// create_payment_intent raises SQLSTATE 23505 with this exact message when an
+// idempotency key is replayed with a different request body.
+export function mapIntentRpcError(error) {
+  if (error && error.code === '23505' && error.message === 'idempotency key reused with different request') {
+    return new IdempotencyConflictError()
+  }
+  return error
+}
+
 class PayloadTooLargeError extends Error {
   constructor() { super('request body too large'); this.name = 'PayloadTooLargeError' }
 }
@@ -60,6 +78,20 @@ function validateIntentBody(body) {
   if (body.merchant_reference != null && (typeof body.merchant_reference !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(body.merchant_reference))) throw new RangeError('Invalid merchant reference')
   const payment = validatePaymentRequest({ amount: body.amount, phone: body.phone, reference: body.account_reference, description: body.description })
   return { ...payment, destination_id: body.destination_id, merchant_reference: body.merchant_reference ?? null }
+}
+
+export const DEFAULT_RATE_LIMIT_PER_MINUTE = 120
+export const RATE_LIMIT_WINDOW_SECONDS = 60
+
+export function rateLimitForKey(apiKey) {
+  const limit = apiKey?.rate_limit_per_minute
+  return Number.isInteger(limit) && limit >= 1 && limit <= 10000 ? limit : DEFAULT_RATE_LIMIT_PER_MINUTE
+}
+
+// Seconds until the current window (aligned like check_api_rate_limit) ends.
+export function retryAfterSeconds(nowMs, windowSeconds = RATE_LIMIT_WINDOW_SECONDS) {
+  const elapsed = Math.floor(nowMs / 1000) % windowSeconds
+  return Math.max(1, windowSeconds - elapsed)
 }
 
 export function createPaymentIntentHandler(deps) {
@@ -122,6 +154,26 @@ export function createPaymentIntentHandler(deps) {
       if (!merchant || merchant.status !== 'active') return jsonResponse(403, { error: 'merchant_unavailable' }, origin)
       logEntry.merchant_id = apiKey.merchant_id
       logEntry.api_key_id = apiKey.id
+
+      // Per-key fixed-window limit (api_keys.rate_limit_per_minute). Fails
+      // closed: no limiter or a limiter error means no write.
+      if (typeof deps.checkRateLimit !== 'function') return jsonResponse(503, { error: 'rate_limit_unavailable' }, origin)
+      let allowed
+      try {
+        allowed = await deps.checkRateLimit({
+          merchant_id: apiKey.merchant_id,
+          bucket: `payment_intents:${apiKey.id}`,
+          limit: rateLimitForKey(apiKey),
+          window_seconds: RATE_LIMIT_WINDOW_SECONDS,
+        })
+      } catch {
+        return jsonResponse(503, { error: 'rate_limit_unavailable' }, origin)
+      }
+      if (allowed !== true) {
+        const limited = jsonResponse(429, { error: 'rate_limited' }, origin)
+        limited.headers.set('retry-after', String(retryAfterSeconds(deps.now?.() ?? Date.now())))
+        return limited
+      }
 
       const input = await readBoundedJson(request)
       const payment = validateIntentBody(input)

@@ -1,10 +1,10 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { withClerkAuth, jsonResponse, readBoundedJson } from '../_shared/context.mjs'
+import { withClerkAuth, jsonResponse, readBoundedJson, routeSegments } from '../_shared/context.mjs'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
 const secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>
-const backendSecretKey = secretKeys.default
+const backendSecretKey = secretKeys.default ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
 if (!supabaseUrl || !backendSecretKey) throw new Error('Missing backend configuration')
 
 const db = createClient(supabaseUrl, backendSecretKey, {
@@ -22,9 +22,9 @@ async function auditLog(merchantId: string, actor: string, action: string, detai
 async function handle(request: Request, ctx: { context: { merchantId: string; clerkUserId: string; can: (p: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
   const { context, origin, allowedOrigins } = ctx
   const url = new URL(request.url)
-  const parts = url.pathname.replace(/^\/+|\/+$/g, '').split('/')
+  const parts = routeSegments(request, 'settlements')
 
-  if (request.method === 'GET' && parts[1] === 'settlements') {
+  if (request.method === 'GET' && parts.length === 0) {
     if (!context.can('settlements:read')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
     const { data, error } = await db
       .from('settlements')
@@ -36,7 +36,7 @@ async function handle(request: Request, ctx: { context: { merchantId: string; cl
     return jsonResponse(200, { settlements: data }, origin, allowedOrigins)
   }
 
-  if (request.method === 'POST' && parts[1] === 'settlements' && parts[2] === 'reconcile') {
+  if (request.method === 'POST' && parts.length === 1 && parts[0] === 'reconcile') {
     if (!context.can('settlements:manage')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
     const body = await readBoundedJson(request).catch(() => null)
     const b = body as Record<string, unknown>

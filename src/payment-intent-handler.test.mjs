@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createPaymentIntentHandler, IdempotencyConflictError } from '../supabase/functions/_shared/payment-intent-handler.mjs'
+import { createPaymentIntentHandler, IdempotencyConflictError, mapIntentRpcError, rateLimitForKey, retryAfterSeconds } from '../supabase/functions/_shared/payment-intent-handler.mjs'
 import { generateMerchantApiKey, sha256Bytes } from '../supabase/functions/_shared/payment-core.mjs'
 import { DarajaCallError, createDarajaAdapter, decryptDestinationPasskey, darajaTimestamp, encryptDestinationPasskey } from '../supabase/functions/_shared/daraja-adapter.mjs'
 import { createDarajaDispatchHandler } from '../supabase/functions/_shared/daraja-dispatch-handler.mjs'
@@ -34,6 +34,7 @@ function makeHandler(overrides = {}) {
     async findMerchant(id) { assert.equal(id, merchantId); return { status: 'active' } },
     async writeIntent(args) { calls.writes.push(args); return { payment_id: 'pay_1', status: 'created', created_at: '2026-11-26T00:00:00Z', replayed: false } },
     async markApiKeyUsed(id) { calls.marked.push(id) },
+    async checkRateLimit(args) { calls.rate = (calls.rate ?? []).concat([args]); return true },
     ...overrides,
   }
   return { handler: createPaymentIntentHandler(deps), calls }
@@ -267,4 +268,62 @@ test('does not retry after Safaricom accepted a request but the database commit 
   assert.equal(response.status, 503)
   assert.deepEqual(await response.json(), { error: 'submission_reconciliation_required' })
   assert.equal(calls.submitted, 1)
+})
+
+test('create_payment_intent 23505 replay error maps to a 409 idempotency conflict', async () => {
+  const rpcError = { code: '23505', message: 'idempotency key reused with different request' }
+  assert.ok(mapIntentRpcError(rpcError) instanceof IdempotencyConflictError)
+  const other = { code: '23505', message: 'duplicate key value violates unique constraint' }
+  assert.equal(mapIntentRpcError(other), other)
+  const { handler } = makeHandler({ async writeIntent() { throw mapIntentRpcError(rpcError) } })
+  const res = await handler(makeRequest({ body: { ...input, amount: 301 } }))
+  assert.equal(res.status, 409)
+  assert.equal((await res.json()).error, 'idempotency_key_conflict')
+})
+
+test('payment intents require both intake and STK worker flags', async () => {
+  const { paymentIntentsAvailable } = await import('../supabase/functions/_shared/payment-intent-handler.mjs')
+  assert.equal(paymentIntentsAvailable({}), false)
+  assert.equal(paymentIntentsAvailable({ PAYMENT_INTENTS_ENABLED: 'true' }), false)
+  assert.equal(paymentIntentsAvailable({ DARAJA_STK_WORKER_ENABLED: 'true' }), false)
+  assert.equal(paymentIntentsAvailable({ PAYMENT_INTENTS_ENABLED: '1', DARAJA_STK_WORKER_ENABLED: 'true' }), false)
+  assert.equal(paymentIntentsAvailable({ PAYMENT_INTENTS_ENABLED: 'true', DARAJA_STK_WORKER_ENABLED: 'true' }), true)
+  const env = new Map([['PAYMENT_INTENTS_ENABLED', 'true'], ['DARAJA_STK_WORKER_ENABLED', 'true']])
+  assert.equal(paymentIntentsAvailable({ get: (k) => env.get(k) }), true)
+})
+
+test('rate limits per API key using the key\'s configured limit, before reading the body', async () => {
+  const seen = []
+  const { handler, calls } = makeHandler({
+    async findApiKey() { return { id: 'key-9', merchant_id: merchantId, key_hash: await digest(token), scopes: ['payments:write'], revoked_at: null, rate_limit_per_minute: 5 } },
+    async checkRateLimit(args) { seen.push(args); return false },
+    now: () => Date.UTC(2026, 10, 27, 10, 0, 45),
+  })
+  const response = await handler(makeRequest({ body: '{not json' }))
+  assert.equal(response.status, 429)
+  assert.deepEqual(await response.json(), { error: 'rate_limited' })
+  assert.equal(response.headers.get('retry-after'), '15')
+  assert.deepEqual(seen, [{ merchant_id: merchantId, bucket: 'payment_intents:key-9', limit: 5, window_seconds: 60 }])
+  assert.equal(calls.writes.length, 0)
+})
+
+test('rate limiter missing or failing fails closed with 503 and no write', async () => {
+  for (const checkRateLimit of [undefined, async () => { throw new Error('db down') }]) {
+    const { handler, calls } = makeHandler({ checkRateLimit })
+    const response = await handler(makeRequest())
+    assert.equal(response.status, 503)
+    assert.deepEqual(await response.json(), { error: 'rate_limit_unavailable' })
+    assert.equal(calls.writes.length, 0)
+  }
+})
+
+test('allowed requests pass the default limit when the key has none', async () => {
+  const { handler, calls } = makeHandler()
+  const response = await handler(makeRequest())
+  assert.equal(response.status, 202)
+  assert.equal(calls.rate[0].limit, 120)
+  assert.equal(rateLimitForKey({ rate_limit_per_minute: 0 }), 120)
+  assert.equal(rateLimitForKey({ rate_limit_per_minute: 30 }), 30)
+  assert.equal(retryAfterSeconds(Date.UTC(2026, 0, 1, 0, 0, 0)), 60)
+  assert.equal(retryAfterSeconds(Date.UTC(2026, 0, 1, 0, 0, 59, 900)), 1)
 })

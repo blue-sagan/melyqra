@@ -1,12 +1,13 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { createDarajaAdapter } from '../_shared/daraja-adapter.mjs'
-import { createPaymentRequeryHandler } from '../_shared/payment-requery-handler.mjs'
+import { createPaymentRequeryHandler, loadDestinationForPayment } from '../_shared/payment-requery-handler.mjs'
 import { verifyWorkerSecret } from '../_shared/worker-auth.mjs'
+import { parseKeyring } from '../_shared/keyring.mjs'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
 const secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>
-const backendSecretKey = secretKeys.default
+const backendSecretKey = secretKeys.default ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
 const workerSecret = Deno.env.get('DARAJA_DISPATCH_SECRET')
 if (!supabaseUrl || !backendSecretKey || !workerSecret) throw new Error('Missing backend configuration')
 
@@ -16,14 +17,16 @@ const db = createClient(supabaseUrl, backendSecretKey, {
 
 const enabled = Deno.env.get('DARAJA_REQUERY_ENABLED') === 'true'
 const environment = Deno.env.get('DARAJA_ENVIRONMENT') ?? 'sandbox'
-const adapter = createDarajaAdapter({
+// Built only when enabled, so the function boots (and answers 503 'disabled')
+// before Daraja credentials exist instead of crashing at startup.
+const adapter = enabled ? createDarajaAdapter({
   environment,
   productionEnabled: Deno.env.get('DARAJA_PRODUCTION_ENABLED') === 'true',
   consumerKey: Deno.env.get('DARAJA_CONSUMER_KEY') ?? '',
   consumerSecret: Deno.env.get('DARAJA_CONSUMER_SECRET') ?? '',
   callbackUrl: Deno.env.get('DARAJA_CALLBACK_URL') ?? '',
-  destinationKeyring: JSON.parse(Deno.env.get('DARAJA_DESTINATION_KEYRING') ?? '{}'),
-})
+  destinationKeyring: parseKeyring(Deno.env.get('DARAJA_DESTINATION_KEYRING')),
+}) : null
 
 const handler = createPaymentRequeryHandler({
   enabled,
@@ -39,18 +42,13 @@ const handler = createPaymentRequeryHandler({
       amount: row.amount,
     }))
   },
-  async loadDestination(payment: { merchant_id: string; destination_id: string }) {
-    const { data, error } = await db
-      .from('destinations')
-      .select('id, merchant_id, type, shortcode, passkey_encrypted, status')
-      .eq('id', payment.destination_id)
-      .eq('merchant_id', payment.merchant_id)
-      .maybeSingle()
-    if (error) throw error
-    return data
+  async loadDestination(payment: { id: string; merchant_id: string }) {
+    return await loadDestinationForPayment(db, payment)
   },
-  verifyWithProvider: (args: { destination: Record<string, unknown>; checkoutRequestId: string; expectedAmount: number }) =>
-    adapter.queryStkStatus({ destination: args.destination as never, checkoutRequestId: args.checkoutRequestId, expectedAmount: args.expectedAmount }),
+  verifyWithProvider: (args: { destination: Record<string, unknown>; checkoutRequestId: string; expectedAmount: number }) => {
+    if (!adapter) throw new TypeError('Daraja requery is disabled')
+    return adapter.queryStkStatus({ destination: args.destination as never, checkoutRequestId: args.checkoutRequestId, expectedAmount: args.expectedAmount })
+  },
   async applyVerifiedOutcome(args: {
     payment_id: string; merchant_id: string; outcome: string; result_code: number | null;
     result_desc: string | null; mpesa_receipt: string | null; callback_hash: string | null; verification_source: string;

@@ -1,24 +1,25 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { withClerkAuth, jsonResponse } from '../_shared/context.mjs'
+import { withClerkAuth, jsonResponse, routeSegments } from '../_shared/context.mjs'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
 const secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>
-const backendSecretKey = secretKeys.default
+const backendSecretKey = secretKeys.default ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
 if (!supabaseUrl || !backendSecretKey) throw new Error('Missing backend configuration')
 
 const db = createClient(supabaseUrl, backendSecretKey, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 })
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+// Payment ids are UUIDs (create_payment_intent) or legacy 'pay_<24 hex>'.
+const PAYMENT_ID_RE = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|pay_[0-9a-f]{24})$/i
 
 async function handle(request: Request, ctx: { context: { merchantId: string; role: string; can: (permission: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
   const { context, origin, allowedOrigins } = ctx
   const url = new URL(request.url)
-  const parts = url.pathname.replace(/^\/+|\/+$/g, '').split('/')
+  const parts = routeSegments(request, 'payments')
 
-  if (request.method === 'GET' && (parts[1] === undefined || parts[1] === 'payments') && !parts[2]) {
+  if (request.method === 'GET' && parts.length === 0) {
     if (!context.can('payments:read')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
     const limitParam = Number(url.searchParams.get('limit') ?? '100')
     const limit = Number.isFinite(limitParam) ? Math.min(200, Math.max(1, Math.floor(limitParam))) : 100
@@ -34,13 +35,13 @@ async function handle(request: Request, ctx: { context: { merchantId: string; ro
     return jsonResponse(200, { payments: data, viewer: { role: context.role } }, origin, allowedOrigins)
   }
 
-  if (request.method === 'GET' && parts[1] === 'payments' && parts[2]) {
+  if (request.method === 'GET' && parts.length === 1) {
     if (!context.can('payments:read')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
-    if (!UUID_RE.test(parts[2])) return jsonResponse(422, { error: 'invalid_payment_id' }, origin, allowedOrigins)
+    if (!PAYMENT_ID_RE.test(parts[0])) return jsonResponse(422, { error: 'invalid_payment_id' }, origin, allowedOrigins)
     const { data: payment, error } = await db
       .from('payments')
       .select('id, merchant_id, merchant_reference, amount, currency, phone, account_reference, description, status, provider, callback_data, verified_at, verification_source, settlement_id, created_at, updated_at')
-      .eq('id', parts[2])
+      .eq('id', parts[0])
       .eq('merchant_id', context.merchantId)
       .maybeSingle()
     if (error) return jsonResponse(503, { error: 'payment_unavailable' }, origin, allowedOrigins)
@@ -48,7 +49,7 @@ async function handle(request: Request, ctx: { context: { merchantId: string; ro
     const { data: events } = await db
       .from('payment_events')
       .select('id, event_type, from_status, to_status, actor, data, created_at')
-      .eq('payment_id', parts[2])
+      .eq('payment_id', parts[0])
       .eq('merchant_id', context.merchantId)
       .order('created_at', { ascending: true })
       .limit(200)

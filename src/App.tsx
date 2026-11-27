@@ -27,6 +27,9 @@ function errorMessage(error: unknown): string {
     if (error.code === 'no_membership') return 'Your account is not linked to a merchant workspace yet. Ask an owner to invite you.'
     if (error.code === 'insufficient_permission') return 'Your role does not permit this action.'
     if (error.code === 'rate_limited') return 'Too many requests. Wait a minute and try again.'
+    if (error.code === 'payment_intents_unavailable') return 'Payment collection is not switched on yet for this workspace.'
+    if (error.code === 'live_keys_require_owner_admin') return 'Only owners and admins can create or revoke live keys.'
+    if (error.code === 'refund_execution_unavailable') return 'Refund execution is not enabled yet: M-Pesa reversals are not connected. The refund stays approved.'
     return error.code.replace(/_/g, ' ')
   }
   return 'Unexpected error.'
@@ -155,8 +158,35 @@ function TransactionsView({ payments, loading, onRefresh, getToken, role }: { pa
     return () => { live = false }
   }, [selected, getToken])
 
+  const today = new Date().toISOString().slice(0, 10)
+  const [exportFrom, setExportFrom] = useState(new Date(Date.now() - 29 * 86_400_000).toISOString().slice(0, 10))
+  const [exportTo, setExportTo] = useState(today)
+  const [exportState, setExportState] = useState('')
+
+  async function exportCsv() {
+    setExportState('Preparing…')
+    try {
+      const { blob, truncated } = await api.exportPaymentsCsv(getToken, exportFrom, exportTo)
+      const href = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = href
+      link.download = `melyqra-payments-${exportFrom}-to-${exportTo}.csv`
+      link.click()
+      URL.revokeObjectURL(href)
+      setExportState(truncated ? 'Downloaded the first 5,000 rows — narrow the range for the rest.' : 'Downloaded.')
+    } catch (error) {
+      setExportState(errorMessage(error))
+    }
+  }
+
   return <section className="panel transaction-panel full-transactions">
     <div className="panel-heading"><div><h2>All transactions</h2><p>Showing the latest records permitted for this merchant</p></div><button className="text-action" onClick={onRefresh}>Refresh records <span>↻</span></button></div>
+    {can(role, 'reports:export') && <div className="form-row export-row">
+      <label>From <input className="field-input" type="date" value={exportFrom} max={exportTo} onChange={(event) => setExportFrom(event.target.value)} /></label>
+      <label>To <input className="field-input" type="date" value={exportTo} min={exportFrom} max={today} onChange={(event) => setExportTo(event.target.value)} /></label>
+      <button className="retry-button" onClick={() => void exportCsv()}>Export CSV (max 31 days)</button>
+      {exportState && <small role="status">{exportState}</small>}
+    </div>}
     <TransactionTable payments={payments} loading={loading} onSelect={setSelected} />
     {selected && <div className="payment-detail">
       <div className="panel-heading"><div><h2>Payment {selected.slice(0, 8)}…</h2><p>Immutable event history</p></div><button className="text-action" onClick={() => setSelected(null)}>Close <span>×</span></button></div>
@@ -602,7 +632,7 @@ function SettingsView({ getToken, role }: { getToken: TokenGetter; role: Merchan
             <option value="buygoods">Buy Goods (Till)</option>
           </select>
           <input className="field-input" placeholder="Shortcode (digits)" value={form.shortcode} onChange={(event) => setForm({ ...form, shortcode: event.target.value })} required minLength={4} maxLength={12} pattern="[0-9]{4,12}" />
-          <input className="field-input" type="password" placeholder="Passkey" value={form.passkey} onChange={(event) => setForm({ ...form, passkey: event.target.value })} required minLength={6} maxLength={64} />
+          <input className="field-input" type="password" placeholder="Passkey" value={form.passkey} onChange={(event) => setForm({ ...form, passkey: event.target.value })} required minLength={8} maxLength={64} />
           <input className="field-input" placeholder="Account reference (optional)" value={form.account_reference} onChange={(event) => setForm({ ...form, account_reference: event.target.value })} maxLength={12} />
           <button className="primary-action" disabled={busy}>{busy ? 'Adding…' : 'Add'}</button>
         </div>

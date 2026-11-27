@@ -1,10 +1,11 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { withClerkAuth, jsonResponse, readBoundedJson } from '../_shared/context.mjs'
+import { withClerkAuth, jsonResponse, readBoundedJson, routeSegments } from '../_shared/context.mjs'
+import { refundExecutionMode, SIMULATED_REVERSAL_REFERENCE } from '../_shared/refund-execution.mjs'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
 const secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>
-const backendSecretKey = secretKeys.default
+const backendSecretKey = secretKeys.default ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
 if (!supabaseUrl || !backendSecretKey) throw new Error('Missing backend configuration')
 
 const db = createClient(supabaseUrl, backendSecretKey, {
@@ -22,9 +23,9 @@ async function auditLog(merchantId: string, actor: string, action: string, detai
 async function handle(request: Request, ctx: { context: { merchantId: string; clerkUserId: string; can: (p: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
   const { context, origin, allowedOrigins } = ctx
   const url = new URL(request.url)
-  const parts = url.pathname.replace(/^\/+|\/+$/g, '').split('/')
+  const parts = routeSegments(request, 'refunds')
 
-  if (request.method === 'GET' && parts[1] === 'refunds') {
+  if (request.method === 'GET' && parts.length === 0) {
     if (!context.can('payments:read')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
     const { data, error } = await db
       .from('refunds')
@@ -36,7 +37,7 @@ async function handle(request: Request, ctx: { context: { merchantId: string; cl
     return jsonResponse(200, { refunds: data }, origin, allowedOrigins)
   }
 
-  if (request.method === 'POST' && parts[1] === 'refunds' && parts[2] === 'request') {
+  if (request.method === 'POST' && parts.length === 1 && parts[0] === 'request') {
     if (!context.can('refunds:request')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
     const body = await readBoundedJson(request).catch(() => null)
     const b = body as Record<string, unknown>
@@ -55,23 +56,25 @@ async function handle(request: Request, ctx: { context: { merchantId: string; cl
     return jsonResponse(201, data, origin, allowedOrigins)
   }
 
-  if (request.method === 'POST' && parts[1] === 'refunds' && parts[3] === 'approve') {
+  if (request.method === 'POST' && parts.length === 2 && parts[1] === 'approve') {
     if (!context.can('refunds:approve')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
-    const { data, error } = await db.rpc('approve_refund', { p_merchant_id: context.merchantId, p_refund_id: parts[2], p_approved_by: context.clerkUserId })
+    const { data, error } = await db.rpc('approve_refund', { p_merchant_id: context.merchantId, p_refund_id: parts[0], p_approved_by: context.clerkUserId })
     if (error) return jsonResponse(503, { error: 'refund_approve_failed' }, origin, allowedOrigins)
-    await auditLog(context.merchantId, context.clerkUserId, 'refund.approved', { refund_id: parts[2] })
+    await auditLog(context.merchantId, context.clerkUserId, 'refund.approved', { refund_id: parts[0] })
     return jsonResponse(200, data, origin, allowedOrigins)
   }
 
-  if (request.method === 'POST' && parts[1] === 'refunds' && parts[3] === 'execute') {
+  if (request.method === 'POST' && parts.length === 2 && parts[1] === 'execute') {
     if (!context.can('refunds:execute')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
-    const { error: startError } = await db.rpc('execute_refund', { p_merchant_id: context.merchantId, p_refund_id: parts[2], p_executed_by: context.clerkUserId })
+    // Fail closed before touching state: there is no real Reversal API call yet.
+    if (refundExecutionMode(Deno.env) !== 'simulated') return jsonResponse(501, { error: 'refund_execution_unavailable' }, origin, allowedOrigins)
+    const { error: startError } = await db.rpc('execute_refund', { p_merchant_id: context.merchantId, p_refund_id: parts[0], p_executed_by: context.clerkUserId })
     if (startError) return jsonResponse(503, { error: 'refund_execute_failed' }, origin, allowedOrigins)
-    // In production this is where the Daraja reversal API is called. Sandbox
-    // marks the reversal completed with a synthetic provider reference.
-    const { data, error } = await db.rpc('finalize_refund', { p_merchant_id: context.merchantId, p_refund_id: parts[2], p_provider_reference: 'SANDBOX-REVERSAL', p_status: 'completed' })
+    // Sandbox-only simulated reversal (guarded above). A production build must
+    // call the Daraja Reversal API here and finalize from its result callback.
+    const { data, error } = await db.rpc('finalize_refund', { p_merchant_id: context.merchantId, p_refund_id: parts[0], p_provider_reference: SIMULATED_REVERSAL_REFERENCE, p_status: 'completed' })
     if (error) return jsonResponse(503, { error: 'refund_finalize_failed' }, origin, allowedOrigins)
-    await auditLog(context.merchantId, context.clerkUserId, 'refund.executed', { refund_id: parts[2] })
+    await auditLog(context.merchantId, context.clerkUserId, 'refund.executed', { refund_id: parts[0] })
     return jsonResponse(200, data, origin, allowedOrigins)
   }
 

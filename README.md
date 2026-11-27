@@ -8,11 +8,11 @@ The merchant dashboard is now a live workspace over Clerk-authenticated Edge Fun
 
 The M-Pesa engine's database layer is applied and validated end-to-end on the production ref (payment intent → STK push job → verified callback outcome → signed webhook enqueue → refund with approvals → settlement reconciliation, all inside a rolled-back transaction). Shared Edge Function modules cover payment intents (API-key auth), Daraja sandbox OAuth/STK Push, callback reception with provider re-verification and replay protection, a requery worker, and signed webhook delivery with SSRF guards.
 
-Provider credentials, live deployment, and real sandbox traffic are still pending: feature flags remain off, no Edge Function is deployed yet, and no real payments are initiated.
+All fifteen Edge Functions are deployed to the production ref from verifiable bundles (each exposes `/__build` with an AST hash that matches `scripts/bundle-functions.mjs` output), and the pg_cron/pg_net worker schedules are installed but switched off. Still pending: the Clerk application, Daraja sandbox credentials, and the first real sandbox STK push — all payment feature flags remain off and no real payments are initiated.
 
 ## Hosting status
 
-The portal is deployed from GitHub `main` to Netlify at https://melyqra-merchant-portal.netlify.app. Until `VITE_CLERK_PUBLISHABLE_KEY` is set in Netlify and the Edge Functions are deployed to Supabase, it shows the "Merchant access is being prepared" screen. It cannot accept or process payments. See [`docs/deployment.md`](docs/deployment.md) for the full go-live runbook.
+The portal is deployed from GitHub `main` to Netlify at https://melyqra-merchant-portal.netlify.app. The Edge Functions are deployed; until `VITE_SUPABASE_URL` and `VITE_CLERK_PUBLISHABLE_KEY` are set in Netlify (and `CLERK_DOMAIN` in Supabase), it shows the "Merchant access is being prepared" screen. It cannot accept or process payments. See [`docs/deployment.md`](docs/deployment.md) for the full go-live runbook.
 
 ## Run locally
 
@@ -31,7 +31,7 @@ Before enabling Clerk-backed data access, resolve the identity mapping with a mi
 
 The Supabase project has no deployed Edge Functions yet (deploy steps: `docs/deployment.md`). Local payment-intent and Daraja-dispatch source is under development, but its migration and callback path are not verified; do not expose it until these are tested in staging.
 
-## Edge Function surface (source complete, not yet deployed to Supabase)
+## Edge Function surface (deployed to Supabase, payment flags off)
 
 All functions validate their own credentials (`verify_jwt = false` in `supabase/config.toml`):
 
@@ -61,20 +61,20 @@ Run `npm run check:edge` to type-check all fifteen entrypoints (JSR imports are 
 - Existing public tables had RLS enabled; the merchant-facing policies currently provide scoped reads.
 - Applied migration `20261126132938_harden_merchant_rls_and_function_paths`: all nine client-facing read policies now target `authenticated`, and `public.current_merchant_id()` execution is unavailable to `anon`/`PUBLIC`. `current_merchant_id`, `payment_events_immutable`, and `set_updated_at` now use an empty `search_path`.
 - Supabase Security Advisor now reports only three informational notices for RLS-enabled backend tables without client policies (`audit_logs`, `auth_nonces`, `schema_migrations`). These remain deny-by-default.
-- Supabase Performance Advisor reported four unindexed foreign keys. A follow-up index migration is tracked locally but not applied; validate it in staging first.
+- Supabase Performance Advisor reported four unindexed foreign keys; `20261126194400_index_payment_foreign_keys.sql` adds them and is applied.
 - The existing schema predates the migration history available to this checkout; the new hardening migration is tracked locally at `supabase/migrations/20261126132938_harden_merchant_rls_and_function_paths.sql`.
-- No Edge Functions were deployed during this milestone.
+- All later migrations (platform, API request logs, privilege hardening, worker schedules) are applied; see `docs/deployment.md` for the current status table.
 
 ## Feature state
 
 - **Implemented:** Clerk-authenticated dashboard over Edge Functions (transactions + event history, team, API keys, refunds, settlements); server-enforced role matrix shared between UI and backend; migration `20261126212000_melyqra_platform.sql` applied and validated on the production ref (memberships, payment hardening, callback receipts, refunds, API-key lifecycle, provider-job outbox, ~30 service-role RPCs); end-to-end DB flow validated in a rolled-back transaction (payment → verified outcome → signed webhook enqueue → refund → settlement).
-- **Local only / not deployed:** the twelve Edge Functions above, including the Daraja sandbox adapter, callback verification, requery and webhook-delivery workers. Runtime flags remain disabled; no real payments are initiated.
-- **Planned / awaiting provider credentials:** live Daraja traffic, real sandbox STK Push end-to-end, deployment of Edge Functions, and monitoring/alerting.
+- **Deployed, gated off:** the fifteen Edge Functions above, including the Daraja sandbox adapter, callback verification, requery and webhook-delivery workers, plus per-key API rate limiting. Runtime flags and worker schedules remain disabled; no real payments are initiated.
+- **Planned / awaiting provider credentials:** real sandbox STK Push end-to-end (driver ready: `node scripts/e2e-sandbox.mjs pay`, runbook in `docs/deployment.md` §6), live Daraja traffic, and monitoring/alerting.
 - **Launch gates (non-software):** CBK authorization or a legal operating arrangement with an authorized payment provider, and ODPC registration/data-protection compliance, before processing public transactions.
 
 ## Local payment-core checks
 
-Run `npm test` to exercise Kenyan phone normalization, safe KES request validation, payment state transition rules, API key generation/digest comparison, and payment-intent request authentication. These checks use mocked database dependencies; they do not contact Daraja or write to Supabase. With Deno installed, `npm run check:edge` type-checks the Edge Function.
+Run `npm test` to exercise Kenyan phone normalization, safe KES request validation, payment state transition rules, API key generation/digest comparison, and payment-intent request authentication. These checks use mocked database dependencies; they do not contact Daraja or write to Supabase. `npm run check:edge` type-checks every Edge Function (fetches Deno via npx). `scripts/e2e-sandbox.mjs` verifies deployed builds (`builds <manifest>`), drives a sandbox payment (`pay`) and receives signed webhooks (`listen`).
 
 See [security and launch gates](docs/security-and-launch.md) for verified status, the target authorization matrix, and regulatory/production blockers.
 
