@@ -137,3 +137,10 @@ future migration pushes.
 - Supabase advisors were rerun after the migrations.
 - The live Daraja end-to-end flow remains unverified until an approved sandbox
   test is performed.
+
+
+## Follow-up: audit metadata minimization
+
+- Added and applied migration `20261128100000_redact_webhook_url_audit.sql`.
+- Webhook configuration audit events now store the destination hostname only; the full webhook URL remains in merchant configuration for delivery, but URL paths/query tokens are not copied into audit metadata.
+- Existing historical audit rows were not rewritten, preserving the evidence trail.
