@@ -19,14 +19,6 @@ function toHex(bytes: Uint8Array): string {
   return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-async function auditLog(merchantId: string, actor: string, action: string, detail: Record<string, unknown> = {}) {
-  try {
-    await db.rpc('append_audit_log', { p_merchant_id: merchantId, p_actor: actor, p_action: action, p_detail: detail })
-  } catch {
-    // Audit is best-effort on the request path.
-  }
-}
-
 async function handle(request: Request, ctx: { context: { userId: string; merchantId: string; can: (permission: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
   const { context, origin, allowedOrigins } = ctx
   const parts = routeSegments(request, 'webhooks')
@@ -81,9 +73,8 @@ async function handle(request: Request, ctx: { context: { userId: string; mercha
     } catch (error) {
       return jsonResponse(422, { error: error instanceof Error && error.name === 'TypeError' ? 'invalid_webhook_url' : 'webhook_url_not_public' }, origin, allowedOrigins)
     }
-    const { error } = await db.from('merchants').update({ webhook_url: body.webhook_url }).eq('id', context.merchantId)
+    const { error } = await db.rpc('update_webhook_config_audited', { p_merchant_id: context.merchantId, p_webhook_url: body.webhook_url, p_actor_user_id: context.userId })
     if (error) return jsonResponse(503, { error: 'config_update_failed' }, origin, allowedOrigins)
-    await auditLog(context.merchantId, context.userId, 'webhook.configured', { url: body.webhook_url })
     return jsonResponse(200, { ok: true }, origin, allowedOrigins)
   }
 
@@ -93,9 +84,8 @@ async function handle(request: Request, ctx: { context: { userId: string; mercha
     if (!webhookKeyring?.activeKeyId) return jsonResponse(503, { error: 'keyring_unavailable' }, origin, allowedOrigins)
     const signingSecret = toHex(crypto.getRandomValues(new Uint8Array(32)))
     const envelope = await encryptWebhookSecret(signingSecret, context.merchantId, webhookKeyring)
-    const { error } = await db.from('merchants').update({ signing_secret_encrypted: envelope }).eq('id', context.merchantId)
+    const { error } = await db.rpc('rotate_webhook_secret_audited', { p_merchant_id: context.merchantId, p_signing_secret_encrypted: envelope, p_actor_user_id: context.userId })
     if (error) return jsonResponse(503, { error: 'rotation_failed' }, origin, allowedOrigins)
-    await auditLog(context.merchantId, context.userId, 'webhook.secret_rotated', {})
     return jsonResponse(200, { secret: signingSecret, note: 'Copy it now; it is stored encrypted and never shown again. Existing in-flight deliveries signed with the previous secret will fail verification for up to a minute.' }, origin, allowedOrigins)
   }
 
