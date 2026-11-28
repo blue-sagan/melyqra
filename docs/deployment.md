@@ -7,7 +7,7 @@ Production surfaces:
 | Merchant portal (static SPA: landing, sign-in, dashboard) | Cloudflare Workers — **https://melyqra.melyqratech.site** (custom domain; https://melyqra.melyqrapay.workers.dev stays as a fallback) | Automatically from GitHub `main` (Workers Builds: `npm run build` → `dist`, headers from `public/_headers`) |
 | Legacy portal | Netlify — https://melyqra-merchant-portal.netlify.app | Still builds from `main` via `netlify.toml`; retire once Cloudflare is confirmed |
 | Sign-in | Supabase Auth on `wmtnqtyigmlcahjckpup` | Email + password (confirmation required) and GitHub OAuth |
-| Database | Supabase project `wmtnqtyigmlcahjckpup` (eu-west-1) | Schema is populated, but remote migration ledger has five entries whose versions differ from local filenames; two local migration files have no matching remote entry. Reconcile before any `db push` or migration repair. |
+| Database | Supabase project `wmtnqtyigmlcahjckpup` (eu-west-1) | Ten migration files now match ten remote ledger entries; two previously untracked migrations were verified against the live schema before their ledger versions were recorded. |
 | Edge Functions (API + dashboard backend) | Supabase project `wmtnqtyigmlcahjckpup` | GitHub Actions `deploy-supabase.yml` on push to `main` (needs `SUPABASE_ACCESS_TOKEN` repo secret), or bundles (section 4b) |
 
 ## Current status (2026-11-27)
@@ -15,10 +15,10 @@ Production surfaces:
 | Item | State |
 | --- | --- |
 | Cloudflare Workers deploy from `main` | ✅ Connected; needs the build variables in section 1 |
-| Database migrations | ⚠️ Live schema tests were previously reported passing, but migration history drift is unresolved; do not apply migrations until reconciled. |
+| Database migrations | ✅ Ten local migration versions match the live ledger; security-remediation migrations are applied. |
 | Supabase Auth | ✅ Email sign-up with confirmation, site URL + redirect allow-list set. ⏳ GitHub provider, custom SMTP, min password length 10 (section 2) |
 | Edge Function secrets | ✅ `API_ALLOWED_ORIGINS`, `WEBHOOK_SIGNING_KEYRING`, `DARAJA_DESTINATION_KEYRING`, `DARAJA_DISPATCH_SECRET`, `WEBHOOK_DELIVERY_SECRET`, `DARAJA_ENVIRONMENT=sandbox`, `DARAJA_CALLBACK_URL` |
-| Edge Functions | ✅ All 15 deployed from bundles; every `/__build` `astSha256` matches the manifest (section 4b) |
+| Edge Functions | ✅ 15 active. Remediation redeployed `merchant-members` v6, `merchant-admin` v8, `webhooks` v8, `webhook-delivery` v5, `api-keys` v6, `refunds` v7 and `settlements` v7. |
 | Worker schedules (pg_cron + pg_net) | ✅ Installed, Vault configured; **schedules OFF** (section 6, step 5) |
 | `DARAJA_CONSUMER_KEY` / `DARAJA_CONSUMER_SECRET` | ⏳ Needs a Daraja sandbox app (section 6) |
 | Payment feature flags | 🔒 All unset (= off) |
@@ -64,8 +64,8 @@ Dashboard settings (Authentication):
    `https://melyqra-merchant-portal.netlify.app/**`, `http://localhost:5173/**`
    (already set).
 2. **Sign In / Providers → Email** — enabled, *Confirm email* on, minimum
-   password length **10**. Enable leaked-password protection only if the project
-   plan supports it (Supabase documents this as Pro and above).
+   password length **10**. Leaked-password protection is not available on the
+   current Free plan; Supabase documents it as Pro and above.
 3. **GitHub** — create an OAuth app at GitHub → Settings → Developer settings →
    OAuth Apps: Homepage `https://melyqra.melyqratech.site`, callback
    `https://wmtnqtyigmlcahjckpup.supabase.co/auth/v1/callback`. Paste the Client
@@ -164,6 +164,8 @@ repository Settings → Secrets and variables → Actions as
 Run workflow** (it also runs automatically when `supabase/functions/**`
 changes on `main`). The job gates on tests + type-checks, deploys, and
 smoke-tests that `health` is up and unauthenticated dashboard calls get 401.
+The `SUPABASE_ACCESS_TOKEN` repository secret is still required for future
+workflow-driven deployments; remediation functions were deployed directly.
 
 **Manual:**
 
