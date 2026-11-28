@@ -149,7 +149,7 @@ future migration pushes.
 ## Follow-up: audit metadata minimization
 
 - Added and applied local migration `20261128100921_redact_webhook_url_audit.sql` (recorded as remote version `20261128100921`).
-- Redeployed `webhook-delivery` as version 6 with the additional IPv6 special-purpose range block.
+- Redeployed `webhook-delivery` as version 7 with the additional IPv6 special-purpose range block.
 - Webhook configuration audit events now store the destination hostname only; the full webhook URL remains in merchant configuration for delivery, but URL paths/query tokens are not copied into audit metadata.
 - Existing historical audit rows were not rewritten, preserving the evidence trail.
 
@@ -169,3 +169,5 @@ future migration pushes.
 - Added a mandatory fetchPinned dependency. The worker no longer falls back to the runtime's ordinary hostname-resolving fetch.
 - The test was first run before the implementation and failed as expected; after the guard was added, the GitHub unit-test job passed.
 - This is containment, not a completed egress-proxy implementation. Webhook delivery is intentionally unavailable until a pinned transport is built, deployed and tested.
+
+- Follow-up deployment: `merchant-admin` version 9 is ACTIVE and includes the audited merchant-secret rebind; `webhook-delivery` version 7 is ACTIVE and refuses queue claims without `fetchPinned`.
