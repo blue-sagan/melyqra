@@ -24,3 +24,16 @@ test('unknown environments and roles are denied', () => {
   assert.equal(canManageApiKeyEnvironment('owner', undefined), false)
   assert.equal(canManageApiKeyEnvironment('superuser', 'test'), false)
 })
+
+
+test('owner and admin can read team members; only owner/admin can invite', async () => {
+  const { can } = await import('../supabase/functions/_shared/merchant-permissions.mjs')
+  assert.equal(can('owner', 'team:read'), true)
+  assert.equal(can('admin', 'team:read'), true)
+  assert.equal(can('developer', 'team:read'), false)
+  assert.equal(can('finance', 'team:read'), false)
+  assert.equal(can('analyst', 'team:read'), false)
+  assert.equal(can('owner', 'team:invite'), true)
+  assert.equal(can('admin', 'team:invite'), true)
+  assert.equal(can('developer', 'team:invite'), false)
+})
