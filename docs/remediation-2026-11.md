@@ -145,3 +145,10 @@ future migration pushes.
 - Redeployed `webhook-delivery` as version 6 with the additional IPv6 special-purpose range block.
 - Webhook configuration audit events now store the destination hostname only; the full webhook URL remains in merchant configuration for delivery, but URL paths/query tokens are not copied into audit metadata.
 - Existing historical audit rows were not rewritten, preserving the evidence trail.
+
+## Follow-up verification — account security and deployment automation
+
+- Cloudflare account-wide `enforce_twofactor` is now `true`. The account's only accepted member was checked and already has two-factor authentication enabled. Re-read the account and member records after the update to verify enforcement.
+- Reapplied Worker `melyqra` query-string redaction after deployment and verified `observability.redact_query_string=true`; logging remains enabled and persistent.
+- The latest GitHub CI run on `main` passed. The separate Supabase deploy workflow stopped at its preflight because repository secret `SUPABASE_ACCESS_TOKEN` is not configured; its deployment steps were skipped. The seven changed Edge Functions were instead deployed through the connected Supabase deployment integration and individually verified ACTIVE with the expected updated source. Add the Supabase personal access token to GitHub repository Actions secrets to restore future automatic deployments.
+- The attempt to enforce two-factor authentication returned an inconsistent Cloudflare API error even though a subsequent GET confirmed `enforce_twofactor=true`; Cloudflare support feedback was submitted (ID `d100f700-6ac4-49db-8542-4cfd42f4bf70`).
