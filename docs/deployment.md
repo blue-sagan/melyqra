@@ -7,7 +7,7 @@ Production surfaces:
 | Merchant portal (static SPA: landing, sign-in, dashboard) | Cloudflare Workers — **https://melyqra.melyqratech.site** (custom domain; https://melyqra.melyqrapay.workers.dev stays as a fallback) | Automatically from GitHub `main` (Workers Builds: `npm run build` → `dist`, headers from `public/_headers`) |
 | Legacy portal | Netlify — https://melyqra-merchant-portal.netlify.app | Still builds from `main` via `netlify.toml`; retire once Cloudflare is confirmed |
 | Sign-in | Supabase Auth on `wmtnqtyigmlcahjckpup` | Email + password (confirmation required) and GitHub OAuth |
-| Database | Supabase project `wmtnqtyigmlcahjckpup` (eu-west-1) | Migrations in `supabase/migrations/` (all applied, incl. `supabase_auth_memberships`) |
+| Database | Supabase project `wmtnqtyigmlcahjckpup` (eu-west-1) | Schema is populated, but remote migration ledger has five entries whose versions differ from local filenames; two local migration files have no matching remote entry. Reconcile before any `db push` or migration repair. |
 | Edge Functions (API + dashboard backend) | Supabase project `wmtnqtyigmlcahjckpup` | GitHub Actions `deploy-supabase.yml` on push to `main` (needs `SUPABASE_ACCESS_TOKEN` repo secret), or bundles (section 4b) |
 
 ## Current status (2026-11-27)
@@ -15,7 +15,7 @@ Production surfaces:
 | Item | State |
 | --- | --- |
 | Cloudflare Workers deploy from `main` | ✅ Connected; needs the build variables in section 1 |
-| Database migrations | ✅ All applied; `db-auth-memberships` 22/22, `db-isolation` 9/9, `db-admin-hardening` 20/20 |
+| Database migrations | ⚠️ Live schema tests were previously reported passing, but migration history drift is unresolved; do not apply migrations until reconciled. |
 | Supabase Auth | ✅ Email sign-up with confirmation, site URL + redirect allow-list set. ⏳ GitHub provider, custom SMTP, min password length 10 (section 2) |
 | Edge Function secrets | ✅ `API_ALLOWED_ORIGINS`, `WEBHOOK_SIGNING_KEYRING`, `DARAJA_DESTINATION_KEYRING`, `DARAJA_DISPATCH_SECRET`, `WEBHOOK_DELIVERY_SECRET`, `DARAJA_ENVIRONMENT=sandbox`, `DARAJA_CALLBACK_URL` |
 | Edge Functions | ✅ All 15 deployed from bundles; every `/__build` `astSha256` matches the manifest (section 4b) |
@@ -64,7 +64,8 @@ Dashboard settings (Authentication):
    `https://melyqra-merchant-portal.netlify.app/**`, `http://localhost:5173/**`
    (already set).
 2. **Sign In / Providers → Email** — enabled, *Confirm email* on, minimum
-   password length **10**, leaked-password protection on if your plan allows.
+   password length **10**. Enable leaked-password protection only if the project
+   plan supports it (Supabase documents this as Pro and above).
 3. **GitHub** — create an OAuth app at GitHub → Settings → Developer settings →
    OAuth Apps: Homepage `https://melyqra.melyqratech.site`, callback
    `https://wmtnqtyigmlcahjckpup.supabase.co/auth/v1/callback`. Paste the Client
