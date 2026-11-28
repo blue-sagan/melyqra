@@ -79,8 +79,9 @@ remediation branch:
 | settlements | 7 |
 
 The Cloudflare log redaction setting and Supabase migrations were also applied
-and verified. The dashboard UI changes are in this branch and require the
-GitHub PR merge to publish through the Cloudflare Workers build.
+and verified. PR #7 was merged to main. Cloudflare Workers Build
+`6b642baa-e702-4e64-bf29-2691d9a21725` completed successfully and deployed
+Worker version `a8610fe3-773e-4b82-86cb-e35ff9d6f359` to `melyqra`.
 
 ## Migration ledger reconciliation
 
