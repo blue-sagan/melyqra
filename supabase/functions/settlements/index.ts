@@ -11,14 +11,6 @@ const db = createClient(supabaseUrl, backendSecretKey, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 })
 
-async function auditLog(merchantId: string, actor: string, action: string, detail: Record<string, unknown> = {}) {
-  try {
-    await db.rpc('append_audit_log', { p_merchant_id: merchantId, p_actor: actor, p_action: action, p_detail: detail })
-  } catch {
-    // Audit is best-effort on the request path.
-  }
-}
-
 async function handle(request: Request, ctx: { context: { merchantId: string; userId: string; can: (p: string) => boolean }; origin: string | null; allowedOrigins: string[] }) {
   const { context, origin, allowedOrigins } = ctx
   const url = new URL(request.url)
@@ -44,15 +36,15 @@ async function handle(request: Request, ctx: { context: { merchantId: string; us
     const amount = Number(b?.amount)
     if (!Number.isInteger(amount) || amount < 0) return jsonResponse(422, { error: 'invalid_amount' }, origin, allowedOrigins)
     const paymentIds = Array.isArray(b?.payment_ids) ? (b.payment_ids as unknown[]).filter((x) => typeof x === 'string') : []
-    const { data, error } = await db.rpc('reconcile_settlement', {
+    const { data, error } = await db.rpc('reconcile_settlement_audited', {
       p_merchant_id: context.merchantId,
       p_reference: b.reference,
       p_amount: amount,
       p_payment_ids: paymentIds,
       p_notes: typeof b?.notes === 'string' ? b.notes.slice(0, 500) : null,
+      p_actor_user_id: context.userId,
     })
     if (error) return jsonResponse(503, { error: 'reconcile_failed' }, origin, allowedOrigins)
-    await auditLog(context.merchantId, context.userId, 'settlement.reconciled', { reference: b.reference, amount, payment_ids: paymentIds })
     return jsonResponse(201, data, origin, allowedOrigins)
   }
 

@@ -15,14 +15,6 @@ const INVITABLE_ROLES = ['admin', 'developer', 'finance', 'operations', 'analyst
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 
-async function auditLog(merchantId: string, actor: string, action: string, detail: Record<string, unknown> = {}) {
-  try {
-    await db.rpc('append_audit_log', { p_merchant_id: merchantId, p_actor: actor, p_action: action, p_detail: detail })
-  } catch {
-    // Audit is best-effort on the request path.
-  }
-}
-
 /** Map RPC errors raised by the membership functions to API responses. */
 function rpcFailure(error: { code?: string; message?: string }, fallback: string): [number, string] {
   if (error.code === '42501') return [403, 'insufficient_permission']
@@ -48,23 +40,22 @@ async function handle(request: Request, ctx: { context: { merchantId: string; us
   }
 
   if (request.method === 'POST' && parts.length === 1 && parts[0] === 'invite') {
-    if (!context.can('team:manage')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
+    if (!context.can('team:invite')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
     const body = await readBoundedJson(request).catch(() => null)
     const b = body as Record<string, unknown>
     const email = typeof b?.email === 'string' ? b.email.trim().toLowerCase() : ''
     if (!EMAIL.test(email) || email.length > 254) return jsonResponse(422, { error: 'invalid_email' }, origin, allowedOrigins)
     if (typeof b?.role !== 'string' || !INVITABLE_ROLES.includes(b.role)) return jsonResponse(422, { error: 'invalid_role' }, origin, allowedOrigins)
-    const { data, error } = await db.rpc('invite_member', {
+    const { data, error } = await db.rpc('invite_member_audited', {
       p_merchant_id: context.merchantId,
       p_email: email,
       p_role: b.role,
-      p_invited_by: context.userId,
+      p_actor_user_id: context.userId,
     })
     if (error) {
       const [status, code] = rpcFailure(error, 'invite_failed')
       return jsonResponse(status, { error: code }, origin, allowedOrigins)
     }
-    await auditLog(context.merchantId, context.userId, 'member.invited', { member_id: (data as { id: string }).id, role: b.role })
     return jsonResponse(201, data, origin, allowedOrigins)
   }
 
@@ -75,7 +66,7 @@ async function handle(request: Request, ctx: { context: { merchantId: string; us
     const body = await readBoundedJson(request).catch(() => null)
     const b = body as Record<string, unknown>
     if (typeof b?.role !== 'string' || !INVITABLE_ROLES.includes(b.role)) return jsonResponse(422, { error: 'invalid_role' }, origin, allowedOrigins)
-    const { data, error } = await db.rpc('update_member_role', {
+    const { data, error } = await db.rpc('update_member_role_audited', {
       p_merchant_id: context.merchantId,
       p_member_id: memberId,
       p_new_role: b.role,
@@ -85,7 +76,6 @@ async function handle(request: Request, ctx: { context: { merchantId: string; us
       const [status, code] = rpcFailure(error, 'update_failed')
       return jsonResponse(status, { error: code }, origin, allowedOrigins)
     }
-    await auditLog(context.merchantId, context.userId, 'member.role_changed', { member_id: memberId, role: b.role })
     return jsonResponse(200, data, origin, allowedOrigins)
   }
 
@@ -93,7 +83,7 @@ async function handle(request: Request, ctx: { context: { merchantId: string; us
     if (!context.can('team:manage')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
     const memberId = parts[0]
     if (!UUID.test(memberId)) return jsonResponse(404, { error: 'member_not_found' }, origin, allowedOrigins)
-    const { data, error } = await db.rpc('remove_member', {
+    const { data, error } = await db.rpc('remove_member_audited', {
       p_merchant_id: context.merchantId,
       p_member_id: memberId,
       p_actor_user_id: context.userId,
@@ -102,12 +92,11 @@ async function handle(request: Request, ctx: { context: { merchantId: string; us
       const [status, code] = rpcFailure(error, 'remove_failed')
       return jsonResponse(status, { error: code }, origin, allowedOrigins)
     }
-    await auditLog(context.merchantId, context.userId, 'member.removed', { member_id: memberId })
     return jsonResponse(200, data, origin, allowedOrigins)
   }
 
   return jsonResponse(405, { error: 'method_not_allowed' }, origin, allowedOrigins)
 }
 
-const authedRoute = withAuth(handle, { requirePermission: 'payments:read' })
+const authedRoute = withAuth(handle, { requirePermission: 'team:read' })
 Deno.serve((request: Request) => authedRoute(request, { db }))

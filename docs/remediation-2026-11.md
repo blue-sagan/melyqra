@@ -1,0 +1,138 @@
+# Security remediation — 2026-11-28
+
+This document records the changes applied to the Melyqra project and live
+infrastructure. It separates verified fixes from remaining platform or
+provider limitations.
+
+## Applied to Cloudflare
+
+- Worker `melyqra`: `observability.redact_query_string` is now `true`.
+- Verified by reading Worker settings after the change.
+- Existing logging, persistence, sampling, trace settings, routes, domains,
+  and Worker code were preserved.
+- The setting protects future log/trace records; it does not retroactively
+  scrub historical logs.
+
+## Code and database fixes
+
+### Team authorization and UI
+
+- Added `team:read` for Owner/Admin only.
+- Team list endpoint now requires `team:read`.
+- Invitations require `team:invite`; role changes/removal still require
+  `team:manage`.
+- Dashboard Team navigation is hidden for roles without `team:read`.
+- Invitation controls are separated from role-change/removal controls.
+- Added role-matrix regression tests.
+
+### Atomic audit logging
+
+The previous dashboard endpoints wrote audit entries after mutations and
+silently ignored failures. This has been replaced with transactional database
+wrappers for membership, merchant onboarding, destination creation, webhook
+configuration/secret rotation, API-key creation/revocation, refund request/
+approval/execution/finalization, and settlement reconciliation.
+
+Each wrapper performs the mutation and appends its audit event in one
+PostgreSQL transaction. If the audit insert fails, the mutation rolls back.
+All 14 audited RPCs were verified as SECURITY DEFINER, empty search_path,
+service_role-only (no anon/authenticated EXECUTE).
+
+### Webhook SSRF hardening
+
+- IPv4 validation denies special-use, documentation, benchmarking, multicast,
+  reserved, link-local, private, loopback, and CGNAT ranges.
+- IPv6 validation parses addresses and denies non-global, transition,
+  documentation and special protocol ranges.
+- DNS-over-HTTPS checks both A and AAAA answers and fails closed if any
+  returned address is non-public.
+- DNS fetches and webhook deliveries reject redirects.
+- Added regression tests for IPv4/IPv6 ranges, mixed A/AAAA results and URL
+  validation.
+
+**Residual limitation:** DNS preflight is not a cryptographic pin of the IP
+used by the subsequent runtime fetch. A DNS change between validation and
+connection remains a rebinding risk. Complete mitigation requires a controlled
+egress proxy that pins the resolved IP while preserving TLS SNI/Host, or an
+equivalent network-layer egress policy. The current changes reduce exposure
+but do not eliminate this residual risk.
+
+### Database performance
+
+- Updated `admin_users_self` RLS policy to use `(select auth.uid())`.
+- Re-ran Supabase advisors: the `auth_rls_initplan` warning is cleared.
+- Remaining unused-index notices are informational; no indexes were removed.
+
+## Live deployment verification
+
+The following Supabase Edge Functions are ACTIVE after deployment from this
+remediation branch:
+
+| Function | Deployed version |
+| --- | ---: |
+| merchant-members | 6 |
+| merchant-admin | 8 |
+| webhooks | 8 |
+| webhook-delivery | 5 |
+| api-keys | 6 |
+| refunds | 7 |
+| settlements | 7 |
+
+The Cloudflare log redaction setting and Supabase migrations were also applied
+and verified. The dashboard UI changes are in this branch and require the
+GitHub PR merge to publish through the Cloudflare Workers build.
+
+## Migration ledger reconciliation
+
+The two previously untracked migrations were checked against the live schema:
+all expected tables, functions, indexes, columns and triggers were present
+(the old Clerk membership index is intentionally absent after the Supabase
+Auth migration). Their versions were then recorded as applied. The local
+migration filenames were aligned to the remote versions.
+
+The live ledger now matches the ten migration files in
+`supabase/migrations/`:
+
+- 20261126132938 — harden_merchant_rls_and_function_paths
+- 20261126194400 — index_payment_foreign_keys
+- 20261126212000 — melyqra_platform
+- 20261126215155 — api_request_logs
+- 20261126220349 — privilege_hardening
+- 20261127072004 — worker_schedules
+- 20261127175313 — supabase_auth_memberships
+- 20261128075526 — atomic_membership_audit
+- 20261128075810 — atomic_privileged_audit
+- 20261128075933 — admin_users_rls_initplan
+
+A fresh `supabase migration list` should show these same versions before
+future migration pushes.
+
+## Remaining blockers and limitations
+
+- Supabase organization plan is Free. Supabase's leaked-password protection
+  is Pro-and-above, so the remaining Auth advisor warning cannot be cleared
+  without changing plan. Do not claim it is enabled.
+- Custom SMTP requires a verified sending domain and provider API credential.
+- GitHub OAuth requires an OAuth app Client ID and Client Secret. These must be
+  configured directly in Supabase, not committed to source.
+- Daraja sandbox Consumer Key/Secret and a controlled Safaricom test handset
+  are required to demonstrate a real sandbox STK Push. No sandbox transaction
+  was initiated in this remediation.
+- The GitHub Supabase deploy workflow requires the repository secret
+  `SUPABASE_ACCESS_TOKEN` for future automatic Edge Function deployments.
+  The affected functions were deployed directly and verified ACTIVE.
+- No live payment flags, production Daraja settings, refunds, payouts, or
+  worker schedules were enabled.
+- Kenyan regulatory/legal review, ODPC obligations, independent penetration
+  testing, backup/restore and incident-response readiness remain launch gates.
+
+## Verification
+
+- PR CI: unit tests, lint, Edge Function type-check, production build and
+  runtime dependency audit.
+- Added webhook SSRF and team-permission regression tests.
+- SQL migrations were syntax-checked inside rolled-back transactions before
+  being applied.
+- Supabase advisors were rerun after the migrations.
+- The live Daraja end-to-end flow remains unverified until an approved sandbox
+  test is performed.

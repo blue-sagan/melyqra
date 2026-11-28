@@ -109,32 +109,67 @@ function ipv4ToInt(ip) {
   return parts.reduce((acc, part) => (acc << 8) + Number(part), 0) >>> 0
 }
 
+function ipv6Words(ip) {
+  if (typeof ip !== 'string' || ip.includes('%')) return null
+  let value = ip.toLowerCase()
+  if (value.includes('.')) {
+    const lastColon = value.lastIndexOf(':')
+    if (lastColon < 0) return null
+    const embedded = ipv4ToInt(value.slice(lastColon + 1))
+    if (embedded == null) return null
+    const high = ((embedded >>> 16) & 0xffff).toString(16)
+    const low = (embedded & 0xffff).toString(16)
+    value = value.slice(0, lastColon + 1) + high + ':' + low
+  }
+  if ((value.match(/::/g) ?? []).length > 1) return null
+  const compressed = value.includes('::')
+  const [leftText, rightText = ''] = compressed ? value.split('::') : [value, '']
+  const left = leftText ? leftText.split(':') : []
+  const right = rightText ? rightText.split(':') : []
+  if ([...left, ...right].some((part) => !/^[0-9a-f]{1,4}$/.test(part))) return null
+  const missing = 8 - left.length - right.length
+  if (compressed ? missing < 1 : missing !== 0) return null
+  return [...left, ...Array(compressed ? missing : 0).fill('0'), ...right].map((part) => Number.parseInt(part, 16))
+}
+
+function ipv4InCidr(ip, network, prefix) {
+  const value = ipv4ToInt(ip)
+  const base = ipv4ToInt(network)
+  if (value == null || base == null) return false
+  const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0
+  return (value & mask) === (base & mask)
+}
+
 export function isPublicIp(ip) {
   if (typeof ip !== 'string') return false
   const v4 = ipv4ToInt(ip)
   if (v4 != null) {
-    const octet = (shift) => (v4 >>> shift) & 0xff
-    if (octet(24) === 10) return false // 10.0.0.0/8
-    if (octet(24) === 127) return false // loopback
-    if (octet(24) === 0) return false // 0.0.0.0/8
-    if (octet(24) === 169 && octet(16) === 254) return false // link-local / cloud metadata
-    if (octet(24) === 172 && octet(16) >= 16 && octet(16) <= 31) return false // 172.16.0.0/12
-    if (octet(24) === 192 && octet(16) === 168) return false // 192.168.0.0/16
-    if (octet(24) === 100 && octet(16) >= 64 && octet(16) <= 127) return false // CGNAT
-    if (octet(24) >= 224) return false // multicast + reserved
-    return true
+    const denied = [
+      ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
+      ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24],
+      ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16],
+      ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24],
+      ['224.0.0.0', 4], ['240.0.0.0', 4],
+    ]
+    return !denied.some(([network, prefix]) => ipv4InCidr(ip, network, prefix))
   }
-  const lower = ip.toLowerCase()
-  if (lower === '::1' || lower === '::') return false
-  if (lower.startsWith('fc') || lower.startsWith('fd')) return false // unique local
-  if (lower.startsWith('fe8') || lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb')) return false // link-local
-  if (lower.startsWith('::ffff:')) {
-    const embedded = lower.slice(7)
-    return ipv4ToInt(embedded) != null ? isPublicIp(embedded) : false
-  }
-  // Any other IPv6 literal is treated as non-public unless it is a plain
-  // global unicast address (2xxx/3xxx). Fail closed.
-  return /^[23]/.test(lower)
+
+  const words = ipv6Words(ip)
+  if (!words) return false
+  const first = words[0]
+  // Only global-unicast 2000::/3 is eligible. This excludes unspecified,
+  // loopback, mapped IPv4, ULA, link-local, multicast and translation ranges.
+  if (first < 0x2000 || first > 0x3fff) return false
+  // Explicitly deny protocol, transition and documentation allocations.
+  if (words[0] === 0x2001 && (
+    words[1] === 0x0000 || // Teredo
+    words[1] === 0x0010 || // ORCHID
+    words[1] === 0x0020 || // ORCHIDv2
+    words[1] === 0x0db8 // documentation
+  )) return false
+  if (words[0] === 0x2002) return false // 6to4 embeds an IPv4 address
+  if (words[0] === 0x3fff && (words[1] & 0xfff0) === 0) return false // documentation
+  return true
 }
 
 // Validate a merchant webhook URL without touching the network. DNS is
@@ -174,14 +209,26 @@ export async function assertPublicHost(hostname, resolveHost) {
 }
 
 // Default resolver using DNS-over-HTTPS (works in Deno and Node).
-export async function resolveHostDoh(hostname) {
-  const response = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(hostname)}&type=A`, {
-    headers: { accept: 'application/dns-json' },
-  })
-  if (!response.ok) throw new TypeError('Webhook host resolution failed')
-  const data = await response.json()
-  const answers = Array.isArray(data?.Answer) ? data.Answer : []
-  return answers.filter((entry) => entry.type === 1).map((entry) => entry.data)
+export async function resolveHostDoh(hostname, fetchImpl = fetch) {
+  if (typeof hostname !== 'string' || !hostname || hostname.length > 253) throw new TypeError('Invalid hostname')
+  const query = async (type) => {
+    const response = await fetchImpl(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(hostname)}&type=${type}`, {
+      headers: { accept: 'application/dns-json' },
+      redirect: 'error',
+    })
+    if (!response.ok) throw new TypeError('Webhook host resolution failed')
+    const data = await response.json()
+    if (data?.Status !== 0 && data?.Status !== undefined) throw new TypeError('Webhook host resolution failed')
+    const expectedType = type === 'A' ? 1 : 28
+    const answers = Array.isArray(data?.Answer) ? data.Answer : []
+    return answers.filter((entry) => entry.type === expectedType).map((entry) => entry.data)
+  }
+  // Check both address families. A public A record must never mask a private
+  // AAAA record (or vice versa) selected by the runtime's resolver.
+  const [ipv4, ipv6] = await Promise.all([query('A'), query('AAAA')])
+  const addresses = [...ipv4, ...ipv6]
+  if (addresses.length === 0) throw new TypeError('Webhook host could not be resolved')
+  return addresses
 }
 
 // --- Delivery worker --------------------------------------------------------

@@ -12,14 +12,6 @@ const db = createClient(supabaseUrl, backendSecretKey, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 })
 
-async function auditLog(merchantId: string, actor: string, action: string, detail: Record<string, unknown> = {}) {
-  try {
-    await db.rpc('append_audit_log', { p_merchant_id: merchantId, p_actor: actor, p_action: action, p_detail: detail })
-  } catch {
-    // Audit is best-effort on the request path.
-  }
-}
-
 const VALID_SCOPES = ['payments:read', 'payments:write', 'refunds:request', 'webhooks:manage']
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -62,17 +54,16 @@ async function handle(request: Request, ctx: { context: { merchantId: string; us
     if (typeof b?.name !== 'string' || !/^[A-Za-z0-9 ._-]{1,64}$/.test(b.name)) return jsonResponse(422, { error: 'invalid_name' }, origin, allowedOrigins)
     if (!Array.isArray(b?.scopes) || !b.scopes.every((s) => VALID_SCOPES.includes(s))) return jsonResponse(422, { error: 'invalid_scopes' }, origin, allowedOrigins)
     const rateLimit = typeof b?.rate_limit_per_minute === 'number' ? Math.min(10000, Math.max(1, Math.floor(b.rate_limit_per_minute))) : 120
-    const { data, error } = await db.rpc('create_api_key', {
+    const { data, error } = await db.rpc('create_api_key_audited', {
       p_merchant_id: context.merchantId,
       p_name: b.name,
       p_scopes: b.scopes,
       p_environment: environment,
       p_created_by: context.userId,
       p_rate_limit_per_minute: rateLimit,
+      p_actor_user_id: context.userId,
     })
     if (error) return jsonResponse(503, { error: 'key_creation_failed' }, origin, allowedOrigins)
-    const created = data as { id: string; environment: string }
-    await auditLog(context.merchantId, context.userId, 'api_key.created', { key_id: created.id, environment: created.environment, scopes: b.scopes })
     return jsonResponse(201, data, origin, allowedOrigins)
   }
 
@@ -87,9 +78,8 @@ async function handle(request: Request, ctx: { context: { merchantId: string; us
     if (!canManageApiKeyEnvironment(context.role, key.environment)) {
       return jsonResponse(403, { error: key.environment === 'live' ? 'live_keys_require_owner_admin' : 'insufficient_permission' }, origin, allowedOrigins)
     }
-    const { data, error } = await db.rpc('revoke_api_key', { p_merchant_id: context.merchantId, p_key_id: parts[0], p_revoked_by: context.userId })
+    const { data, error } = await db.rpc('revoke_api_key_audited', { p_merchant_id: context.merchantId, p_key_id: parts[0], p_actor_user_id: context.userId })
     if (error) return jsonResponse(503, { error: 'revoke_failed' }, origin, allowedOrigins)
-    await auditLog(context.merchantId, context.userId, 'api_key.revoked', { key_id: parts[0] })
     return jsonResponse(200, data, origin, allowedOrigins)
   }
 
