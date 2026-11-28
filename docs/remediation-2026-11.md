@@ -56,7 +56,12 @@ used by the subsequent runtime fetch. A DNS change between validation and
 connection remains a rebinding risk. Complete mitigation requires a controlled
 egress proxy that pins the resolved IP while preserving TLS SNI/Host, or an
 equivalent network-layer egress policy. The current changes reduce exposure
-but do not eliminate this residual risk.
+but do not eliminate this residual risk. As a further containment measure, the
+worker now refuses to claim a webhook delivery unless an IP-pinned egress
+transport is injected (fetchPinned). No such transport is configured in the
+current deployment, so webhook delivery remains fail-closed even if its feature
+flag is accidentally enabled. The outbox is retained for later retry after a
+secure egress transport is implemented.
 
 ### Database performance
 
@@ -156,3 +161,11 @@ future migration pushes.
 - PR #9 was merged as commit `40a9a7b7553a0656e06e0d8908fcc2908bf31fdb`. The CI run passed all steps: unit tests, lint, Edge Function type-check, dashboard build and runtime dependency audit.
 - Supabase `merchant-admin` was redeployed as version 9 and verified ACTIVE; the deployed source calls `rebind_merchant_secret_audited`.
 - The separate Supabase deploy workflow still requires repository secret `SUPABASE_ACCESS_TOKEN`; future automatic deployments from GitHub will be skipped until the repository owner adds it to Actions secrets.
+
+
+## Follow-up: webhook delivery fail-closed guard
+
+- Added a regression test proving that the worker does not claim a queued webhook when no IP-pinned transport is configured.
+- Added a mandatory fetchPinned dependency. The worker no longer falls back to the runtime's ordinary hostname-resolving fetch.
+- The test was first run before the implementation and failed as expected; after the guard was added, the GitHub unit-test job passed.
+- This is containment, not a completed egress-proxy implementation. Webhook delivery is intentionally unavailable until a pinned transport is built, deployed and tested.
