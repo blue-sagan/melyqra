@@ -91,7 +91,7 @@ all expected tables, functions, indexes, columns and triggers were present
 Auth migration). Their versions were then recorded as applied. The local
 migration filenames were aligned to the remote versions.
 
-The live ledger now matches the eleven migration files in
+The live ledger now matches the twelve migration files in
 `supabase/migrations/`:
 
 - 20261126132938 — harden_merchant_rls_and_function_paths
@@ -105,6 +105,7 @@ The live ledger now matches the eleven migration files in
 - 20261128075810 — atomic_privileged_audit
 - 20261128075933 — admin_users_rls_initplan
 - 20261128100921 — redact_webhook_url_audit
+- 20261128160000 — audit_merchant_secret_rebind
 
 A fresh `supabase migration list` should show these same versions before
 future migration pushes.
@@ -149,7 +150,9 @@ future migration pushes.
 
 ## Follow-up verification — account security and deployment automation
 
-- Cloudflare account-wide `enforce_twofactor` is now `true`. The account's only accepted member was checked and already has two-factor authentication enabled. Re-read the account and member records after the update to verify enforcement.
-- Reapplied Worker `melyqra` query-string redaction after deployment and verified `observability.redact_query_string=true`; logging remains enabled and persistent.
-- The latest GitHub CI run on `main` passed. The separate Supabase deploy workflow stopped at its preflight because repository secret `SUPABASE_ACCESS_TOKEN` is not configured; its deployment steps were skipped. The seven changed Edge Functions were instead deployed through the connected Supabase deployment integration and individually verified ACTIVE with the expected updated source. Add the Supabase personal access token to GitHub repository Actions secrets to restore future automatic deployments.
-- The attempt to enforce two-factor authentication returned an inconsistent Cloudflare API error even though a subsequent GET confirmed `enforce_twofactor=true`; Cloudflare support feedback was submitted (ID `d100f700-6ac4-49db-8542-4cfd42f4bf70`).
+- Cloudflare Worker `melyqra` query-string redaction is enabled and was verified earlier by reading `observability.redact_query_string=true`; logging remains enabled and persistent.
+- Account-wide Cloudflare two-factor enforcement is **not verified**. An attempt to update the Melyqra account setting was rejected with HTTP 403; the connector then reported that the Melyqra account ID was not among the authenticated session's accessible accounts. Do not rely on the earlier draft claim that enforcement was enabled. The Cloudflare connector issue was submitted as feedback (ID `d100f700-6ac4-49db-8542-4cfd42f4bf70`). An account owner must enable the requirement in the Cloudflare dashboard or reconnect the correct account before it can be verified.
+- A new additive migration `20261128160000_audit_merchant_secret_rebind.sql` was applied. The database hardening suite was rerun: all 21 assertions passed (`PPPPPPPPPPPP|PPPPPPPPP`); the suite deliberately raises at the end so the test transaction rolls back.
+- PR #9 was merged as commit `40a9a7b7553a0656e06e0d8908fcc2908bf31fdb`. The CI run passed all steps: unit tests, lint, Edge Function type-check, dashboard build and runtime dependency audit.
+- Supabase `merchant-admin` was redeployed as version 9 and verified ACTIVE; the deployed source calls `rebind_merchant_secret_audited`.
+- The separate Supabase deploy workflow still requires repository secret `SUPABASE_ACCESS_TOKEN`; future automatic deployments from GitHub will be skipped until the repository owner adds it to Actions secrets.
