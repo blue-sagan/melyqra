@@ -72,7 +72,7 @@ async function handle(request: Request, ctx: { context: { userId: string; email:
     const merchantId = (created as { merchant_id: string }).merchant_id
     try {
       const boundEnvelope = await encryptWebhookSecret(signingSecret, merchantId, webhookKeyring)
-      const { error: rebindError } = await db.from('merchants').update({ signing_secret_encrypted: boundEnvelope }).eq('id', merchantId)
+      const { error: rebindError } = await db.rpc('rebind_merchant_secret_audited', { p_merchant_id: merchantId, p_signing_secret_encrypted: boundEnvelope, p_actor_user_id: context.userId })
       if (rebindError) throw rebindError
     } catch {
       await db.rpc('abort_merchant_onboarding', { p_merchant_id: merchantId, p_user_id: context.userId }).then(() => undefined, () => undefined)
