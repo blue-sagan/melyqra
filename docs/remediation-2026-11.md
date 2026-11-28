@@ -91,7 +91,7 @@ all expected tables, functions, indexes, columns and triggers were present
 Auth migration). Their versions were then recorded as applied. The local
 migration filenames were aligned to the remote versions.
 
-The live ledger now matches the ten migration files in
+The live ledger now matches the eleven migration files in
 `supabase/migrations/`:
 
 - 20261126132938 — harden_merchant_rls_and_function_paths
@@ -104,6 +104,7 @@ The live ledger now matches the ten migration files in
 - 20261128075526 — atomic_membership_audit
 - 20261128075810 — atomic_privileged_audit
 - 20261128075933 — admin_users_rls_initplan
+- 20261128100921 — redact_webhook_url_audit
 
 A fresh `supabase migration list` should show these same versions before
 future migration pushes.
@@ -141,7 +142,7 @@ future migration pushes.
 
 ## Follow-up: audit metadata minimization
 
-- Added and applied migration `20261128100000_redact_webhook_url_audit.sql`.
+- Added and applied local migration `20261128100921_redact_webhook_url_audit.sql` (recorded as remote version `20261128100921`).
 - Redeployed `webhook-delivery` as version 6 with the additional IPv6 special-purpose range block.
 - Webhook configuration audit events now store the destination hostname only; the full webhook URL remains in merchant configuration for delivery, but URL paths/query tokens are not copied into audit metadata.
 - Existing historical audit rows were not rewritten, preserving the evidence trail.
