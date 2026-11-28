@@ -24,7 +24,7 @@ This is an engineering readiness record, not a legal opinion or a declaration th
 2. **Merchant API:** server verifies a Supabase Auth session or a hashed, scoped, revocable merchant API key. Merchant identity is resolved from trusted membership records, never request JSON or editable profile metadata. Every write validates bounds and includes an idempotency key.
 3. **Payment engine:** only trusted server code can create/update payments. Provider state must be verified server-to-server; callback payloads alone are not proof of payment. Append an immutable event for each accepted transition.
 4. **Provider callback:** public route with strict payload-size/rate limits and correlation to a known checkout request. Treat it as untrusted input, verify/requery with Daraja before recording a terminal status, and make processing replay-safe.
-5. **Merchant webhooks:** durable outbox, signed canonical payload, bounded retries with backoff, redirect rejection, IPv4 and IPv6 DNS checks, and no secret/full-phone logging. DNS preflight is not IP pinning: complete DNS-rebinding resistance still requires a pinned egress proxy or equivalent network enforcement.
+5. **Merchant webhooks:** durable outbox, signed canonical payload, bounded retries with backoff, redirect rejection, IPv4 and IPv6 DNS checks, and no secret/full-phone logging. DNS preflight is not IP pinning. The worker now refuses to claim deliveries unless a pinned egress transport is configured; webhook delivery remains fail-closed until that proxy is implemented and tested.
 
 ## Minimum authorization matrix
 
