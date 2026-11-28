@@ -45,7 +45,8 @@ service_role-only (no anon/authenticated EXECUTE).
 - IPv6 validation parses addresses and denies non-global, transition,
   documentation and special protocol ranges.
 - DNS-over-HTTPS checks both A and AAAA answers and fails closed if any
-  returned address is non-public.
+  returned address is non-public. IPv6 special-purpose 2001::/23 ranges,
+  including benchmarking and ORCHID allocations, are denied.
 - DNS fetches and webhook deliveries reject redirects.
 - Added regression tests for IPv4/IPv6 ranges, mixed A/AAAA results and URL
   validation.
@@ -65,8 +66,7 @@ but do not eliminate this residual risk.
 
 ## Live deployment verification
 
-The following Supabase Edge Functions are ACTIVE after deployment from this
-remediation branch:
+The following Supabase Edge Functions are ACTIVE after remediation deployment:
 
 | Function | Deployed version |
 | --- | ---: |
@@ -142,5 +142,6 @@ future migration pushes.
 ## Follow-up: audit metadata minimization
 
 - Added and applied migration `20261128100000_redact_webhook_url_audit.sql`.
+- Redeployed `webhook-delivery` as version 6 with the additional IPv6 special-purpose range block.
 - Webhook configuration audit events now store the destination hostname only; the full webhook URL remains in merchant configuration for delivery, but URL paths/query tokens are not copied into audit metadata.
 - Existing historical audit rows were not rewritten, preserving the evidence trail.
