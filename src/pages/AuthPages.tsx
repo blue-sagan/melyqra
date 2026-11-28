@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import type { AuthError } from '@supabase/supabase-js'
-import { supabase, siteUrl } from '../lib/supabase'
+import { oauthProviderEnabled, supabase, siteUrl } from '../lib/supabase'
 import { Link, navigate, safeNext, useLocation } from '../lib/router'
 import { useAuth } from '../lib/auth'
 import { BrandLockup, BrandLogo } from '../lib/brand'
@@ -73,14 +73,27 @@ function GitHubButton({ next, label }: { next: string; label: string }) {
     if (!supabase) return
     setBusy(true)
     setError('')
-    const { error: oauthError } = await supabase.auth.signInWithOAuth({
-      provider: 'github',
-      options: { redirectTo: siteUrl(`/auth/callback?next=${encodeURIComponent(next)}`), scopes: 'read:user user:email' },
-    })
-    if (oauthError) {
-      setError(authErrorMessage(oauthError))
+    // Supabase answers a disabled provider with a raw JSON 400 page, so check
+    // first and keep the visitor on the sign-in screen with a clear message.
+    if (await oauthProviderEnabled('github') === false) {
+      setError('GitHub sign-in is not switched on yet. Use email and password.')
       setBusy(false)
+      return
     }
+    const { data, error: oauthError } = await supabase.auth.signInWithOAuth({
+      provider: 'github',
+      options: {
+        redirectTo: siteUrl(`/auth/callback?next=${encodeURIComponent(next)}`),
+        scopes: 'read:user user:email',
+        skipBrowserRedirect: true,
+      },
+    })
+    if (oauthError || !data?.url) {
+      setError(authErrorMessage(oauthError ?? new Error('GitHub sign-in could not start. Try again.')))
+      setBusy(false)
+      return
+    }
+    window.location.assign(data.url)
   }
   return <>
     <button type="button" className="oauth-button" onClick={() => void start()} disabled={busy}>
