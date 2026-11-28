@@ -162,7 +162,7 @@ export function isPublicIp(ip) {
   if (first < 0x2000 || first > 0x3fff) return false
   // Explicitly deny protocol, transition and documentation allocations.
   if (words[0] === 0x2001 && (
-    words[1] === 0x0000 || // Teredo
+    words[1] <= 0x01ff || // IETF special-purpose 2001::/23 (incl. Teredo, benchmarking, ORCHID)
     words[1] === 0x0010 || // ORCHID
     words[1] === 0x0020 || // ORCHIDv2
     words[1] === 0x0db8 // documentation
