@@ -71,17 +71,25 @@ secure egress transport is implemented.
 
 ## Live deployment verification
 
-The following Supabase Edge Functions are ACTIVE after remediation deployment:
+The following Supabase Edge Functions were re-verified ACTIVE on 2026-11-28:
 
 | Function | Deployed version |
 | --- | ---: |
+| daraja-dispatch | 4 |
+| daraja-callback | 4 |
+| daraja-requery | 4 |
+| payment-intents | 6 |
+| create-payment-intent | 6 |
+| payments | 7 |
+| health | 10 |
 | merchant-members | 6 |
-| merchant-admin | 8 |
+| merchant-admin | 9 |
 | webhooks | 8 |
-| webhook-delivery | 5 |
+| webhook-delivery | 7 |
 | api-keys | 6 |
 | refunds | 7 |
 | settlements | 7 |
+| reports-export | 5 |
 
 The Cloudflare log redaction setting and Supabase migrations were also applied
 and verified. PR #7 was merged to main. Cloudflare Workers Build
@@ -157,7 +165,7 @@ future migration pushes.
 
 - Cloudflare Worker `melyqra` query-string redaction is enabled and was verified earlier by reading `observability.redact_query_string=true`; logging remains enabled and persistent.
 - Account-wide Cloudflare two-factor enforcement is **not verified**. An attempt to update the Melyqra account setting was rejected with HTTP 403; the connector then reported that the Melyqra account ID was not among the authenticated session's accessible accounts. Do not rely on the earlier draft claim that enforcement was enabled. The Cloudflare connector issue was submitted as feedback (ID `d100f700-6ac4-49db-8542-4cfd42f4bf70`). An account owner must enable the requirement in the Cloudflare dashboard or reconnect the correct account before it can be verified.
-- A new additive migration `20261128160000_audit_merchant_secret_rebind.sql` was applied. The database hardening suite was rerun: all 21 assertions passed (`PPPPPPPPPPPP|PPPPPPPPP`); the suite deliberately raises at the end so the test transaction rolls back.
+- A new additive migration for merchant secret rebind was applied and recorded at remote version `20261128101716`; the local migration filename was aligned to `20261128101716_audit_merchant_secret_rebind.sql`. The database hardening suite was rerun: all 21 assertions passed (`PPPPPPPPPPPP|PPPPPPPPP`); the suite deliberately raises at the end so the test transaction rolls back.
 - PR #9 was merged as commit `40a9a7b7553a0656e06e0d8908fcc2908bf31fdb`. The CI run passed all steps: unit tests, lint, Edge Function type-check, dashboard build and runtime dependency audit.
 - Supabase `merchant-admin` was redeployed as version 9 and verified ACTIVE; the deployed source calls `rebind_merchant_secret_audited`.
 - The separate Supabase deploy workflow still requires repository secret `SUPABASE_ACCESS_TOKEN`; future automatic deployments from GitHub will be skipped until the repository owner adds it to Actions secrets.
