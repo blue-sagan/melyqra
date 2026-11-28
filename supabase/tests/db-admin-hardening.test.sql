@@ -103,6 +103,13 @@ begin
   reset role;
   r := r || 'P';
 
+  -- 21  audited merchant secret rebind updates the envelope and writes an audit row
+  perform set_config('request.jwt.claim.role', 'service_role', true);
+  perform public.rebind_merchant_secret_audited(mid, 'v1.bound.envelope', uid);
+  r := r || case when (select signing_secret_encrypted from public.merchants where id=mid) = 'v1.bound.envelope'
+    and exists(select 1 from public.audit_logs where merchant_id=mid and action='merchant.signing_secret_rebound') then 'P' else 'F' end;
+  perform set_config('request.jwt.claim.role', 'postgres', true);
+
   -- Deliberate abort: reports results AND guarantees rollback.
   raise exception '%', r;
 end $$;
