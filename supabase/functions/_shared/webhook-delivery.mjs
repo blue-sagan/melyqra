@@ -259,6 +259,11 @@ export function createWebhookDeliveryHandler(deps) {
     if (typeof provided !== 'string' || provided.length < 32 || !deps.workerSecret) return json(401, { error: 'unauthorized' })
     const [providedHash, expectedHash] = await Promise.all([sha256Bytes(provided), sha256Bytes(deps.workerSecret)])
     if (!constantTimeEqualBytes(providedHash, expectedHash)) return json(401, { error: 'unauthorized' })
+    // DNS preflight alone cannot pin the address used by fetch(). Require a
+    // dedicated transport that connects to the validated IP while preserving
+    // the original hostname for TLS SNI and HTTP Host. Fail closed until it is
+    // configured; never fall back to the runtime's hostname-resolving fetch.
+    if (typeof deps.fetchPinned !== 'function') return json(503, { error: 'webhook_egress_not_secure' })
 
     let delivery
     try { delivery = await deps.claimDelivery() } catch { return json(503, { error: 'queue_unavailable' }) }
@@ -292,7 +297,7 @@ export function createWebhookDeliveryHandler(deps) {
     let statusCode = null
     let transportFailed = false
     try {
-      const response = await boundedFetch(deps.fetchImpl ?? fetch, url, {
+      const response = await boundedFetch(deps.fetchPinned, url, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
