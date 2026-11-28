@@ -100,7 +100,7 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
     { id: 'webhooks', label: 'Webhooks', icon: '⇅', visible: can(role, 'webhooks:manage') || can(role, 'payments:read') },
     { id: 'api-keys', label: 'API keys', icon: '⚿', visible: can(role, 'api_keys:manage') || can(role, 'api_keys:manage_test') },
     { id: 'settings', label: 'Settings', icon: '⚙', visible: true },
-    { id: 'team', label: 'Team', icon: '◇', visible: true },
+    { id: 'team', label: 'Team', icon: '◇', visible: can(role, 'team:read') },
   ]
 
   return <div className="app-shell">
@@ -221,7 +221,8 @@ function EventTable({ events }: { events: Awaited<ReturnType<typeof api.payment>
 }
 
 function TeamView({ getToken, role }: { getToken: TokenGetter; role: MerchantRole }) {
-  const manage = can(role, 'team:manage') || can(role, 'team:invite')
+  const manage = can(role, 'team:manage')
+  const invite = can(role, 'team:invite')
   const [members, setMembers] = useState<Awaited<ReturnType<typeof api.members>>['members']>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -271,7 +272,7 @@ function TeamView({ getToken, role }: { getToken: TokenGetter; role: MerchantRol
         <td>{manage && member.role !== 'owner' && member.status !== 'removed' && <button className="text-action" onClick={() => void remove(member.id)}>{member.status === 'invited' ? 'Cancel invite' : 'Remove'}</button>}</td>
       </tr>)}
     </tbody></table></div>}
-    {manage && <form className="inline-form" onSubmit={(event) => void submit(event)}>
+    {invite && <form className="inline-form" onSubmit={(event) => void submit(event)}>
       <h3>Invite a member</h3>
       <div className="form-row">
         <input className="field-input" type="email" placeholder="Work email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} required />
