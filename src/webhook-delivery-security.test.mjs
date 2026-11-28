@@ -15,7 +15,7 @@ test('public IP validation rejects reserved and special-use IPv4 ranges', () => 
 test('public IP validation rejects special-use IPv6 and accepts global unicast', () => {
   for (const ip of [
     '::', '::1', 'fc00::1', 'fd00::1', 'fe80::1', '2001:db8::1',
-    '2001:0:1::1', '2001:10::1', '2002::1', '3fff::1',
+    '2001:0:1::1', '2001:2::1', '2001:10::1', '2002::1', '3fff::1',
     '::ffff:127.0.0.1', '64:ff9b::a00:1',
   ]) assert.equal(isPublicIp(ip), false, ip)
   assert.equal(isPublicIp('2606:4700:4700::1111'), true)
