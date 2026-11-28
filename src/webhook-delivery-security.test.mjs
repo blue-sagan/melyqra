@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { assertPublicHost, isPublicIp, resolveHostDoh, validateWebhookUrl } from '../supabase/functions/_shared/webhook-delivery.mjs'
+import { assertPublicHost, createWebhookDeliveryHandler, isPublicIp, resolveHostDoh, validateWebhookUrl } from '../supabase/functions/_shared/webhook-delivery.mjs'
 
 test('public IP validation rejects reserved and special-use IPv4 ranges', () => {
   for (const ip of [
@@ -53,4 +53,21 @@ test('webhook URLs reject non-HTTPS, credentials, non-standard ports and local h
     'https://127.0.0.1/hook',
     'https://[::1]/hook',
   ]) assert.throws(() => validateWebhookUrl(value), undefined, value)
+})
+
+test('webhook delivery refuses to claim jobs without an IP-pinned egress transport', async () => {
+  const secret = 'w'.repeat(40)
+  let claimed = false
+  const handler = createWebhookDeliveryHandler({
+    enabled: true,
+    workerSecret: secret,
+    claimDelivery: async () => { claimed = true; return null },
+  })
+  const response = await handler(new Request('https://worker.example/', {
+    method: 'POST',
+    headers: { 'x-melyqra-worker-secret': secret },
+  }))
+  assert.equal(response.status, 503)
+  assert.deepEqual(await response.json(), { error: 'webhook_egress_not_secure' })
+  assert.equal(claimed, false)
 })
