@@ -105,7 +105,7 @@ The live ledger now matches the twelve migration files in
 - 20261128075810 — atomic_privileged_audit
 - 20261128075933 — admin_users_rls_initplan
 - 20261128100921 — redact_webhook_url_audit
-- 20261128160000 — audit_merchant_secret_rebind
+- 20261128101716 — audit_merchant_secret_rebind
 
 A fresh `supabase migration list` should show these same versions before
 future migration pushes.
