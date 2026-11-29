@@ -13,6 +13,17 @@ test('public landing page has one canonical URL and useful search metadata', () 
   assert.match(html, /<meta name="robots" content="index, follow"/)
 })
 
+test('static landing content explains the Daraja payment lifecycle and current sandbox limit', () => {
+  const start = html.indexOf('<main class="seo-fallback"')
+  const end = html.indexOf('</main>', start)
+  const fallback = html.slice(start, end + 7)
+  const visible = fallback.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, ' ').trim().split(/\s+/).filter(Boolean)
+  assert.ok(visible.length >= 350, 'initial HTML has substantial crawlable product content')
+  assert.ok(fallback.includes('callback is checked against the payment request'))
+  assert.ok(fallback.includes('live collections are not enabled'))
+  assert.ok(fallback.includes('https://melyqratech.site/mpesa-integration-kenya'))
+})
+
 test('initial HTML contains crawlable product content and accurate preview status', () => {
   assert.match(html, /<h1>M-Pesa payments for Kenyan businesses, with a ledger you can trust\.<\/h1>/)
   assert.match(html, /Sandbox preview: explore the merchant workspace and test the Daraja sandbox\. Live payments are not available yet\./)
@@ -25,6 +36,8 @@ test('structured data describes the software and visible FAQs', () => {
   assert.ok(match, 'JSON-LD block exists')
   const data = JSON.parse(match[1])
   const types = data['@graph'].map((item) => item['@type'])
+  assert.ok(types.includes('Organization'))
+  assert.ok(types.includes('WebSite'))
   assert.ok(types.includes('SoftwareApplication'))
   assert.ok(types.includes('FAQPage'))
 })
@@ -34,8 +47,8 @@ test('sitemap contains only the public canonical landing page', () => {
   assert.doesNotMatch(sitemap, /sign-in|sign-up|\/app|\/checkout/)
 })
 
-test('robots points to sitemap and keeps private or session paths out of crawling', () => {
+test('robots points to sitemap and lets crawlers read noindex directives on private routes', () => {
   assert.match(robots, /Sitemap: https:\/\/melyqra\.melyqratech\.site\/sitemap\.xml/)
-  assert.match(robots, /Disallow: \/app/)
-  assert.match(robots, /Disallow: \/checkout\//)
+  assert.match(robots, /Allow: \/\n/)
+  assert.doesNotMatch(robots, /Disallow: \/(app|auth|reset-password|checkout)/)
 })
