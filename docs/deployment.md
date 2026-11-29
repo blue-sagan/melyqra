@@ -5,7 +5,6 @@ Production surfaces:
 | Layer | Where | How it deploys |
 | --- | --- | --- |
 | Merchant portal (static SPA: landing, sign-in, dashboard) | Cloudflare Workers — **https://melyqra.melyqratech.site** (custom domain; https://melyqra.melyqrapay.workers.dev stays as a fallback) | Automatically from GitHub `main` (Workers Builds: `npm run build` → `dist`, headers from `public/_headers`) |
-| Legacy portal | Netlify — https://melyqra-merchant-portal.netlify.app | Still builds from `main` via `netlify.toml`; retire once Cloudflare is confirmed |
 | Sign-in | Supabase Auth on `wmtnqtyigmlcahjckpup` | Email + password (confirmation required) and GitHub OAuth |
 | Database | Supabase project `wmtnqtyigmlcahjckpup` (eu-west-1) | Ten migration files now match ten remote ledger entries; two previously untracked migrations were verified against the live schema before their ledger versions were recorded. |
 | Edge Functions (API + dashboard backend) | Supabase project `wmtnqtyigmlcahjckpup` | GitHub Actions `deploy-supabase.yml` on push to `main` (needs `SUPABASE_ACCESS_TOKEN` repo secret), or bundles (section 4b) |
@@ -60,9 +59,8 @@ Dashboard settings (Authentication):
 
 1. **URL Configuration** — Site URL `https://melyqra.melyqratech.site`;
    Redirect URLs `https://melyqra.melyqratech.site/**`,
-   `https://melyqra.melyqrapay.workers.dev/**`,
-   `https://melyqra-merchant-portal.netlify.app/**`, `http://localhost:5173/**`
-   (already set).
+   `https://melyqra.melyqrapay.workers.dev/**`, `http://localhost:5173/**`
+   (already set). Cloudflare is the only host; Netlify is not used.
 2. **Sign In / Providers → Email** — enabled, *Confirm email* on, minimum
    password length **10**. Leaked-password protection is not available on the
    current Free plan; Supabase documents it as Pro and above.
@@ -130,7 +128,7 @@ rest with `supabase secrets set --project-ref wmtnqtyigmlcahjckpup ...`:
 
 | Secret | Required for | Value |
 | --- | --- | --- |
-| `API_ALLOWED_ORIGINS` | CORS | `https://melyqra.melyqratech.site,https://melyqra.melyqrapay.workers.dev,https://melyqra-merchant-portal.netlify.app` (comma-separated; already set) |
+| `API_ALLOWED_ORIGINS` | CORS | `https://melyqra.melyqratech.site,https://melyqra.melyqrapay.workers.dev` (comma-separated; already set) |
 | `WEBHOOK_SIGNING_KEYRING` | onboarding, rotation, delivery | `k1:<32 random bytes, base64url>` |
 | `DARAJA_DESTINATION_KEYRING` | destinations, dispatch | same shape, a **different** 32-byte key |
 | `DARAJA_DISPATCH_SECRET` | dispatch/requery workers | random ≥32-char string |
@@ -317,5 +315,5 @@ behavioural change — redeploy those too so every hash matches. A CLI deploy
 
 `.github/workflows/ci.yml` runs unit tests, lint, Edge Function type-checks,
 the production build, and a runtime dependency audit on every pull request and
-on pushes to `main`. Netlify only publishes what reaches `main`, so keep
+on pushes to `main`. Cloudflare only publishes what reaches `main`, so keep
 branch protection requiring this check.
