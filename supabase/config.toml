@@ -98,3 +98,14 @@ content_path = "./supabase/templates/invite.html"
 [auth.email.template.reauthentication]
 subject = "Your Melyqra Pay verification code"
 content_path = "./supabase/templates/reauthentication.html"
+
+[functions.checkout-sessions]
+# Merchant server endpoint: validates the merchant API key itself.
+verify_jwt = false
+
+[functions.checkout]
+# Public hosted-checkout endpoint used by /checkout/<id>. The 256-bit session
+# id is the capability; only a phone number can be supplied, attempts are
+# capped per session and rate limited, and the payment is authorised by the
+# shopper's M-Pesa PIN.
+verify_jwt = false
