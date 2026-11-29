@@ -47,8 +47,8 @@ test('sitemap contains only the public canonical landing page', () => {
   assert.doesNotMatch(sitemap, /sign-in|sign-up|\/app|\/checkout/)
 })
 
-test('robots points to sitemap and keeps private or session paths out of crawling', () => {
+test('robots points to sitemap and lets crawlers read noindex directives on private routes', () => {
   assert.match(robots, /Sitemap: https:\/\/melyqra\.melyqratech\.site\/sitemap\.xml/)
-  assert.match(robots, /Disallow: \/app/)
-  assert.match(robots, /Disallow: \/checkout\//)
+  assert.match(robots, /Allow: \/\n/)
+  assert.doesNotMatch(robots, /Disallow: \/(app|auth|reset-password|checkout)/)
 })
