@@ -141,18 +141,26 @@ export function createDarajaAdapter(config, { fetchImpl = fetch, now = () => new
       // Classify only a small allowlist of provider error labels. Never persist
       // the raw OAuth body, request IDs, tokens, or credential-related text.
       let providerError = ''
+      let providerCode = ''
       try {
-        const data = await response.clone().json()
-        providerError = [data?.error, data?.errorCode, data?.error_description, data?.errorMessage]
-          .filter((value) => typeof value === 'string')
-          .join(' ')
-          .toLowerCase()
+        const bodyText = await response.clone().text()
+        providerError = bodyText.toLowerCase()
+        try {
+          const data = JSON.parse(bodyText)
+          providerError += ' ' + [data?.error, data?.errorCode, data?.error_code, data?.error_description, data?.errorMessage]
+            .filter((value) => typeof value === 'string')
+            .join(' ')
+            .toLowerCase()
+        } catch { /* provider may return plain text */ }
+        const codeMatch = /"(?:errorcode|error_code|code)"\\s*:\\s*"([a-z0-9._-]{1,32})"/i.exec(bodyText)
+        if (codeMatch) providerCode = codeMatch[1].toUpperCase().replace(/[^A-Z0-9]+/g, '_').slice(0, 32)
       } catch { /* status-only fallback */ }
       let code = `DARAJA_AUTH_HTTP_${response.status}`
       if (/invalid.?client|client.?not.?found|invalid.?credential/.test(providerError)) code = 'DARAJA_AUTH_INVALID_CLIENT'
       else if (/unauthorized.?client/.test(providerError)) code = 'DARAJA_AUTH_UNAUTHORIZED_CLIENT'
       else if (/invalid.?request|unsupported.?grant/.test(providerError)) code = 'DARAJA_AUTH_INVALID_REQUEST'
       else if (/access.?denied/.test(providerError)) code = 'DARAJA_AUTH_ACCESS_DENIED'
+      else if (providerCode) code = `DARAJA_AUTH_PROVIDER_${providerCode}`
       throw new DarajaCallError(code, { retryable: response.status === 429 || response.status >= 500 })
     }
     let data
