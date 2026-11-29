@@ -376,3 +376,15 @@ test('preserves only a sanitized provider error code from nonstandard OAuth resp
     (error) => error instanceof DarajaCallError && error.code === 'DARAJA_AUTH_PROVIDER_400_002_02' && !error.message.includes('sensitive'),
   )
 })
+
+test('classifies unknown JSON OAuth response shapes using field names only', async () => {
+  const config = darajaConfig()
+  const destination = { id: 'dest-1', type: 'paybill', shortcode: '123456', passkey_encrypted: await encryptDestinationPasskey('sandbox-passkey-value', 'dest-1', config.destinationKeyring) }
+  const adapter = createDarajaAdapter(config, {
+    async fetchImpl() { return Response.json({ requestId: 'secret-request-id', status: 'Bad Request' }, { status: 400 }) },
+  })
+  await assert.rejects(
+    () => adapter.initiateStkPush({ destination, payment: { amount: 1, phone: '0712345678', account_reference: 'TEST' } }),
+    (error) => error instanceof DarajaCallError && error.code === 'DARAJA_AUTH_HTTP_400_BODY_JSON_FIELDS_REQUESTID_STATUS' && !error.message.includes('secret-request-id'),
+  )
+})
