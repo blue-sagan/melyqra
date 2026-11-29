@@ -2,6 +2,27 @@ import { useState } from 'react'
 import { Link } from '../lib/router'
 import { useAuth } from '../lib/auth'
 import { BrandLockup } from '../lib/brand'
+import { Icon } from '../lib/icons'
+
+// Installers are attached to GitHub Releases by .github/workflows/apps.yml with
+// stable file names, so /latest/download/<name> always serves the newest build.
+const RELEASES = 'https://github.com/blue-sagan/melyqra/releases'
+const downloads = {
+  android: `${RELEASES}/latest/download/MelyqraPay-android.apk`,
+  windows: `${RELEASES}/latest/download/MelyqraPay-Setup.exe`,
+}
+
+type Platform = 'android' | 'ios' | 'windows' | 'other'
+function detectPlatform(): Platform {
+  if (typeof navigator === 'undefined') return 'other'
+  const ua = navigator.userAgent
+  if (/Android/i.test(ua)) return 'android'
+  if (/iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'ios'
+  if (/Windows/i.test(ua)) return 'windows'
+  return 'other'
+}
+/** True inside the Melyqra Pay Android/iOS app (capacitor.config.json → appendUserAgent). */
+const inNativeApp = () => typeof navigator !== 'undefined' && navigator.userAgent.includes('MelyqraPayApp')
 
 const features = [
   { icon: '⇄', title: 'STK Push collections', body: 'Send Lipa na M-Pesa prompts to your customers on your own Paybill or Buy Goods number, with idempotent payment intents.' },
@@ -31,6 +52,8 @@ export function LandingPage() {
   const { session } = useAuth()
   const [menuOpen, setMenuOpen] = useState(false)
   const [open, setOpen] = useState<number | null>(0)
+  const [platform] = useState(detectPlatform)
+  const [showApps] = useState(() => !inNativeApp())
 
   return <div className="landing">
     <header className="landing-nav">
@@ -40,6 +63,7 @@ export function LandingPage() {
         <a href="#features">Features</a>
         <a href="#how-it-works">How it works</a>
         <a href="#security">Security</a>
+        {showApps && <a href="#apps">Get the app</a>}
         <a href="#faq">FAQ</a>
         {session
           ? <Link to="/app" className="nav-cta">Open dashboard</Link>
@@ -103,6 +127,35 @@ export function LandingPage() {
       </ul>
     </section>
 
+    {showApps && <section id="apps" className="landing-section alt apps">
+      <p className="section-kicker">GET THE APP</p>
+      <h2>Melyqra Pay on your phone and desktop.</h2>
+      <p className="apps-lede">The same secure workspace, in its own app. Sign in with your Melyqra Pay account; nothing about your payments is stored on the device.</p>
+      <div className="apps-grid">
+        <article className={`app-card ${platform === 'android' ? 'is-current' : ''}`}>
+          <span className="app-icon"><Icon name="phone" size={24} /></span>
+          <h3>Android</h3>
+          <p>For Android 7 and newer. Download the app on your phone and open it. The first time, Android asks you to allow installs from your browser.</p>
+          <a className="app-download" href={downloads.android} rel="noopener"><Icon name="download" size={20} /> Download for Android</a>
+          <small>APK file · Google Play listing coming later</small>
+        </article>
+        <article className={`app-card ${platform === 'windows' ? 'is-current' : ''}`}>
+          <span className="app-icon"><Icon name="desktop" size={24} /></span>
+          <h3>Windows</h3>
+          <p>For Windows 10 and 11. Run the installer; it adds Melyqra Pay to your Start menu. If SmartScreen appears, choose More info, then Run anyway.</p>
+          <a className="app-download" href={downloads.windows} rel="noopener"><Icon name="download" size={20} /> Download for Windows</a>
+          <small>Installer (.exe) · <a href={`${RELEASES}/latest`} rel="noopener">other formats</a></small>
+        </article>
+        <article className={`app-card ${platform === 'ios' ? 'is-current' : ''}`}>
+          <span className="app-icon"><Icon name="phone" size={24} /></span>
+          <h3>iPhone and iPad</h3>
+          <p>Open this site in Safari, tap the Share button, then <b>Add to Home Screen</b>. Melyqra Pay opens full screen like an app.</p>
+          <span className="app-download is-muted">App Store version coming soon</span>
+          <small>Use Safari for Add to Home Screen</small>
+        </article>
+      </div>
+    </section>}
+
     <section id="faq" className="landing-section faq">
       <p className="section-kicker">FAQ</p>
       <h2>Questions, answered.</h2>
@@ -123,7 +176,7 @@ export function LandingPage() {
     <footer className="landing-footer">
       <div className="landing-footer-about">
         <span className="landing-wordmark small"><BrandLockup tone="onLight" size="sm" /></span>
-        <p>Accept M-Pesa payments with STK Push, verified payment status, signed webhooks, refunds and settlements: one secure dashboard for Kenyan businesses. Install it on your phone or desktop from your browser.</p>
+        <p>Accept M-Pesa payments with STK Push, verified payment status, signed webhooks, refunds and settlements: one secure dashboard for Kenyan businesses. Available on Android, Windows and iPhone.</p>
       </div>
       <span>© {new Date().getFullYear()} Melyqra Pay · Nairobi, Kenya</span>
       <span>M-Pesa is a trademark of Safaricom PLC. Melyqra Pay is not affiliated with Safaricom.</span>

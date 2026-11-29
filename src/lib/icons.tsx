@@ -6,6 +6,7 @@ import type { ReactNode } from 'react'
 export type IconName =
   | 'overview' | 'transactions' | 'refunds' | 'settlements' | 'webhooks' | 'api-keys'
   | 'settings' | 'team' | 'more' | 'trend' | 'check' | 'clock' | 'x' | 'shield' | 'close'
+  | 'phone' | 'desktop' | 'download'
 
 const paths: Record<IconName, ReactNode> = {
   overview: <><rect x="3" y="3" width="7" height="9" rx="1.5" /><rect x="14" y="3" width="7" height="5" rx="1.5" /><rect x="14" y="12" width="7" height="9" rx="1.5" /><rect x="3" y="16" width="7" height="5" rx="1.5" /></>,
@@ -23,6 +24,9 @@ const paths: Record<IconName, ReactNode> = {
   x: <><path d="M6 6l12 12" /><path d="M18 6 6 18" /></>,
   shield: <><path d="M12 3 4 6v6c0 4.5 3.4 8.2 8 9 4.6-.8 8-4.5 8-9V6l-8-3Z" /><path d="m9 12 2 2 4-4" /></>,
   close: <><path d="M6 6l12 12" /><path d="M18 6 6 18" /></>,
+  phone: <><rect x="6" y="2" width="12" height="20" rx="2.5" /><path d="M11 18h2" /></>,
+  desktop: <><rect x="2" y="4" width="20" height="13" rx="2" /><path d="M8 21h8" /><path d="M12 17v4" /></>,
+  download: <><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></>,
 }
 
 export function Icon({ name, size = 18, className }: { name: IconName; size?: number; className?: string }) {

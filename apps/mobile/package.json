@@ -1,0 +1,23 @@
+{
+  "name": "melyqra-pay-mobile",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Melyqra Pay for Android and iOS: a Capacitor shell around https://melyqra.melyqratech.site",
+  "scripts": {
+    "sync": "cap sync",
+    "assets": "npx --yes @capacitor/assets@4.0.0 generate --assetPath assets --iconBackgroundColor '#ffffff' --iconBackgroundColorDark '#ffffff' --splashBackgroundColor '#0b1a3d' --splashBackgroundColorDark '#0b1a3d'",
+    "android:debug": "cap sync android && cd android && ./gradlew assembleDebug",
+    "android:release": "cap sync android && cd android && ./gradlew assembleRelease bundleRelease"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.6.3",
+    "@capacitor/app": "8.1.2",
+    "@capacitor/core": "8.6.3",
+    "@capacitor/ios": "8.6.3",
+    "@capacitor/splash-screen": "8.0.2",
+    "@capacitor/status-bar": "8.0.4"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.6.3"
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "appId": "site.melyqratech.pay",
+  "appName": "Melyqra Pay",
+  "webDir": "www",
+  "backgroundColor": "#0b1a3d",
+  "appendUserAgent": "MelyqraPayApp/1.0",
+  "server": {
+    "url": "https://melyqra.melyqratech.site/app",
+    "errorPath": "offline.html",
+    "allowNavigation": [
+      "melyqra.melyqratech.site",
+      "wmtnqtyigmlcahjckpup.supabase.co",
+      "github.com"
+    ]
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "ios": {
+    "contentInset": "never",
+    "limitsNavigationsToAppBoundDomains": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1200,
+      "launchAutoHide": true,
+      "launchFadeOutDuration": 250,
+      "backgroundColor": "#0b1a3d",
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "overlaysWebView": true,
+      "style": "DARK"
+    },
+    "SystemBars": {
+      "insetsHandling": "css",
+      "initialViewportFitValueHint": "cover",
+      "style": "DARK"
+    }
+  }
+}

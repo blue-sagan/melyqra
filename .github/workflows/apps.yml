@@ -1,0 +1,245 @@
+name: Apps
+
+# Builds the Melyqra Pay apps:
+#   - Android APK + AAB (Capacitor, apps/mobile)
+#   - iOS simulator build (Capacitor, apps/mobile) — device/App Store builds need an Apple Developer account
+#   - Windows installer .exe + .msi (Tauri, apps/desktop)
+#
+# Run it from Actions → Apps → "Run workflow". Tick "publish" to create a GitHub
+# Release whose files keep stable names, so the website's download links
+# (…/releases/latest/download/MelyqraPay-android.apk etc.) always point at the
+# newest version.
+#
+# Optional secrets (nothing is committed to the repo):
+#   MELYQRA_ANDROID_KEYSTORE_BASE64, MELYQRA_ANDROID_KEYSTORE_PASSWORD,
+#   MELYQRA_ANDROID_KEY_ALIAS, MELYQRA_ANDROID_KEY_PASSWORD   → permanent Android signing key
+#   WINDOWS_CERTIFICATE (base64 .pfx), WINDOWS_CERTIFICATE_PASSWORD → Windows code signing
+# See docs/apps.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version number (major.minor.patch)
+        required: true
+        default: 1.0.0
+      publish:
+        description: Publish a GitHub Release with the installers
+        type: boolean
+        default: false
+  pull_request:
+    paths: ['apps/**', '.github/workflows/apps.yml']
+  push:
+    branches: [main]
+    paths: ['apps/**', '.github/workflows/apps.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apps-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VERSION: ${{ inputs.version || '1.0.0' }}
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check version format
+        run: echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::version must look like 1.2.3"; exit 1; }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: npm ci
+      - name: Sync Capacitor
+        run: npx cap sync android
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MELYQRA_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.MELYQRA_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MELYQRA_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.MELYQRA_ANDROID_KEY_PASSWORD }}
+        run: |
+          ks="$RUNNER_TEMP/melyqra-upload.p12"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$ks"
+            {
+              echo "MELYQRA_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "MELYQRA_KEY_ALIAS=$KEY_ALIAS"
+              echo "MELYQRA_KEY_PASSWORD=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+            } >> "$GITHUB_ENV"
+            echo "MELYQRA_SIGNING=permanent" >> "$GITHUB_ENV"
+          else
+            # No permanent key configured: sign with a one-off key so the APK is
+            # still installable (and not debuggable). Updates signed with a
+            # different key need an uninstall first — add the secrets to fix.
+            pass="$(openssl rand -hex 24)"
+            echo "::add-mask::$pass"
+            keytool -genkeypair -keystore "$ks" -storetype PKCS12 -alias ephemeral \
+              -keyalg RSA -keysize 2048 -validity 10000 -storepass "$pass" -keypass "$pass" \
+              -dname "CN=Melyqra Pay preview build" >/dev/null
+            {
+              echo "MELYQRA_KEYSTORE_PASSWORD=$pass"
+              echo "MELYQRA_KEY_ALIAS=ephemeral"
+              echo "MELYQRA_KEY_PASSWORD=$pass"
+            } >> "$GITHUB_ENV"
+            echo "MELYQRA_SIGNING=temporary" >> "$GITHUB_ENV"
+            echo "::warning::No Android signing secrets set; this APK is signed with a temporary key. See docs/apps.md."
+          fi
+          echo "MELYQRA_KEYSTORE_PATH=$ks" >> "$GITHUB_ENV"
+      - name: Build APK and AAB
+        working-directory: apps/mobile/android
+        env:
+          MELYQRA_VERSION_NAME: ${{ env.VERSION }}
+          MELYQRA_VERSION_CODE: ${{ github.run_number }}
+        run: ./gradlew --no-daemon assembleRelease bundleRelease
+      - name: Collect
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/out/MelyqraPay-android.apk"
+          cp android/app/build/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/out/MelyqraPay-android.aab"
+          echo "$MELYQRA_SIGNING" > "$RUNNER_TEMP/out/android-signing.txt"
+          ls -la "$RUNNER_TEMP/out"
+          rm -f "$MELYQRA_KEYSTORE_PATH"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
+
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+      - run: npm ci
+      - name: Sync Capacitor
+        run: npx cap sync ios
+      - name: Build for the iOS Simulator (no signing)
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            CODE_SIGNING_ALLOWED=NO build
+          cd "$RUNNER_TEMP/dd/Build/Products/Release-iphonesimulator"
+          ditto -c -k --keepParent App.app "$RUNNER_TEMP/MelyqraPay-ios-simulator.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator
+          path: ${{ runner.temp }}/MelyqraPay-ios-simulator.zip
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/desktop
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+      - run: npm ci
+      - name: Build config (version + optional code signing)
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $config = @{ version = $env:VERSION }
+          if ($env:WINDOWS_CERTIFICATE) {
+            $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+            $pw = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -Force -AsPlainText
+            $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $pw
+            Remove-Item $pfx
+            $config.bundle = @{ windows = @{ certificateThumbprint = $cert.Thumbprint } }
+            Write-Host "Code signing with certificate $($cert.Subject)"
+          } else {
+            Write-Host "::warning::No WINDOWS_CERTIFICATE secret; the installer is unsigned (Windows SmartScreen will warn). See docs/apps.md."
+          }
+          $config | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'tauri.ci.json')
+      - name: Build installer
+        run: npx tauri build --config "$env:RUNNER_TEMP\tauri.ci.json"
+      - name: Collect
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'out'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $bundle = 'src-tauri/target/release/bundle'
+          Copy-Item (Get-ChildItem "$bundle/nsis/*.exe" | Select-Object -First 1).FullName (Join-Path $out 'MelyqraPay-Setup.exe')
+          Copy-Item (Get-ChildItem "$bundle/msi/*.msi" | Select-Object -First 1).FullName (Join-Path $out 'MelyqraPay.msi')
+          Get-ChildItem $out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          signing="$(cat dist/android-signing.txt)"
+          if [ "$signing" = "temporary" ]; then
+            android_note="This APK is signed with a temporary key (no permanent signing key is configured yet). If you installed an earlier preview, uninstall it before installing this one."
+          else
+            android_note="Signed with the Melyqra Pay release key; installs over earlier versions."
+          fi
+          cat > notes.md <<EOF
+          Melyqra Pay apps, version ${VERSION}. They open your live Melyqra Pay workspace at https://melyqra.melyqratech.site. Nothing about payments is stored on the device.
+
+          **Android:** download **MelyqraPay-android.apk** on your phone and open it. Android will ask you to allow installs from your browser the first time. ${android_note}
+          **Windows 10/11:** download **MelyqraPay-Setup.exe** and run it (or use the .msi for managed installs). If SmartScreen shows "Windows protected your PC", choose More info → Run anyway; that warning goes away once a code-signing certificate is added.
+          **iPhone/iPad:** open https://melyqra.melyqratech.site in Safari → Share → Add to Home Screen. A native App Store build needs an Apple Developer account.
+
+          MelyqraPay-android.aab is the bundle for Google Play uploads.
+          EOF
+          sed -i 's/^          //' notes.md
+          gh release create "app-v${VERSION}" \
+            dist/MelyqraPay-android.apk dist/MelyqraPay-android.aab dist/MelyqraPay-Setup.exe dist/MelyqraPay.msi \
+            --target "${{ github.sha }}" --title "Melyqra Pay apps ${VERSION}" --notes-file notes.md --latest
