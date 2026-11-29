@@ -9,7 +9,7 @@ const sitemap = readFileSync(new URL('../dist/sitemap.xml', import.meta.url), 'u
 test('public landing page has one canonical URL and useful search metadata', () => {
   assert.match(html, /<title>Melyqra Pay \| M-Pesa Payment Gateway for Kenya<\/title>/)
   assert.match(html, /<meta name="description" content="Melyqra Pay helps Kenyan businesses/)
-  assert.match(html, /<link rel="canonical" href="https:\/\/melyqra\.melyqratech\.site\/">/)
+  assert.match(html, /<link rel="canonical" href="https:\/\/melyqra\.melyqratech\.site\/"\s*\/>/)
   assert.match(html, /<meta name="robots" content="index, follow"/)
 })
 
