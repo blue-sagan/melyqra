@@ -54,3 +54,15 @@ test('migration keeps payment records, never strands a team, and is service-role
   assert.match(sql, /alter table public\.analytics_events enable row level security/)
   assert.match(sql, /alter table public\.client_errors enable row level security/)
 })
+
+test('every withAuth Edge Function passes the service client to the wrapper (ctx.db)', async () => {
+  const { readdirSync, existsSync } = await import('node:fs')
+  const dir = new URL('../supabase/functions/', import.meta.url)
+  for (const name of readdirSync(dir)) {
+    const file = new URL(`${name}/index.ts`, dir)
+    if (!existsSync(file)) continue
+    const source = readFileSync(file, 'utf8')
+    if (!/\bwithAuth\(/.test(source)) continue
+    assert.match(source, /Deno\.serve\(\(request: Request\) => authedRoute\(request, \{ db \}\)\)/, name)
+  }
+})

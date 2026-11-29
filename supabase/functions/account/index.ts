@@ -48,4 +48,5 @@ async function handle(request: Request, ctx: { context: { userId: string; email:
   return jsonResponse(result.status, result.body, origin, allowedOrigins)
 }
 
-Deno.serve(withAuth(handle, { allowNoMembership: true }))
+const authedRoute = withAuth(handle, { allowNoMembership: true })
+Deno.serve((request: Request) => authedRoute(request, { db }))
