@@ -21,14 +21,6 @@ function toHex(bytes: Uint8Array): string {
   return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-async function auditLog(merchantId: string, actor: string, action: string, detail: Record<string, unknown> = {}) {
-  try {
-    await db.rpc('append_audit_log', { p_merchant_id: merchantId, p_actor: actor, p_action: action, p_detail: detail })
-  } catch {
-    // Audit is best-effort on the request path; failures surface in monitoring.
-  }
-}
-
 async function checkWebhookUrl(url: string): Promise<void> {
   validateWebhookUrl(url)
   const hostname = new URL(url).hostname
@@ -66,7 +58,7 @@ async function handle(request: Request, ctx: { context: { userId: string; email:
     // The RPC validates the envelope shape only; the envelope is immediately
     // re-bound to the real merchant id once the RPC returns it.
     const temporaryEnvelope = await encryptWebhookSecret(signingSecret, `onboarding:${context.userId}`, webhookKeyring)
-    const { data: created, error: createError } = await db.rpc('create_merchant_for_user', {
+    const { data: created, error: createError } = await db.rpc('create_merchant_for_user_audited', {
       p_user_id: context.userId,
       p_name: body.name.trim(),
       p_signing_secret_encrypted: temporaryEnvelope,
@@ -80,13 +72,12 @@ async function handle(request: Request, ctx: { context: { userId: string; email:
     const merchantId = (created as { merchant_id: string }).merchant_id
     try {
       const boundEnvelope = await encryptWebhookSecret(signingSecret, merchantId, webhookKeyring)
-      const { error: rebindError } = await db.from('merchants').update({ signing_secret_encrypted: boundEnvelope }).eq('id', merchantId)
+      const { error: rebindError } = await db.rpc('rebind_merchant_secret_audited', { p_merchant_id: merchantId, p_signing_secret_encrypted: boundEnvelope, p_actor_user_id: context.userId })
       if (rebindError) throw rebindError
     } catch {
       await db.rpc('abort_merchant_onboarding', { p_merchant_id: merchantId, p_user_id: context.userId }).then(() => undefined, () => undefined)
       return jsonResponse(503, { error: 'merchant_creation_failed' }, origin, allowedOrigins)
     }
-    await auditLog(merchantId, context.userId, 'merchant.created', { name: body.name.trim() })
     return jsonResponse(201, { merchant_id: merchantId, role: 'owner' }, origin, allowedOrigins)
   }
 
@@ -124,18 +115,17 @@ async function handle(request: Request, ctx: { context: { userId: string; email:
 
     const destinationId = `dst_${toHex(crypto.getRandomValues(new Uint8Array(12)))}`
     const envelope = await encryptDestinationPasskey(body.passkey, destinationId, destinationKeyring)
-    const { error } = await db.from('destinations').insert({
-      id: destinationId,
-      merchant_id: context.merchantId,
-      type: body.type,
-      shortcode: body.shortcode,
-      account_reference: accountReference,
-      passkey_encrypted: envelope,
-      status: 'active',
+    const { error } = await db.rpc('create_destination_audited', {
+      p_merchant_id: context.merchantId,
+      p_destination_id: destinationId,
+      p_type: body.type,
+      p_shortcode: body.shortcode,
+      p_account_reference: accountReference,
+      p_passkey_encrypted: envelope,
+      p_actor_user_id: context.userId,
     })
     if (error?.code === '23505') return jsonResponse(409, { error: 'destination_exists' }, origin, allowedOrigins)
     if (error) return jsonResponse(503, { error: 'destination_creation_failed' }, origin, allowedOrigins)
-    await auditLog(context.merchantId, context.userId, 'destination.created', { destination_id: destinationId, type: body.type })
     return jsonResponse(201, { id: destinationId }, origin, allowedOrigins)
   }
 
