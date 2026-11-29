@@ -189,4 +189,24 @@ test('pay maps session outcomes and switches', async () => {
 })
 
 // ---------------------------------------------------------------------------
-test('only /checkout/* is framable; everything else stays frame-ancestors *
+test('only /checkout/* is framable; everything else stays frame-ancestors none', () => {
+  const headers = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8')
+  const all = headers.indexOf('\n/*\n')
+  const checkout = headers.indexOf('\n/checkout/*\n')
+  assert.ok(all !== -1 && checkout > all, '/checkout/* must come after /* so detaches apply')
+  const block = headers.slice(checkout, headers.indexOf('\n\n', checkout + 1))
+  assert.match(block, /! X-Frame-Options/)
+  assert.match(block, /! Content-Security-Policy/)
+  assert.match(block, /frame-ancestors 'self' https:/)
+  const globalBlock = headers.slice(all, headers.indexOf('\n\n', all + 1))
+  assert.match(globalBlock, /frame-ancestors 'none'/)
+  assert.match(globalBlock, /X-Frame-Options: DENY/)
+})
+
+test('embed script only trusts the checkout origin, iframe and session', () => {
+  const source = readFileSync(new URL('../public/embed.js', import.meta.url), 'utf8')
+  assert.match(source, /event\.origin !== CHECKOUT_ORIGIN/)
+  assert.match(source, /event\.source !== iframe\.contentWindow/)
+  assert.match(source, /data\.session_id !== sessionId/)
+  assert.doesNotMatch(source, /mly_(test|live)_/)
+})
