@@ -14,7 +14,7 @@ All fifteen Edge Functions are deployed to the production ref from verifiable bu
 
 ## Hosting status
 
-The portal deploys from GitHub `main` to Cloudflare Workers. Production domain: **https://melyqra.melyqratech.site** (custom domain on the `melyqra` Worker; https://melyqra.melyqrapay.workers.dev keeps working, and the legacy Netlify site, https://melyqra-merchant-portal.netlify.app, still builds too). It needs the `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` build variables; without them the landing page works but sign-in shows "Merchant access is being prepared". It cannot accept or process payments yet. See [`docs/deployment.md`](docs/deployment.md) for the full go-live runbook.
+The portal deploys from GitHub `main` to Cloudflare Workers. Production domain: **https://melyqra.melyqratech.site** (custom domain on the `melyqra` Worker; https://melyqra.melyqrapay.workers.dev keeps working). It needs the `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` build variables; without them the landing page works but sign-in shows "Merchant access is being prepared". It cannot accept or process payments yet. See [`docs/deployment.md`](docs/deployment.md) for the full go-live runbook.
 
 ## Brand and PWA
 
