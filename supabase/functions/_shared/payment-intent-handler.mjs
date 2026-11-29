@@ -13,7 +13,14 @@ export class IdempotencyConflictError extends Error {
 // customers when the worker is later enabled.
 export function paymentIntentsAvailable(env) {
   const get = (k) => (typeof env?.get === 'function' ? env.get(k) : env?.[k])
-  return get('PAYMENT_INTENTS_ENABLED') === 'true' && get('DARAJA_STK_WORKER_ENABLED') === 'true'
+  const environment = get('DARAJA_ENVIRONMENT') ?? 'sandbox'
+  const sandboxDefault = environment === 'sandbox'
+  const intents = get('PAYMENT_INTENTS_ENABLED')
+  const worker = get('DARAJA_STK_WORKER_ENABLED')
+  // Sandbox is usable out of the box; explicit false always disables it.
+  // Production remains opt-in and also requires the independent live switch.
+  return (intents === 'true' || (intents == null && sandboxDefault))
+    && (worker === 'true' || (worker == null && sandboxDefault))
 }
 
 // create_payment_intent raises SQLSTATE 23505 with this exact message when an
