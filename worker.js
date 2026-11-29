@@ -70,9 +70,17 @@ export default {
     html = html.replace(/<meta\s+property=["']og:description["'][^>]*>/i, '<meta property="og:description" content="STK Push collections, Daraja-verified payment status and signed webhooks for Kenyan businesses. Explore the sandbox preview." />');
     html = html.replace(/<meta\s+name=["']twitter:title["'][^>]*>/i, '<meta name="twitter:title" content="Melyqra Pay | M-Pesa payments for Kenyan businesses" />');
     html = html.replace(/<meta\s+name=["']twitter:description["'][^>]*>/i, '<meta name="twitter:description" content="STK Push collections, Daraja-verified payment status and signed webhooks for Kenyan businesses. Explore the sandbox preview." />');
-    if (!html.includes('class="seo-fallback"')) html = html.replace(/<div id=["']root["']>\s*<\/div>/i, '<div id="root">' + FALLBACK + '</div>');
+    if (html.includes('class="seo-fallback"')) {
+      html = html.replace(/<main class="seo-fallback"[\s\S]*?<\/main>/i, FALLBACK);
+    } else {
+      html = html.replace(/<div id=["']root["']>\s*<\/div>/i, '<div id="root">' + FALLBACK + '</div>');
+    }
     if (!html.includes('.seo-fallback{')) html = html.replace("</head>", FALLBACK_CSS + "</head>");
-    if (!html.includes('"@type": "FAQPage"')) html = html.replace("</head>", STRUCTURED_DATA + "</head>");
+    if (html.includes('<script type="application/ld+json">')) {
+      html = html.replace(/<script type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/i, STRUCTURED_DATA);
+    } else {
+      html = html.replace("</head>", STRUCTURED_DATA + "</head>");
+    }
     return htmlResponse(response, html, request.method);
   }
 };
