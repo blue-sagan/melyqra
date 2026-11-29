@@ -137,7 +137,24 @@ export function createDarajaAdapter(config, { fetchImpl = fetch, now = () => new
     } catch {
       throw new DarajaCallError('DARAJA_AUTH_TRANSPORT_ERROR', { retryable: true })
     }
-    if (!response.ok) throw new DarajaCallError(`DARAJA_AUTH_HTTP_${response.status}`, { retryable: response.status === 429 || response.status >= 500 })
+    if (!response.ok) {
+      // Classify only a small allowlist of provider error labels. Never persist
+      // the raw OAuth body, request IDs, tokens, or credential-related text.
+      let providerError = ''
+      try {
+        const data = await response.clone().json()
+        providerError = [data?.error, data?.errorCode, data?.error_description, data?.errorMessage]
+          .filter((value) => typeof value === 'string')
+          .join(' ')
+          .toLowerCase()
+      } catch { /* status-only fallback */ }
+      let code = `DARAJA_AUTH_HTTP_${response.status}`
+      if (/invalid.?client|client.?not.?found|invalid.?credential/.test(providerError)) code = 'DARAJA_AUTH_INVALID_CLIENT'
+      else if (/unauthorized.?client/.test(providerError)) code = 'DARAJA_AUTH_UNAUTHORIZED_CLIENT'
+      else if (/invalid.?request|unsupported.?grant/.test(providerError)) code = 'DARAJA_AUTH_INVALID_REQUEST'
+      else if (/access.?denied/.test(providerError)) code = 'DARAJA_AUTH_ACCESS_DENIED'
+      throw new DarajaCallError(code, { retryable: response.status === 429 || response.status >= 500 })
+    }
     let data
     try { data = await response.json() } catch { throw new DarajaCallError('DARAJA_AUTH_INVALID_RESPONSE') }
     if (typeof data.access_token !== 'string' || data.access_token.length < 16) throw new DarajaCallError('DARAJA_AUTH_INVALID_RESPONSE')

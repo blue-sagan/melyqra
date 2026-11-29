@@ -350,3 +350,17 @@ test('trims copied Daraja credentials before Basic authentication and reports sa
   )
   assert.equal(authorization, `Basic ${btoa('sandbox-consumer-key:sandbox-consumer-secret')}`)
 })
+
+test('classifies Daraja OAuth invalid-client errors without retaining provider response text', async () => {
+  const config = darajaConfig()
+  const destination = { id: 'dest-1', type: 'paybill', shortcode: '123456', passkey_encrypted: await encryptDestinationPasskey('sandbox-passkey-value', 'dest-1', config.destinationKeyring) }
+  const adapter = createDarajaAdapter(config, {
+    async fetchImpl() {
+      return Response.json({ error: 'invalid_client', error_description: 'Client authentication failed for supplied credentials' }, { status: 400 })
+    },
+  })
+  await assert.rejects(
+    () => adapter.initiateStkPush({ destination, payment: { amount: 1, phone: '0712345678', account_reference: 'TEST' } }),
+    (error) => error instanceof DarajaCallError && error.code === 'DARAJA_AUTH_INVALID_CLIENT' && !error.message.includes('supplied credentials'),
+  )
+})
