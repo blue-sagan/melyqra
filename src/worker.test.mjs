@@ -27,7 +27,7 @@ test('IndexNow verification file serves only the exact key', async () => {
   const key = 'b050eaf5099644ee98df14fa194bca04'
   const response = await worker.fetch(new Request('https://melyqra.melyqratech.site/' + key + '.txt'), env)
   assert.equal(response.status, 200)
-  assert.match(response.headers.get('Content-Type') ?? '', /text\\/plain/)
+  assert.ok((response.headers.get('Content-Type') ?? '').includes('text/plain'))
   assert.equal(await response.text(), key)
 })
 
