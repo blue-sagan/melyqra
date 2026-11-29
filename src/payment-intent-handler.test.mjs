@@ -329,7 +329,7 @@ test('allowed requests pass the default limit when the key has none', async () =
 })
 
 test('trims copied Daraja credentials before Basic authentication and reports safe HTTP status', async () => {
-  const config = darajaConfig({ consumerKey: '  sandbox-consumer-key\\n', consumerSecret: '\\nsandbox-consumer-secret  ' })
+  const config = darajaConfig({ consumerKey: '  sandbox-consumer-key\n', consumerSecret: '\nsandbox-consumer-secret  ' })
   const destination = { id: 'dest-1', type: 'paybill', shortcode: '123456', passkey_encrypted: await encryptDestinationPasskey('sandbox-passkey-value', 'dest-1', config.destinationKeyring) }
   let authorization
   const adapter = createDarajaAdapter(config, {
