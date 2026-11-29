@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createPaymentIntentHandler, IdempotencyConflictError, mapIntentRpcError, rateLimitForKey, retryAfterSeconds } from '../supabase/functions/_shared/payment-intent-handler.mjs'
+import { createPaymentIntentHandler, IdempotencyConflictError, mapIntentRpcError, paymentIntentsAvailable, rateLimitForKey, retryAfterSeconds } from '../supabase/functions/_shared/payment-intent-handler.mjs'
 import { generateMerchantApiKey, sha256Bytes } from '../supabase/functions/_shared/payment-core.mjs'
 import { DarajaCallError, createDarajaAdapter, decryptDestinationPasskey, darajaTimestamp, encryptDestinationPasskey } from '../supabase/functions/_shared/daraja-adapter.mjs'
 import { createDarajaDispatchHandler } from '../supabase/functions/_shared/daraja-dispatch-handler.mjs'
@@ -82,9 +82,15 @@ test('rejects invalid origins, methods, payloads and idempotency keys', async ()
   assert.equal(calls.writes.length, 0)
 })
 
-test('fails closed until the intent and Daraja worker flags are enabled', async () => {
-  const { handler } = makeHandler({ enabled: false })
-  assert.equal((await handler(makeRequest())).status, 503)
+test('sandbox defaults enable payment intake while explicit off switches and production remain closed', async () => {
+  assert.equal(paymentIntentsAvailable({}), true)
+  assert.equal(paymentIntentsAvailable({ DARAJA_ENVIRONMENT: 'sandbox' }), true)
+  assert.equal(paymentIntentsAvailable({ PAYMENT_INTENTS_ENABLED: 'false' }), false)
+  assert.equal(paymentIntentsAvailable({ DARAJA_STK_WORKER_ENABLED: 'false' }), false)
+  assert.equal(paymentIntentsAvailable({ DARAJA_ENVIRONMENT: 'production' }), false)
+  assert.equal(paymentIntentsAvailable({ DARAJA_ENVIRONMENT: 'production', PAYMENT_INTENTS_ENABLED: 'true', DARAJA_STK_WORKER_ENABLED: 'true' }), true)
+  const disabled = makeHandler({ enabled: false })
+  assert.equal((await disabled.handler(makeRequest())).status, 503)
   const workerDown = makeHandler({ workerEnabled: false })
   assert.equal((await workerDown.handler(makeRequest())).status, 503)
 })
