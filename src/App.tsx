@@ -3,6 +3,7 @@ import { useAuth } from './lib/auth'
 import { authConfigured, getAccessToken, supabase } from './lib/supabase'
 import { Link, navigate, safeNext, useLocation } from './lib/router'
 import { BrandLockup, BrandLogo } from './lib/brand'
+import { Icon, type IconName } from './lib/icons'
 import { LandingPage } from './pages/Landing'
 import { AuthCallbackPage, ForgotPasswordPage, ResetPasswordPage, SignInPage, SignUpPage } from './pages/AuthPages'
 import './pages/site.css'
@@ -55,7 +56,9 @@ interface PaymentRow {
 
 function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut: () => void }) {
   const getToken = useMemo<TokenGetter>(() => getAccessToken, [])
-  const [view, setView] = useState<View>('overview')
+  const [view, setViewState] = useState<View>('overview')
+  const [moreOpen, setMoreOpen] = useState(false)
+  const setView = useCallback((next: View) => { setViewState(next); setMoreOpen(false); window.scrollTo({ top: 0 }) }, [])
   const [payments, setPayments] = useState<PaymentRow[]>([])
   const [role, setRole] = useState<MerchantRole>('analyst')
   const [loading, setLoading] = useState(true)
@@ -92,16 +95,18 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
   const pending = payments.filter((payment) => ['created', 'pending'].includes(payment.status))
   const paidVolume = successful.reduce((sum, payment) => sum + payment.amount, 0)
 
-  const views: { id: View; label: string; icon: string; visible: boolean; count?: number }[] = [
-    { id: 'overview', label: 'Overview', icon: '◫', visible: true },
-    { id: 'transactions', label: 'Transactions', icon: '⇄', visible: true, count: payments.length },
-    { id: 'refunds', label: 'Refunds', icon: '↩', visible: can(role, 'refunds:request') || can(role, 'refunds:approve') || can(role, 'refunds:execute') },
-    { id: 'settlements', label: 'Settlements', icon: '▤', visible: can(role, 'settlements:read') },
-    { id: 'webhooks', label: 'Webhooks', icon: '⇅', visible: can(role, 'webhooks:manage') || can(role, 'payments:read') },
-    { id: 'api-keys', label: 'API keys', icon: '⚿', visible: can(role, 'api_keys:manage') || can(role, 'api_keys:manage_test') },
-    { id: 'settings', label: 'Settings', icon: '⚙', visible: true },
-    { id: 'team', label: 'Team', icon: '◇', visible: can(role, 'team:read') },
+  const views: { id: View; label: string; icon: IconName; visible: boolean; count?: number }[] = [
+    { id: 'overview', label: 'Overview', icon: 'overview', visible: true },
+    { id: 'transactions', label: 'Transactions', icon: 'transactions', visible: true, count: payments.length },
+    { id: 'refunds', label: 'Refunds', icon: 'refunds', visible: can(role, 'refunds:request') || can(role, 'refunds:approve') || can(role, 'refunds:execute') },
+    { id: 'settlements', label: 'Settlements', icon: 'settlements', visible: can(role, 'settlements:read') },
+    { id: 'webhooks', label: 'Webhooks', icon: 'webhooks', visible: can(role, 'webhooks:manage') || can(role, 'payments:read') },
+    { id: 'api-keys', label: 'API keys', icon: 'api-keys', visible: can(role, 'api_keys:manage') || can(role, 'api_keys:manage_test') },
+    { id: 'settings', label: 'Settings', icon: 'settings', visible: true },
+    { id: 'team', label: 'Team', icon: 'team', visible: can(role, 'team:read') },
   ]
+
+  const visibleViews = views.filter((item) => item.visible)
 
   return <div className="app-shell">
     <aside className="sidebar">
@@ -109,9 +114,9 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
       <div className="workspace-label">WORKSPACE</div>
       <div className="merchant-switch"><span className="merchant-avatar">{role.slice(0, 1).toUpperCase()}</span><span><b>{role} workspace</b><small>Server-verified membership</small></span></div>
       <div className="nav-label">PAYMENTS</div>
-      {views.filter((item) => item.visible).map((item) =>
+      {visibleViews.map((item) =>
         <button key={item.id} className={`nav-item ${view === item.id ? 'active' : ''}`} onClick={() => setView(item.id)}>
-          <span className="nav-icon">{item.icon}</span> {item.label}{item.count !== undefined && <span className="nav-count">{item.count}</span>}
+          <span className="nav-icon"><Icon name={item.icon} /></span> {item.label}{item.count !== undefined && <span className="nav-count">{item.count}</span>}
         </button>)}
       <div className="nav-label spaced">ACCOUNT</div>
       <div className="sidebar-note"><span className="secure-dot" /> Secure connection<br /><small>Supabase Auth session · verified membership</small></div>
@@ -129,10 +134,10 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
 
         {!needsOnboarding && view === 'overview' && <>
           <section className="metrics-grid" aria-label="Payment metrics">
-            <Metric title="PAYMENT VOLUME" value={loading ? '—' : money(paidVolume)} change="Successful total in loaded records" icon="↗" tone="gold" />
-            <Metric title="SUCCESSFUL PAYMENTS" value={loading ? '—' : successful.length.toLocaleString('en-KE')} change="In the latest 200 visible records" icon="✓" tone="green" />
-            <Metric title="PENDING PAYMENTS" value={loading ? '—' : pending.length.toLocaleString('en-KE')} change="In the latest 200 visible records" icon="◷" tone="amber" />
-            <Metric title="FAILED PAYMENTS" value={loading ? '—' : failed.length.toLocaleString('en-KE')} change="In the latest 200 visible records" icon="×" tone="red" />
+            <Metric title="PAYMENT VOLUME" value={loading ? '—' : money(paidVolume)} change="Successful total in loaded records" icon="trend" tone="gold" />
+            <Metric title="SUCCESSFUL PAYMENTS" value={loading ? '—' : successful.length.toLocaleString('en-KE')} change="In the latest 200 visible records" icon="check" tone="green" />
+            <Metric title="PENDING PAYMENTS" value={loading ? '—' : pending.length.toLocaleString('en-KE')} change="In the latest 200 visible records" icon="clock" tone="amber" />
+            <Metric title="FAILED PAYMENTS" value={loading ? '—' : failed.length.toLocaleString('en-KE')} change="In the latest 200 visible records" icon="x" tone="red" />
           </section>
           <section className="panel transaction-panel"><div className="panel-heading"><div><h2>Recent transactions</h2><p>Latest payment activity from your account</p></div><button className="text-action" onClick={() => setView('transactions')}>View records <span>→</span></button></div><TransactionTable payments={payments.slice(0, 6)} loading={loading} /></section>
           <section className="trust-row"><span className="lock" aria-hidden="true">◈</span><span>Payments verified with Safaricom before settlement</span><span className="trust-divider" aria-hidden="true">·</span><span>Roles enforced on the server</span>{!loading && !error && <span className="trust-status"><i /> Connected to Melyqra Pay</span>}</section>
@@ -147,6 +152,8 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
         <footer className="page-footer"><span>© {new Date().getFullYear()} Melyqra Pay</span><span>Independent payment infrastructure for Kenya</span></footer>
       </div>
     </main>
+
+    <MobileTabBar views={visibleViews} view={view} onSelect={setView} moreOpen={moreOpen} onToggleMore={() => setMoreOpen((open) => !open)} email={email} onSignOut={onSignOut} />
   </div>
 }
 
@@ -328,7 +335,7 @@ function ApiKeysView({ getToken, role }: { getToken: TokenGetter; role: Merchant
   return <section className="panel">
     <div className="panel-heading"><div><h2>API keys</h2><p>Hash-only storage — a key is shown once, at creation</p></div><button className="text-action" onClick={() => void load()}>Refresh <span>↻</span></button></div>
     {error && <div className="notice error-notice" role="alert"><span>!</span><div><small>{error}</small></div></div>}
-    {created && <div className="notice info-notice" role="status"><span>⚿</span><div><b>Copy your key now — it will not be shown again</b><small><code className="key-reveal">{created.key}</code></small></div><button className="retry-button" onClick={() => setCreated(null)}>Done</button></div>}
+    {created && <div className="notice info-notice" role="status"><span><Icon name="api-keys" size={16} /></span><div><b>Copy your key now — it will not be shown again</b><small><code className="key-reveal">{created.key}</code></small></div><button className="retry-button" onClick={() => setCreated(null)}>Done</button></div>}
     {loading ? <div className="table-state">Loading keys…</div> : <div className="table-scroll"><table><thead><tr><th scope="col">NAME</th><th scope="col">PREFIX</th><th scope="col">ENV</th><th scope="col">SCOPES</th><th scope="col">LAST USED</th><th scope="col">STATUS</th><th scope="col" /></tr></thead><tbody>
       {keys.map((key) => <tr key={key.id}>
         <td>{key.name}</td>
@@ -558,7 +565,7 @@ function WebhooksView({ getToken, role }: { getToken: TokenGetter; role: Merchan
   return <section className="panel">
     <div className="panel-heading"><div><h2>Webhooks</h2><p>Signed HMAC-SHA256 deliveries with automatic retries and backoff</p></div><button className="text-action" onClick={() => void load()}>Refresh <span>↻</span></button></div>
     {error && <div className="notice error-notice" role="alert"><span>!</span><div><small>{error}</small></div></div>}
-    {rotated && <div className="notice info-notice" role="status"><span>⚿</span><div><b>Copy your new signing secret now — it will not be shown again</b><small><code className="key-reveal">{rotated}</code></small></div><button className="retry-button" onClick={() => setRotated('')}>Done</button></div>}
+    {rotated && <div className="notice info-notice" role="status"><span><Icon name="api-keys" size={16} /></span><div><b>Copy your new signing secret now — it will not be shown again</b><small><code className="key-reveal">{rotated}</code></small></div><button className="retry-button" onClick={() => setRotated('')}>Done</button></div>}
     {manageable && <form className="inline-form" onSubmit={(event) => void saveUrl(event)}>
       <h3>Delivery URL</h3>
       <div className="form-row">
@@ -663,14 +670,43 @@ function SettingsView({ getToken, role }: { getToken: TokenGetter; role: Merchan
   </>
 }
 
-function Metric({ title, value, change, icon, tone }: { title: string; value: string; change: string; icon: string; tone: string }) {
-  return <article className="metric-card"><div className="metric-top"><span>{title}</span><span className={`metric-icon ${tone}`}>{icon}</span></div><div className="metric-value">{value}</div><div className="metric-foot"><span className={`metric-symbol ${tone}`}>●</span>{change}</div></article>
+function Metric({ title, value, change, icon, tone }: { title: string; value: string; change: string; icon: IconName; tone: string }) {
+  return <article className="metric-card"><div className="metric-top"><span>{title}</span><span className={`metric-icon ${tone}`}><Icon name={icon} size={16} /></span></div><div className="metric-value">{value}</div><div className="metric-foot">{change}</div></article>
+}
+
+/** Phone navigation: four primary destinations plus a "More" sheet. Hidden above 700px. */
+function MobileTabBar({ views, view, onSelect, moreOpen, onToggleMore, email, onSignOut }: {
+  views: { id: View; label: string; icon: IconName }[]; view: View; onSelect: (view: View) => void
+  moreOpen: boolean; onToggleMore: () => void; email: string; onSignOut: () => void
+}) {
+  const primaryOrder: View[] = ['overview', 'transactions', 'refunds', 'settlements']
+  const primary = primaryOrder.map((id) => views.find((item) => item.id === id)).filter((item): item is typeof views[number] => Boolean(item)).slice(0, 4)
+  const rest = views.filter((item) => !primary.includes(item))
+  const moreActive = rest.some((item) => item.id === view)
+  useEffect(() => {
+    if (!moreOpen) return
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onToggleMore() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [moreOpen, onToggleMore])
+  return <>
+    {moreOpen && <div className="mobile-sheet-backdrop" onClick={onToggleMore} />}
+    {moreOpen && <div className="mobile-sheet" role="dialog" aria-modal="true" aria-label="More">
+      <div className="mobile-sheet-head"><b>More</b><button type="button" className="mobile-sheet-close" onClick={onToggleMore} aria-label="Close"><Icon name="close" /></button></div>
+      {rest.map((item) => <button type="button" key={item.id} className={`mobile-sheet-item ${view === item.id ? 'active' : ''}`} onClick={() => onSelect(item.id)}><Icon name={item.icon} size={20} />{item.label}</button>)}
+      <div className="mobile-sheet-account"><span title={email}>{email}</span><button type="button" className="signout-button" onClick={onSignOut}>Sign out</button></div>
+    </div>}
+    <nav className="mobile-tabbar" aria-label="Dashboard">
+      {primary.map((item) => <button type="button" key={item.id} className={view === item.id ? 'active' : ''} aria-current={view === item.id ? 'page' : undefined} onClick={() => onSelect(item.id)}><Icon name={item.icon} size={22} /><span>{item.label}</span></button>)}
+      {rest.length > 0 && <button type="button" className={moreActive || moreOpen ? 'active' : ''} aria-expanded={moreOpen} onClick={onToggleMore}><Icon name="more" size={22} /><span>More</span></button>}
+    </nav>
+  </>
 }
 
 function TransactionTable({ payments, loading, onSelect }: { payments: PaymentRow[]; loading: boolean; onSelect?: (id: string) => void }) {
   if (loading) return <div className="table-state">Loading records from Melyqra…</div>
   if (payments.length === 0) return <div className="table-state">No transactions to display.</div>
-  return <div className="table-scroll"><table><thead><tr><th scope="col">PAYMENT</th><th scope="col">REFERENCE</th><th scope="col">DATE</th><th scope="col">AMOUNT</th><th scope="col">STATUS</th></tr></thead><tbody>{payments.map((payment) => <tr key={payment.id} className={onSelect ? 'row-link' : ''} onClick={onSelect ? () => onSelect(payment.id) : undefined}><td><span className="payment-symbol" aria-hidden="true">M</span><span className="payment-id">{payment.id}</span></td><td>{payment.merchant_reference || '—'}</td><td>{formatDate(payment.created_at)}</td><td className="amount">{money(payment.amount, payment.currency)}</td><td><span className={`status-pill ${payment.status}`}><i aria-hidden="true" />{payment.status}</span></td></tr>)}</tbody></table></div>
+  return <div className="table-scroll"><table className="payments-table"><thead><tr><th scope="col">PAYMENT</th><th scope="col">REFERENCE</th><th scope="col">DATE</th><th scope="col">AMOUNT</th><th scope="col">STATUS</th></tr></thead><tbody>{payments.map((payment) => <tr key={payment.id} className={onSelect ? 'row-link' : ''} onClick={onSelect ? () => onSelect(payment.id) : undefined}><td className="cell-id" data-label="Payment"><span className="payment-symbol" aria-hidden="true">M</span><span className="payment-id">{payment.id}</span></td><td className="cell-ref" data-label="Reference">{payment.merchant_reference || '—'}</td><td className="cell-date" data-label="Date">{formatDate(payment.created_at)}</td><td className="amount cell-amount" data-label="Amount">{money(payment.amount, payment.currency)}</td><td className="cell-status" data-label="Status"><span className={`status-pill ${payment.status}`}><i aria-hidden="true" />{payment.status}</span></td></tr>)}</tbody></table></div>
 }
 
 function InitialSetup() {
