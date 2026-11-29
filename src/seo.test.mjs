@@ -14,12 +14,14 @@ test('public landing page has one canonical URL and useful search metadata', () 
 })
 
 test('static landing content explains the Daraja payment lifecycle and current sandbox limit', () => {
-  const fallback = html.match(/<main class="seo-fallback"[\\s\\S]*?<\\/main>/)?.[0] ?? ''
-  const visible = fallback.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, ' ').split(/\\s+/).filter(Boolean)
+  const start = html.indexOf('<main class="seo-fallback"')
+  const end = html.indexOf('</main>', start)
+  const fallback = html.slice(start, end + 7)
+  const visible = fallback.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, ' ').trim().split(/\s+/).filter(Boolean)
   assert.ok(visible.length >= 350, 'initial HTML has substantial crawlable product content')
-  assert.match(fallback, /callback is checked against the payment request/)
-  assert.match(fallback, /live collections are not enabled/)
-  assert.match(fallback, /melyqratech\\.site\\/mpesa-integration-kenya/)
+  assert.ok(fallback.includes('callback is checked against the payment request'))
+  assert.ok(fallback.includes('live collections are not enabled'))
+  assert.ok(fallback.includes('https://melyqratech.site/mpesa-integration-kenya'))
 })
 
 test('initial HTML contains crawlable product content and accurate preview status', () => {
