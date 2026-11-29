@@ -3,6 +3,9 @@ import { Link } from '../lib/router'
 import { useAuth } from '../lib/auth'
 import { BrandLockup } from '../lib/brand'
 import { Icon } from '../lib/icons'
+import { usePageMeta } from '../lib/page-meta'
+import { track } from '../lib/telemetry'
+import { SiteFooter } from './InfoPages'
 
 // Installers are attached to GitHub Releases by .github/workflows/apps.yml with
 // stable file names, so /latest/download/<name> always serves the newest build.
@@ -54,6 +57,7 @@ export function LandingPage() {
   const [open, setOpen] = useState<number | null>(0)
   const [platform] = useState(detectPlatform)
   const [showApps] = useState(() => !inNativeApp())
+  usePageMeta({ title: 'Melyqra Pay | M-Pesa Payment Gateway for Kenya', path: '/', description: 'Melyqra Pay helps Kenyan businesses integrate M-Pesa STK Push, Daraja payment verification and signed webhooks in one merchant workspace.' })
 
   return <div className="landing">
     <header className="landing-nav">
@@ -136,14 +140,14 @@ export function LandingPage() {
           <span className="app-icon"><Icon name="phone" size={24} /></span>
           <h3>Android</h3>
           <p>For Android 7 and newer. Download the app on your phone and open it. The first time, Android asks you to allow installs from your browser.</p>
-          <a className="app-download" href={downloads.android} rel="noopener"><Icon name="download" size={20} /> Download for Android</a>
+          <a className="app-download" href={downloads.android} rel="noopener" onClick={() => track('app_download')}><Icon name="download" size={20} /> Download for Android</a>
           <small>APK file · Google Play listing coming later</small>
         </article>
         <article className={`app-card ${platform === 'windows' ? 'is-current' : ''}`}>
           <span className="app-icon"><Icon name="desktop" size={24} /></span>
           <h3>Windows</h3>
           <p>For Windows 10 and 11. Run the installer; it adds Melyqra Pay to your Start menu. If SmartScreen appears, choose More info, then Run anyway.</p>
-          <a className="app-download" href={downloads.windows} rel="noopener"><Icon name="download" size={20} /> Download for Windows</a>
+          <a className="app-download" href={downloads.windows} rel="noopener" onClick={() => track('app_download')}><Icon name="download" size={20} /> Download for Windows</a>
           <small>Installer (.exe) · <a href={`${RELEASES}/latest`} rel="noopener">other formats</a></small>
         </article>
         <article className={`app-card ${platform === 'ios' ? 'is-current' : ''}`}>
@@ -173,13 +177,6 @@ export function LandingPage() {
       {session ? <Link to="/app" className="cta-primary">Open your dashboard</Link> : <Link to="/sign-up" className="cta-primary">Create merchant account</Link>}
     </section>
 
-    <footer className="landing-footer">
-      <div className="landing-footer-about">
-        <span className="landing-wordmark small"><BrandLockup tone="onLight" size="sm" /></span>
-        <p>Accept M-Pesa payments with STK Push, verified payment status, signed webhooks, refunds and settlements: one secure dashboard for Kenyan businesses. Available on Android, Windows and iPhone.</p>
-      </div>
-      <span>© {new Date().getFullYear()} Melyqra Pay · Nairobi, Kenya</span>
-      <span>M-Pesa is a trademark of Safaricom PLC. Melyqra Pay is not affiliated with Safaricom.</span>
-    </footer>
+    <SiteFooter />
   </div>
 }

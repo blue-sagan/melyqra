@@ -12,6 +12,10 @@ The M-Pesa engine's database layer is applied and validated end-to-end on the pr
 
 All fifteen Edge Functions are deployed to the production ref from verifiable bundles (each exposes `/__build` with an AST hash that matches `scripts/bundle-functions.mjs` output), and the pg_cron/pg_net worker schedules are installed but switched off. Still pending: Daraja sandbox credentials and the first real sandbox STK push. All payment feature flags remain off and no real payments are initiated.
 
+## Launch checklist
+
+Privacy policy (`/privacy`), terms (`/terms`), support (`/support`), account deletion, first-party analytics and error tracking, the 404 page and the remaining owner steps are tracked in [docs/launch-checklist.md](docs/launch-checklist.md).
+
 ## Hosting status
 
 The portal deploys from GitHub `main` to Cloudflare Workers. Production domain: **https://melyqra.melyqratech.site** (custom domain on the `melyqra` Worker; https://melyqra.melyqrapay.workers.dev keeps working). It needs the `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` build variables; without them the landing page works but sign-in shows "Merchant access is being prepared". It cannot accept or process payments yet. See [`docs/deployment.md`](docs/deployment.md) for the full go-live runbook.
@@ -58,6 +62,8 @@ All functions validate their own credentials (`verify_jwt = false` in `supabase/
 | `daraja-requery` | Worker secret | Requery worker for stale pending payments |
 | `webhook-delivery` | Worker secret | Signed webhook delivery worker |
 | `daraja-dispatch` | Worker secret | STK push job outbox worker |
+| `account` | Supabase Auth session | Self-service account deletion (typed email confirmation; keeps legally required payment records) |
+| `telemetry` | Own origins only + per-visitor rate limit | Cookie-free analytics and scrubbed browser error reports |
 | `health` | none | Liveness probe |
 
 Run `npm run check:edge` to type-check all fifteen entrypoints (JSR imports are remapped to a vendored shim for offline type-checking; see `supabase/functions/_vendor/`).

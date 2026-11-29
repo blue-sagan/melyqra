@@ -171,6 +171,15 @@ export interface ApiLogRow {
 
 export interface IntentResult { id: string; status: string; created_at: string; replayed: boolean }
 
+export interface AccountPreview {
+  email: string
+  /** none: no workspace · leave: only your access is removed · close: workspace closed, payment records kept · delete: workspace deleted · blocked: other members need a new owner first */
+  outcome: 'none' | 'leave' | 'close' | 'delete' | 'blocked'
+  workspace?: string
+  role?: string
+  other_members?: number
+}
+
 export const api = {
   payments: (getToken: () => Promise<string | null>) => call<PaymentsResponse>(getToken, 'payments'),
   payment: (getToken: () => Promise<string | null>, id: string) => call<PaymentDetail>(getToken, `payments/${id}`),
@@ -215,6 +224,9 @@ export const api = {
   deliveries: (getToken: () => Promise<string | null>) =>
     call<{ deliveries: DeliveryRow[]; summary: { pending: number; delivered: number; failed: number } }>(getToken, 'webhooks/deliveries'),
   apiLogs: (getToken: () => Promise<string | null>) => call<{ logs: ApiLogRow[] }>(getToken, 'api-keys/logs'),
+  accountPreview: (getToken: () => Promise<string | null>) => call<AccountPreview>(getToken, 'account'),
+  deleteAccount: (getToken: () => Promise<string | null>, confirm: string) =>
+    call<{ deleted: boolean; workspace: string }>(getToken, 'account', { method: 'DELETE', body: JSON.stringify({ confirm }) }),
   exportPaymentsCsv: async (getToken: () => Promise<string | null>, from: string, to: string) => {
     const token = await getToken()
     if (!token) throw new ApiError(401, 'not_signed_in')

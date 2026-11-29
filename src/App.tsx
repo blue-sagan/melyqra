@@ -6,10 +6,13 @@ import { BrandLockup, BrandLogo } from './lib/brand'
 import { Icon, type IconName } from './lib/icons'
 import { LandingPage } from './pages/Landing'
 import { AuthCallbackPage, ForgotPasswordPage, ResetPasswordPage, SignInPage, SignUpPage } from './pages/AuthPages'
+import { AccountDeletedPage, NotFoundPage, PrivacyPage, SupportPage, TermsPage } from './pages/InfoPages'
+import { track, trackPageView } from './lib/telemetry'
+import { usePageMeta } from './lib/page-meta'
 import './pages/site.css'
 import { can } from '../supabase/functions/_shared/merchant-permissions.mjs'
 import './App.css'
-import { api, ApiError } from './api'
+import { api, ApiError, type AccountPreview } from './api'
 
 // Kept in sync with supabase/functions/_shared/merchant-permissions.mjs;
 // the server always enforces the authoritative matrix.
@@ -55,6 +58,7 @@ interface PaymentRow {
 }
 
 function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut: () => void }) {
+  usePageMeta({ title: 'Dashboard', index: false })
   const getToken = useMemo<TokenGetter>(() => getAccessToken, [])
   const [view, setViewState] = useState<View>('overview')
   const [moreOpen, setMoreOpen] = useState(false)
@@ -130,7 +134,7 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
 
         {error && <div className="notice error-notice" role="alert"><span aria-hidden="true">!</span><div><b>Request failed</b><small>{error}</small></div><button className="retry-button" onClick={() => setRefreshId((current) => current + 1)}>Refresh</button></div>}
 
-        {needsOnboarding && <OnboardingScreen getToken={getToken} onDone={() => setRefreshId((current) => current + 1)} />}
+        {needsOnboarding && <><OnboardingScreen getToken={getToken} onDone={() => setRefreshId((current) => current + 1)} /><AccountPanel getToken={getToken} /></>}
 
         {!needsOnboarding && view === 'overview' && <>
           <section className="metrics-grid" aria-label="Payment metrics">
@@ -148,8 +152,8 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
         {view === 'refunds' && !needsOnboarding && <RefundsView getToken={getToken} role={role} payments={payments} />}
         {view === 'settlements' && !needsOnboarding && <SettlementsView getToken={getToken} role={role} />}
         {view === 'webhooks' && !needsOnboarding && <WebhooksView getToken={getToken} role={role} />}
-        {view === 'settings' && !needsOnboarding && <SettingsView getToken={getToken} role={role} />}
-        <footer className="page-footer"><span>© {new Date().getFullYear()} Melyqra Pay</span><span>Independent payment infrastructure for Kenya</span></footer>
+        {view === 'settings' && !needsOnboarding && <><SettingsView getToken={getToken} role={role} /><AccountPanel getToken={getToken} /></>}
+        <footer className="page-footer"><span>© {new Date().getFullYear()} Melyqra Pay</span><span className="page-footer-links"><Link to="/support">Support</Link><Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link></span></footer>
       </div>
     </main>
 
@@ -503,6 +507,7 @@ function OnboardingScreen({ getToken, onDone }: { getToken: TokenGetter; onDone:
     setError('')
     try {
       await api.createMerchant(getToken, { name: name.trim(), webhook_url: webhookUrl.trim() || undefined })
+      track('workspace_created')
       onDone()
     } catch (createError) {
       setError(errorMessage(createError))
@@ -717,8 +722,69 @@ function FullPageStatus({ title }: { title: string }) {
   return <div className="setup-screen"><div className="setup-card"><BrandLogo className="setup-logo" width={96} /><p className="eyebrow">MELYQRA PAY MERCHANT PORTAL</p><h1>{title}</h1></div></div>
 }
 
-function NotFound() {
-  return <div className="setup-screen"><div className="setup-card"><BrandLogo className="setup-logo" width={96} /><p className="eyebrow">404</p><h1>Page not found</h1><p>The page you were looking for does not exist.</p><div className="auth-actions"><Link to="/">Go to home</Link><Link to="/app">Open dashboard</Link></div></div></div>
+const DELETE_OUTCOME: Record<AccountPreview['outcome'], string> = {
+  none: 'Your login and sessions will be removed. You are not a member of any workspace.',
+  leave: 'Your login and your access to this workspace will be removed. The workspace and its other members are not affected.',
+  close: 'You are the only member of this workspace and it has payment history. The workspace will be closed: API keys revoked, Daraja passkeys and webhook secrets erased, and no new payments accepted. Payment records are kept for at least five years, as Kenyan tax law requires.',
+  delete: 'You are the only member of this workspace and it has no payments, so the workspace, its API keys and settings will be deleted completely.',
+  blocked: 'You are the only owner of a workspace that has other members. Make another member an owner, or remove them under Team, before deleting your account.',
+}
+
+function AccountPanel({ getToken }: { getToken: TokenGetter }) {
+  const { signOut } = useAuth()
+  const [open, setOpen] = useState(false)
+  const [preview, setPreview] = useState<AccountPreview | null>(null)
+  const [confirm, setConfirm] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function begin() {
+    setOpen(true)
+    setError('')
+    try { setPreview(await api.accountPreview(getToken)) } catch (loadError) { setError(errorMessage(loadError)) }
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault()
+    if (!preview) return
+    setBusy(true)
+    setError('')
+    try {
+      await api.deleteAccount(getToken, confirm)
+      track('account_deleted')
+      await signOut().catch(() => {})
+      navigate('/account-deleted', { replace: true })
+    } catch (deleteError) {
+      if (deleteError instanceof ApiError && deleteError.code === 'workspace_has_members') setError(DELETE_OUTCOME.blocked)
+      else if (deleteError instanceof ApiError && deleteError.code === 'confirmation_mismatch') setError('Type the email address of this account exactly to confirm.')
+      else setError(errorMessage(deleteError))
+      setBusy(false)
+    }
+  }
+
+  const matches = preview !== null && confirm.trim().toLowerCase() === preview.email.toLowerCase()
+  return <section className="panel danger-panel" aria-labelledby="delete-account-title">
+    <div className="panel-heading"><div><h2 id="delete-account-title">Delete account</h2><p>Permanently remove your Melyqra Pay login. This cannot be undone.</p></div></div>
+    {!open && <div className="danger-body"><button className="danger-action" onClick={() => void begin()}>Delete my account…</button></div>}
+    {open && <div className="danger-body">
+      {!preview && !error && <p>Checking what will be removed…</p>}
+      {preview && <>
+        {preview.workspace && <p><b>Workspace:</b> {preview.workspace} ({preview.role})</p>}
+        <p className={`danger-outcome ${preview.outcome === 'blocked' ? 'is-blocked' : ''}`}>{DELETE_OUTCOME[preview.outcome]}</p>
+        {preview.outcome !== 'blocked' && <form className="danger-form" onSubmit={(event) => void submit(event)}>
+          <label htmlFor="delete-confirm">To confirm, type your email address <b>{preview.email}</b></label>
+          <input id="delete-confirm" className="field-input" type="email" autoComplete="off" spellCheck={false} value={confirm} onChange={(event) => setConfirm(event.target.value)} />
+          <div className="danger-buttons">
+            <button type="submit" className="danger-action solid" disabled={!matches || busy}>{busy ? 'Deleting…' : 'Permanently delete account'}</button>
+            <button type="button" className="text-action" onClick={() => { setOpen(false); setConfirm(''); setError('') }}>Cancel</button>
+          </div>
+        </form>}
+        {preview.outcome === 'blocked' && <button type="button" className="text-action" onClick={() => setOpen(false)}>Close</button>}
+      </>}
+      {error && <div className="notice error-notice" role="alert"><span aria-hidden="true">!</span><div><small>{error}</small></div></div>}
+      <small>What is kept and why is explained in the <Link to="/privacy">privacy policy</Link>.</small>
+    </div>}
+  </section>
 }
 
 function Redirect({ to }: { to: string }) {
@@ -745,7 +811,15 @@ function GuestOnly({ children }: { children: ReactNode }) {
 
 export default function App() {
   const { path } = useLocation()
-  if (path === '/') return <LandingPage />
+  useEffect(() => { trackPageView(path) }, [path])
+  // Public pages work even when Supabase Auth is not configured.
+  switch (path) {
+    case '/': return <LandingPage />
+    case '/privacy': return <PrivacyPage />
+    case '/terms': return <TermsPage />
+    case '/support': case '/contact': return <SupportPage />
+    case '/account-deleted': return <AccountDeletedPage />
+  }
   if (!authConfigured || !supabase) return <InitialSetup />
   switch (path) {
     case '/sign-in': return <GuestOnly><SignInPage /></GuestOnly>
@@ -755,6 +829,6 @@ export default function App() {
     case '/auth/callback': return <AuthCallbackPage />
     default:
       if (path === '/app' || path.startsWith('/app/')) return <DashboardRoute />
-      return <NotFound />
+      return <NotFoundPage />
   }
 }
