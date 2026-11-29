@@ -1,8 +1,4 @@
 User-agent: *
 Allow: /
-Disallow: /app
-Disallow: /auth/
-Disallow: /reset-password
-Disallow: /checkout/
 
 Sitemap: https://melyqra.melyqratech.site/sitemap.xml
