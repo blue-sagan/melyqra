@@ -128,3 +128,5 @@ tr.row-link { cursor: pointer; }
   .payments-table .payment-id{display:inline-block;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
   .content{padding-inline:28px}
 }
+/* Safe areas on wide screens (tablets in landscape running the app). Phones are handled in the ≤860px block. */
+@media(min-width:861px){.sidebar{padding-top:calc(25px + env(safe-area-inset-top,0px))}.topbar{height:calc(66px + env(safe-area-inset-top,0px));padding-top:env(safe-area-inset-top,0px)}}

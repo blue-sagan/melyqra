@@ -1,0 +1,14 @@
+{
+  "name": "melyqra-pay-desktop",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Melyqra Pay for Windows: a Tauri shell around https://melyqra.melyqratech.site",
+  "scripts": {
+    "tauri": "tauri",
+    "build": "tauri build",
+    "icons": "tauri icon ../mobile/assets/icon-only.png"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0"
+  }
+}

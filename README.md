@@ -22,6 +22,10 @@ The portal deploys from GitHub `main` to Cloudflare Workers. Production domain: 
 - The portal is installable: `public/manifest.webmanifest` + `public/sw.js`. The service worker caches only fingerprinted static files and shows `offline.html` when offline. It never caches HTML, API calls, Supabase traffic or any non-GET request, so payment data and sessions never reach Cache Storage. `vite.config.ts` stamps `dist/sw.js` with a bundle hash on every build; `src/service-worker.test.mjs` pins the caching rules.
 - Auth emails are branded templates in `supabase/templates/`, sent through Resend SMTP (see `docs/deployment.md` §2).
 
+## Apps
+
+Android and iOS (Capacitor, `apps/mobile`) and Windows (Tauri, `apps/desktop`) shells around the live dashboard. GitHub Actions (`.github/workflows/apps.yml`) builds them and publishes the installers to GitHub Releases; the landing page's "Get the app" section links to the latest release. Signing setup and the security model are in [`docs/apps.md`](docs/apps.md).
+
 ## Run locally
 
 1. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_PUBLISHABLE_KEY` (Supabase → Project Settings → API Keys → Publishable key).
