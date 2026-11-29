@@ -28,6 +28,8 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Check SEO Worker syntax
+        run: node --check worker.js
       - name: Build the existing merchant application
         run: npm run build
       - name: Run existing application tests and SEO checks
