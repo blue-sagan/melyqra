@@ -9,11 +9,12 @@ const secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as R
 const backendSecretKey = secretKeys.default ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
 const workerSecret = Deno.env.get('DARAJA_DISPATCH_SECRET')
 const destinationKeyring = parseKeyring(Deno.env.get('DARAJA_DESTINATION_KEYRING'))
-const workerEnabled = Deno.env.get('DARAJA_STK_WORKER_ENABLED') === 'true'
+const environment = Deno.env.get('DARAJA_ENVIRONMENT') ?? 'sandbox'
+const workerFlag = Deno.env.get('DARAJA_STK_WORKER_ENABLED')
+const workerEnabled = workerFlag === 'true' || (workerFlag == null && environment === 'sandbox')
 if (!supabaseUrl || !backendSecretKey || !workerSecret) throw new Error('Missing backend configuration')
 
 const db = createClient(supabaseUrl, backendSecretKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } })
-const environment = Deno.env.get('DARAJA_ENVIRONMENT') ?? 'sandbox'
 const adapter = workerEnabled ? createDarajaAdapter({
   environment,
   productionEnabled: Deno.env.get('DARAJA_PRODUCTION_ENABLED') === 'true',

@@ -13,8 +13,9 @@ const db = createClient(supabaseUrl, backendSecretKey, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 })
 
-const enabled = Deno.env.get('DARAJA_CALLBACK_ENABLED') === 'true'
 const environment = Deno.env.get('DARAJA_ENVIRONMENT') ?? 'sandbox'
+const callbackFlag = Deno.env.get('DARAJA_CALLBACK_ENABLED')
+const enabled = callbackFlag === 'true' || (callbackFlag == null && environment === 'sandbox')
 // Built only when enabled, so the function boots (and answers 503 'disabled')
 // before Daraja credentials exist instead of crashing at startup.
 const adapter = enabled ? createDarajaAdapter({

@@ -1,6 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { createPaymentIntentHandler, mapIntentRpcError } from '../_shared/payment-intent-handler.mjs'
+import { createPaymentIntentHandler, mapIntentRpcError, paymentIntentsAvailable } from '../_shared/payment-intent-handler.mjs'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
 const secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>
@@ -13,8 +13,8 @@ const db = createClient(supabaseUrl, backendSecretKey, {
 const allowedOrigins = (Deno.env.get('API_ALLOWED_ORIGINS') ?? '').split(',').map((item) => item.trim()).filter(Boolean)
 
 const handler = createPaymentIntentHandler({
-  enabled: Deno.env.get('PAYMENT_INTENTS_ENABLED') === 'true',
-  workerEnabled: Deno.env.get('DARAJA_STK_WORKER_ENABLED') === 'true',
+  enabled: paymentIntentsAvailable(Deno.env),
+  workerEnabled: paymentIntentsAvailable(Deno.env),
   liveEnabled: Deno.env.get('PAYMENTS_LIVE_ENABLED') === 'true',
   allowedOrigins,
   async findApiKey(prefix: string) {
