@@ -66,11 +66,25 @@ Dashboard settings (Authentication):
 2. **Sign In / Providers → Email** — enabled, *Confirm email* on, minimum
    password length **10**. Leaked-password protection is not available on the
    current Free plan; Supabase documents it as Pro and above.
-3. **GitHub** — create an OAuth app at GitHub → Settings → Developer settings →
-   OAuth Apps: Homepage `https://melyqra.melyqratech.site`, callback
-   `https://wmtnqtyigmlcahjckpup.supabase.co/auth/v1/callback`. Paste the Client
-   ID and a generated Client Secret into Supabase → Providers → GitHub. Until
-   then the GitHub button shows "GitHub sign-in is not switched on yet".
+3. **GitHub** — sign-in with GitHub needs a GitHub OAuth App (GitHub has no
+   API for creating these, so it is a one-time manual step):
+   1. GitHub → Settings → Developer settings → **OAuth Apps → New OAuth App**
+      (for an organisation: Organization settings → Developer settings):
+      - Application name `Melyqra Pay`
+      - Homepage URL `https://melyqra.melyqratech.site`
+      - Authorization callback URL
+        `https://wmtnqtyigmlcahjckpup.supabase.co/auth/v1/callback`
+      - Leave *Enable Device Flow* off. Register, then **Generate a new client
+        secret** and copy it (shown once).
+   2. Supabase → Authentication → **Sign In / Providers → GitHub** → enable,
+      paste the Client ID and Client Secret, Save.
+   Verify: `curl -sI "https://wmtnqtyigmlcahjckpup.supabase.co/auth/v1/authorize?provider=github" -H "apikey: <publishable key>"`
+   returns `302` to `github.com/login/oauth/authorize` (before: `400 provider is
+   not enabled`). Then click *Continue with GitHub* on `/sign-in`.
+   While the provider is off the button stays on the page and says "GitHub
+   sign-in is not switched on yet" (it checks `/auth/v1/settings` first).
+   A GitHub account whose verified email matches an existing Melyqra account is
+   linked to it automatically by Supabase Auth.
 4. **SMTP via Resend** — the built-in mailer allows only a couple of emails per
    hour, so auth email goes through Resend:
    1. Resend → **Domains** → add `melyqratech.site` and create the DNS records
