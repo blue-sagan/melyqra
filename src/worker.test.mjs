@@ -23,6 +23,14 @@ test('the public landing page remains indexable with its own canonical', async (
   assert.match(html, /rel="canonical" href="https:\/\/melyqra\.melyqratech\.site\//)
 })
 
+test('IndexNow verification file serves only the exact key', async () => {
+  const key = 'b050eaf5099644ee98df14fa194bca04'
+  const response = await worker.fetch(new Request('https://melyqra.melyqratech.site/' + key + '.txt'), env)
+  assert.equal(response.status, 200)
+  assert.match(response.headers.get('Content-Type') ?? '', /text\\/plain/)
+  assert.equal(await response.text(), key)
+})
+
 test('robots.txt allows crawlers to discover noindex instructions on private routes', async () => {
   const response = await worker.fetch(new Request('https://melyqra.melyqratech.site/robots.txt'), env)
   const robots = await response.text()
