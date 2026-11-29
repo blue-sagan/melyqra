@@ -327,3 +327,20 @@ test('allowed requests pass the default limit when the key has none', async () =
   assert.equal(retryAfterSeconds(Date.UTC(2026, 0, 1, 0, 0, 0)), 60)
   assert.equal(retryAfterSeconds(Date.UTC(2026, 0, 1, 0, 0, 59, 900)), 1)
 })
+
+test('trims copied Daraja credentials before Basic authentication and reports safe HTTP status', async () => {
+  const config = darajaConfig({ consumerKey: '  sandbox-consumer-key\n', consumerSecret: '\nsandbox-consumer-secret  ' })
+  const destination = { id: 'dest-1', type: 'paybill', shortcode: '123456', passkey_encrypted: await encryptDestinationPasskey('sandbox-passkey-value', 'dest-1', config.destinationKeyring) }
+  let authorization
+  const adapter = createDarajaAdapter(config, {
+    async fetchImpl(_url, init) {
+      authorization = init.headers.authorization
+      return new Response(JSON.stringify({ error: 'invalid_client' }), { status: 401, headers: { 'content-type': 'application/json' } })
+    },
+  })
+  await assert.rejects(
+    () => adapter.initiateStkPush({ destination, payment: { amount: 120, phone: '0712345678', account_reference: 'INV-1' } }),
+    (error) => error instanceof DarajaCallError && error.code === 'DARAJA_AUTH_HTTP_401' && error.retryable === false,
+  )
+  assert.equal(authorization, `Basic ${btoa('sandbox-consumer-key:sandbox-consumer-secret')}`)
+})

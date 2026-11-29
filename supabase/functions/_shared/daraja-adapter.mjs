@@ -105,7 +105,9 @@ async function boundedFetch(fetchImpl, url, init, timeoutMs = TIMEOUT_MS) {
 }
 
 function basicAuthorization(clientId, clientSecret) {
-  const bytes = new TextEncoder().encode(`${clientId}:${clientSecret}`)
+  // Dashboard copy/paste can include surrounding whitespace or a trailing newline.
+  // Normalize only the outer whitespace; never alter characters inside either credential.
+  const bytes = new TextEncoder().encode(`${clientId.trim()}:${clientSecret.trim()}`)
   return `Basic ${btoa(String.fromCharCode(...bytes))}`
 }
 
@@ -135,7 +137,7 @@ export function createDarajaAdapter(config, { fetchImpl = fetch, now = () => new
     } catch {
       throw new DarajaCallError('DARAJA_AUTH_TRANSPORT_ERROR', { retryable: true })
     }
-    if (!response.ok) throw new DarajaCallError('DARAJA_AUTH_HTTP_ERROR', { retryable: response.status === 429 || response.status >= 500 })
+    if (!response.ok) throw new DarajaCallError(`DARAJA_AUTH_HTTP_${response.status}`, { retryable: response.status === 429 || response.status >= 500 })
     let data
     try { data = await response.json() } catch { throw new DarajaCallError('DARAJA_AUTH_INVALID_RESPONSE') }
     if (typeof data.access_token !== 'string' || data.access_token.length < 16) throw new DarajaCallError('DARAJA_AUTH_INVALID_RESPONSE')
