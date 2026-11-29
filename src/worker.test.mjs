@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import worker from '../worker.js'
 
-const shell = '<!doctype html><html><head><meta name="robots" content="index, follow" /><link rel="canonical" href="https://melyqra.melyqratech.site/" /></head><body><main>Merchant portal</main></body></html>'
+const shell = '<!doctype html><html><head><meta name="robots" content="index, follow" /><link rel="canonical" href="https://melyqra.melyqratech.site/" /><script type="application/ld+json">{"@type":"FAQPage","name":"OLD_SCHEMA"}</script></head><body><div id="root"><main class="seo-fallback">OLD_FALLBACK</main></div></body></html>'
 const env = { ASSETS: { fetch: async () => new Response(shell, { headers: { 'Content-Type': 'text/html; charset=utf-8' } }) } }
 
 for (const path of ['/sign-in', '/sign-up', '/forgot-password', '/reset-password', '/auth/callback', '/app', '/app/settings', '/checkout/session-123']) {
@@ -14,6 +14,15 @@ for (const path of ['/sign-in', '/sign-up', '/forgot-password', '/reset-password
     assert.doesNotMatch(html, /rel="canonical"/)
   })
 }
+
+test('the public homepage refreshes its fallback content and publisher schema', async () => {
+  const response = await worker.fetch(new Request('https://melyqra.melyqratech.site/'), env)
+  const html = await response.text()
+  assert.match(html, /How an M-Pesa STK Push payment moves through the system/)
+  assert.match(html, /"@type": "Organization"/)
+  assert.match(html, /"@type": "WebSite"/)
+  assert.doesNotMatch(html, /OLD_FALLBACK|OLD_SCHEMA/)
+})
 
 test('the public landing page remains indexable with its own canonical', async () => {
   const response = await worker.fetch(new Request('https://melyqra.melyqratech.site/'), env)
