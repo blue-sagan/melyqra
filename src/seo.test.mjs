@@ -13,6 +13,15 @@ test('public landing page has one canonical URL and useful search metadata', () 
   assert.match(html, /<meta name="robots" content="index, follow"/)
 })
 
+test('static landing content explains the Daraja payment lifecycle and current sandbox limit', () => {
+  const fallback = html.match(/<main class="seo-fallback"[\\s\\S]*?<\\/main>/)?.[0] ?? ''
+  const visible = fallback.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, ' ').split(/\\s+/).filter(Boolean)
+  assert.ok(visible.length >= 350, 'initial HTML has substantial crawlable product content')
+  assert.match(fallback, /callback is checked against the payment request/)
+  assert.match(fallback, /live collections are not enabled/)
+  assert.match(fallback, /melyqratech\\.site\\/mpesa-integration-kenya/)
+})
+
 test('initial HTML contains crawlable product content and accurate preview status', () => {
   assert.match(html, /<h1>M-Pesa payments for Kenyan businesses, with a ledger you can trust\.<\/h1>/)
   assert.match(html, /Sandbox preview: explore the merchant workspace and test the Daraja sandbox\. Live payments are not available yet\./)
@@ -25,6 +34,8 @@ test('structured data describes the software and visible FAQs', () => {
   assert.ok(match, 'JSON-LD block exists')
   const data = JSON.parse(match[1])
   const types = data['@graph'].map((item) => item['@type'])
+  assert.ok(types.includes('Organization'))
+  assert.ok(types.includes('WebSite'))
   assert.ok(types.includes('SoftwareApplication'))
   assert.ok(types.includes('FAQPage'))
 })
