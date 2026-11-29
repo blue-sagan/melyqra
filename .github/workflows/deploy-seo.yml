@@ -32,6 +32,8 @@ jobs:
         run: npm run build
       - name: Run existing application tests and SEO checks
         run: npm test
+      - name: Verify generated SEO assets
+        run: node scripts/test-seo-build.mjs
       - name: Deploy to the existing Melyqra Pay Worker
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
         run: npx --yes wrangler@4 deploy --config wrangler.jsonc
