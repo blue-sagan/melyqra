@@ -152,7 +152,7 @@ export function createDarajaAdapter(config, { fetchImpl = fetch, now = () => new
             .join(' ')
             .toLowerCase()
         } catch { /* provider may return plain text */ }
-        const codeMatch = /"(?:errorcode|error_code|code)"\\s*:\\s*"([a-z0-9._-]{1,32})"/i.exec(bodyText)
+        const codeMatch = /"(?:errorcode|error_code|code)"\s*:\s*"([a-z0-9._-]{1,32})"/i.exec(bodyText)
         if (codeMatch) providerCode = codeMatch[1].toUpperCase().replace(/[^A-Z0-9]+/g, '_').slice(0, 32)
       } catch { /* status-only fallback */ }
       let code = `DARAJA_AUTH_HTTP_${response.status}`
