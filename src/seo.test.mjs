@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8')
-const robots = readFileSync(new URL('../dist/robots.txt', import.meta.url), 'utf8')
-const sitemap = readFileSync(new URL('../dist/sitemap.xml', import.meta.url), 'utf8')
+const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
+const robots = readFileSync(new URL('../public/robots.txt', import.meta.url), 'utf8')
+const sitemap = readFileSync(new URL('../public/sitemap.xml', import.meta.url), 'utf8')
 
 test('public landing page has one canonical URL and useful search metadata', () => {
   assert.match(html, /<title>Melyqra Pay \| M-Pesa Payment Gateway for Kenya<\/title>/)
