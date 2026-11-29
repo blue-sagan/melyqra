@@ -1,0 +1,51 @@
+name: Build and deploy Melyqra Pay
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+      NETLIFY_SITE_ID: "c8123c13-e250-401e-af71-9e0ceecf76eb"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Build the existing merchant application
+        run: npm run build
+      - name: Run existing application tests and SEO checks
+        run: npm test
+      - name: Verify generated SEO assets
+        run: node scripts/test-seo-build.mjs
+      - name: Deploy to the existing Melyqra Pay Worker
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
+        run: npx --yes wrangler@4 deploy --config wrangler.jsonc
+      - name: Report Cloudflare deployment not configured
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (env.CLOUDFLARE_API_TOKEN == '' || env.CLOUDFLARE_ACCOUNT_ID == '')
+        run: echo "Build and tests passed; Cloudflare deployment skipped because CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is missing." >> "$GITHUB_STEP_SUMMARY"
+      - name: Deploy the same build to the Netlify fallback site
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && env.NETLIFY_AUTH_TOKEN != ''
+        run: npx --yes netlify-cli@23.11.0 deploy --dir=dist --prod --site="$NETLIFY_SITE_ID"
+      - name: Report Netlify deployment not configured
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && env.NETLIFY_AUTH_TOKEN == ''
+        run: echo "Netlify fallback deploy skipped because NETLIFY_AUTH_TOKEN is missing." >> "$GITHUB_STEP_SUMMARY"
+      - name: Summarize pull request
+        if: github.event_name == 'pull_request'
+        run: echo "Existing app tests, SEO checks and production build completed. Deployments run after merge to main." >> "$GITHUB_STEP_SUMMARY"
