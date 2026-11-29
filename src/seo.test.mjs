@@ -42,8 +42,9 @@ test('structured data describes the software and visible FAQs', () => {
   assert.ok(types.includes('FAQPage'))
 })
 
-test('sitemap contains only the public canonical landing page', () => {
+test('sitemap lists only public, indexable pages', () => {
   assert.match(sitemap, /<loc>https:\/\/melyqra\.melyqratech\.site\/<\/loc>/)
+  for (const page of ['privacy', 'terms', 'support']) assert.match(sitemap, new RegExp(`<loc>https://melyqra\\.melyqratech\\.site/${page}</loc>`))
   assert.doesNotMatch(sitemap, /sign-in|sign-up|\/app|\/checkout/)
 })
 

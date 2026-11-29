@@ -4,6 +4,8 @@ import { oauthProviderEnabled, supabase, siteUrl } from '../lib/supabase'
 import { Link, navigate, safeNext, useLocation } from '../lib/router'
 import { useAuth } from '../lib/auth'
 import { BrandLockup, BrandLogo } from '../lib/brand'
+import { usePageMeta } from '../lib/page-meta'
+import { track } from '../lib/telemetry'
 
 const MIN_PASSWORD = 10
 
@@ -23,6 +25,7 @@ export function authErrorMessage(error: unknown): string {
 }
 
 function AuthShell({ eyebrow, title, subtitle, children, footer }: { eyebrow: string; title: string; subtitle?: ReactNode; children: ReactNode; footer?: ReactNode }) {
+  usePageMeta({ title, index: false })
   return <div className="auth-page">
     <aside className="auth-aside" aria-hidden="true">
       <Link to="/" className="auth-wordmark" tabIndex={-1}><BrandLogo tone="onDark" width={132} /></Link>
@@ -133,6 +136,7 @@ export function SignInPage() {
       setUnconfirmed(signInError.code === 'email_not_confirmed')
       return
     }
+    track('sign_in')
     navigate(next, { replace: true })
   }
 
@@ -183,6 +187,7 @@ export function SignUpPage() {
     })
     setBusy(false)
     if (signUpError) return setError(authErrorMessage(signUpError))
+    track('sign_up')
     if (data.session) return navigate(next, { replace: true })
     // Same screen whether or not the address already had an account (no enumeration).
     setSentTo(address)
@@ -215,6 +220,7 @@ export function SignUpPage() {
       <Field label="Confirm password"><PasswordInput value={confirm} onChange={setConfirm} autoComplete="new-password" /></Field>
       {error && <Alert>{error}</Alert>}
       <button className="auth-submit" disabled={busy}>{busy ? 'Creating account…' : 'Create account'}</button>
+      <p className="auth-note auth-legal">By creating an account you agree to the <Link to="/terms">Terms of service</Link> and acknowledge the <Link to="/privacy">Privacy policy</Link>.</p>
     </form>
     <p className="auth-note">Melyqra Pay is in sandbox preview: live M-Pesa payments are not enabled yet.</p>
   </AuthShell>

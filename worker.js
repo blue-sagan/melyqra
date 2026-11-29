@@ -3,7 +3,48 @@ const FALLBACK_CSS = "<style>\n      .seo-fallback{max-width:1120px;margin:0 aut
 const STRUCTURED_DATA = "<script type=\"application/ld+json\">\n{\n  \"@context\": \"https://schema.org\",\n  \"@graph\": [\n    {\n      \"@type\": \"Organization\",\n      \"@id\": \"https://melyqratech.site/#organization\",\n      \"name\": \"Melyqra Tech\",\n      \"url\": \"https://melyqratech.site/\",\n      \"brand\": {\n        \"@type\": \"Brand\",\n        \"name\": \"Melyqra Pay\"\n      },\n      \"logo\": {\n        \"@type\": \"ImageObject\",\n        \"url\": \"https://melyqra.melyqratech.site/icons/icon-512.png\"\n      },\n      \"areaServed\": {\n        \"@type\": \"Country\",\n        \"name\": \"Kenya\"\n      }\n    },\n    {\n      \"@type\": \"WebSite\",\n      \"@id\": \"https://melyqra.melyqratech.site/#website\",\n      \"url\": \"https://melyqra.melyqratech.site/\",\n      \"name\": \"Melyqra Pay\",\n      \"inLanguage\": \"en-KE\",\n      \"publisher\": {\n        \"@id\": \"https://melyqratech.site/#organization\"\n      }\n    },\n    {\n      \"@type\": \"SoftwareApplication\",\n      \"name\": \"Melyqra Pay\",\n      \"applicationCategory\": \"BusinessApplication\",\n      \"operatingSystem\": \"Web\",\n      \"url\": \"https://melyqra.melyqratech.site/\",\n      \"description\": \"M-Pesa payment infrastructure for Kenyan businesses, including STK Push collections, Daraja verification and signed webhooks. Currently available as a sandbox preview.\",\n      \"publisher\": {\n        \"@id\": \"https://melyqratech.site/#organization\"\n      },\n      \"featureList\": [\n        \"M-Pesa STK Push collections in sandbox\",\n        \"Daraja payment callback verification\",\n        \"Payment-status rechecks\",\n        \"Signed webhook delivery\",\n        \"Merchant API keys and role-based access\",\n        \"Payment event history and reconciliation\"\n      ]\n    },\n    {\n      \"@type\": \"FAQPage\",\n      \"mainEntity\": [\n        {\n          \"@type\": \"Question\",\n          \"name\": \"Can I take live payments today?\",\n          \"acceptedAnswer\": {\n            \"@type\": \"Answer\",\n            \"text\": \"Not yet. Melyqra Pay is in sandbox preview. You can explore the workspace and integrate against the Daraja sandbox, but live collections are not enabled.\"\n          }\n        },\n        {\n          \"@type\": \"Question\",\n          \"name\": \"Does Melyqra hold my money?\",\n          \"acceptedAnswer\": {\n            \"@type\": \"Answer\",\n            \"text\": \"No. Collections are made to the Paybill or Till number you connect. Melyqra starts the payment, verifies the result and keeps the records.\"\n          }\n        },\n        {\n          \"@type\": \"Question\",\n          \"name\": \"Which M-Pesa products are supported?\",\n          \"acceptedAnswer\": {\n            \"@type\": \"Answer\",\n            \"text\": \"Lipa na M-Pesa Online (STK Push) to Paybill and Buy Goods numbers. M-Pesa reversal execution is not enabled yet.\"\n          }\n        }\n      ]\n    }\n  ]\n}\n    </script>";
 const INDEXNOW_KEY = "b050eaf5099644ee98df14fa194bca04";
 const ROBOTS = "User-agent: *\nAllow: /\n\nSitemap: https://melyqra.melyqratech.site/sitemap.xml\n";
-const SITEMAP = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n  <url><loc>https://melyqra.melyqratech.site/</loc></url>\n</urlset>\n";
+const SITE = "https://melyqra.melyqratech.site";
+// Public, indexable SPA pages with their own title/description/canonical.
+// Keep in sync with src/App.tsx and public/sitemap.xml.
+const PUBLIC_PAGES = {
+  "/privacy": { title: "Privacy policy | Melyqra Pay", description: "How Melyqra Pay collects, uses, shares and protects personal data, and how to exercise your rights under the Kenya Data Protection Act, 2019." },
+  "/terms": { title: "Terms of service | Melyqra Pay", description: "The terms that apply when you use Melyqra Pay, the M-Pesa merchant dashboard and API for Kenyan businesses." },
+  "/support": { title: "Support | Melyqra Pay", description: "Get help with Melyqra Pay: contact support, reset your password, fix sign-in problems and find the API and checkout guide." },
+};
+const SITEMAP = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n  <url><loc>" + SITE + "/</loc></url>\n" +
+  Object.keys(PUBLIC_PAGES).map((path) => "  <url><loc>" + SITE + path + "</loc></url>\n").join("") + "</urlset>\n";
+// Every client-side route the app knows. Anything else (without a file
+// extension) is served the app shell with a real 404 status.
+const SPA_EXACT_ROUTES = new Set(["/", "/sign-in", "/sign-up", "/forgot-password", "/reset-password", "/auth/callback", "/app", "/contact", "/account-deleted", ...Object.keys(PUBLIC_PAGES)]);
+function isKnownRoute(path) {
+  return SPA_EXACT_ROUTES.has(path) || path.startsWith("/app/") || path.startsWith("/checkout/");
+}
+function upsertHead(html, pattern, tag) {
+  return pattern.test(html) ? html.replace(pattern, tag) : html.replace("</head>", tag + "</head>");
+}
+function escapeAttr(value) {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+}
+async function publicPageResponse(response, page, path, method) {
+  if (!response.ok || !response.headers.get("content-type")?.includes("text/html")) return response;
+  let html = await response.text();
+  const url = SITE + path;
+  html = upsertHead(html, /<title>[\s\S]*?<\/title>/i, "<title>" + escapeAttr(page.title) + "</title>");
+  html = upsertHead(html, /<meta\s+name=["']description["'][^>]*>/i, '<meta name="description" content="' + escapeAttr(page.description) + '" />');
+  html = upsertHead(html, /<link\b(?=[^>]*rel=["']canonical["'])[^>]*>/i, '<link rel="canonical" href="' + url + '" />');
+  html = html.replace(/<meta\s+property=["']og:url["'][^>]*>/i, '<meta property="og:url" content="' + url + '" />');
+  html = html.replace(/<meta\s+property=["']og:title["'][^>]*>/i, '<meta property="og:title" content="' + escapeAttr(page.title) + '" />');
+  html = html.replace(/<meta\s+property=["']og:description["'][^>]*>/i, '<meta property="og:description" content="' + escapeAttr(page.description) + '" />');
+  // The landing-page fallback content and FAQ schema belong to "/" only.
+  html = html.replace(/<main class="seo-fallback"[\s\S]*?<\/main>/i, "");
+  html = html.replace(/<script type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/i, "");
+  return htmlResponse(response, html, method);
+}
+async function notFoundResponse(response, method) {
+  const marked = await noindexResponse(response, method);
+  const body = method === "HEAD" ? null : (await marked.text()).replace(/<main class="seo-fallback"[\s\S]*?<\/main>/i, "");
+  return new Response(body, { status: 404, statusText: "Not Found", headers: marked.headers });
+}
 function plain(body, type, method) {
   return new Response(method === "HEAD" ? null : body, {status:200,headers:{"Content-Type":type,"Cache-Control":"public, max-age=600","X-Content-Type-Options":"nosniff"}});
 }
@@ -18,7 +59,7 @@ function htmlResponse(response, html, method) {
 }
 const NOINDEX_EXACT_PATHS = new Set([
   "/sign-in", "/sign-up", "/forgot-password", "/reset-password",
-  "/auth/callback", "/app", "/checkout"
+  "/auth/callback", "/app", "/checkout", "/account-deleted", "/contact"
 ]);
 function isNoindexPath(pathname) {
   const path = pathname.replace(/\/+$/, "") || "/";
@@ -58,7 +99,20 @@ export default {
       const response = await env.ASSETS.fetch(request);
       return noindexResponse(response, request.method);
     }
-    if (url.pathname !== "/") return env.ASSETS.fetch(request);
+    const routePath = url.pathname.replace(/\/+$/, "") || "/";
+    if (Object.prototype.hasOwnProperty.call(PUBLIC_PAGES, routePath)) {
+      const response = await env.ASSETS.fetch(request);
+      return publicPageResponse(response, PUBLIC_PAGES[routePath], routePath, request.method);
+    }
+    if (url.pathname !== "/") {
+      const response = await env.ASSETS.fetch(request);
+      // Unknown app routes get the SPA shell (which renders the helpful 404
+      // page) with a real 404 status, so search engines drop them. Real files
+      // (anything with an extension, e.g. /offline.html) pass through.
+      const isHtml = response.headers.get("content-type")?.includes("text/html");
+      if (isHtml && response.ok && !isKnownRoute(routePath) && !/\.[a-z0-9]+$/i.test(routePath)) return notFoundResponse(response, request.method);
+      return response;
+    }
     const response = await env.ASSETS.fetch(request);
     if (!response.ok || !response.headers.get("content-type")?.includes("text/html")) return response;
     let html = await response.text();

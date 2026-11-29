@@ -109,3 +109,13 @@ verify_jwt = false
 # capped per session and rate limited, and the payment is authorised by the
 # shopper's M-Pesa PIN.
 verify_jwt = false
+
+[functions.account]
+# Supabase Auth dashboard endpoint (self-service account deletion); the
+# function verifies the session with Supabase Auth itself.
+verify_jwt = false
+
+[functions.telemetry]
+# Public first-party analytics + error beacon. Accepts only our own origins,
+# scrubs personal data server-side and is rate limited per hashed visitor.
+verify_jwt = false

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -23,9 +24,17 @@ function stampServiceWorker(): Plugin {
   }
 }
 
+// Release id attached to browser error reports (first-party error tracking).
+function releaseId(): string {
+  const fromCi = process.env.GITHUB_SHA ?? process.env.WORKERS_CI_COMMIT_SHA ?? process.env.CF_PAGES_COMMIT_SHA
+  if (fromCi) return fromCi.slice(0, 12)
+  try { return execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8' }).trim() } catch { return 'dev' }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), stampServiceWorker()],
+  define: { __APP_RELEASE__: JSON.stringify(releaseId()) },
   server: {
     // Allow the sandboxed preview proxy (…-<id>.e2b.app) to reach the dev
     // server. Production builds are unaffected.
