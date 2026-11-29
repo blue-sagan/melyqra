@@ -51,27 +51,87 @@
       @media(max-width:600px){.seo-fallback{padding:18px 18px 42px}.seo-fallback-head{align-items:flex-start}.seo-fallback-head nav{gap:10px;font-size:.9rem}}
     </style>
 <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
     {
-      "@context": "https://schema.org",
-      "@graph": [
+      "@type": "Organization",
+      "@id": "https://melyqratech.site/#organization",
+      "name": "Melyqra Tech",
+      "url": "https://melyqratech.site/",
+      "brand": {
+        "@type": "Brand",
+        "name": "Melyqra Pay"
+      },
+      "logo": {
+        "@type": "ImageObject",
+        "url": "https://melyqra.melyqratech.site/icons/icon-512.png"
+      },
+      "areaServed": {
+        "@type": "Country",
+        "name": "Kenya"
+      }
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://melyqra.melyqratech.site/#website",
+      "url": "https://melyqra.melyqratech.site/",
+      "name": "Melyqra Pay",
+      "inLanguage": "en-KE",
+      "publisher": {
+        "@id": "https://melyqratech.site/#organization"
+      }
+    },
+    {
+      "@type": "SoftwareApplication",
+      "name": "Melyqra Pay",
+      "applicationCategory": "BusinessApplication",
+      "operatingSystem": "Web",
+      "url": "https://melyqra.melyqratech.site/",
+      "description": "M-Pesa payment infrastructure for Kenyan businesses, including STK Push collections, Daraja verification and signed webhooks. Currently available as a sandbox preview.",
+      "publisher": {
+        "@id": "https://melyqratech.site/#organization"
+      },
+      "featureList": [
+        "M-Pesa STK Push collections in sandbox",
+        "Daraja payment callback verification",
+        "Payment-status rechecks",
+        "Signed webhook delivery",
+        "Merchant API keys and role-based access",
+        "Payment event history and reconciliation"
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
         {
-          "@type": "SoftwareApplication",
-          "name": "Melyqra Pay",
-          "applicationCategory": "BusinessApplication",
-          "operatingSystem": "Web",
-          "url": "https://melyqra.melyqratech.site/",
-          "description": "M-Pesa payment infrastructure for Kenyan businesses, including STK Push collections, Daraja verification and signed webhooks. Currently available as a sandbox preview."
+          "@type": "Question",
+          "name": "Can I take live payments today?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Not yet. Melyqra Pay is in sandbox preview. You can explore the workspace and integrate against the Daraja sandbox, but live collections are not enabled."
+          }
         },
         {
-          "@type": "FAQPage",
-          "mainEntity": [
-            {"@type":"Question","name":"Can I take live payments today?","acceptedAnswer":{"@type":"Answer","text":"Not yet. Melyqra Pay is in sandbox preview. You can explore the workspace and integrate against the Daraja sandbox, but live collections are not enabled."}},
-            {"@type":"Question","name":"Does Melyqra hold my money?","acceptedAnswer":{"@type":"Answer","text":"No. Collections are made to the Paybill or Till number you connect. Melyqra starts the payment, verifies the result and keeps the records."}},
-            {"@type":"Question","name":"Which M-Pesa products are supported?","acceptedAnswer":{"@type":"Answer","text":"Lipa na M-Pesa Online (STK Push) to Paybill and Buy Goods numbers. M-Pesa reversal execution is not enabled yet."}}
-          ]
+          "@type": "Question",
+          "name": "Does Melyqra hold my money?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. Collections are made to the Paybill or Till number you connect. Melyqra starts the payment, verifies the result and keeps the records."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Which M-Pesa products are supported?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Lipa na M-Pesa Online (STK Push) to Paybill and Buy Goods numbers. M-Pesa reversal execution is not enabled yet."
+          }
         }
       ]
     }
+  ]
+}
     </script>
   </head>
   <body>
@@ -97,7 +157,27 @@
         <h3>Does Melyqra hold my money?</h3><p>No. Collections are made to the Paybill or Till number you connect. Melyqra starts the payment, verifies the result and keeps the records.</p>
         <h3>Which M-Pesa products are supported?</h3><p>Lipa na M-Pesa Online (STK Push) to Paybill and Buy Goods numbers. M-Pesa reversal execution is not enabled yet.</p>
       </section>
-    </main></div>
+          <section class="seo-fallback-detail">
+        <h2>How an M-Pesa STK Push payment moves through the system</h2>
+        <ol>
+          <li><strong>Connect your merchant number.</strong> Configure the Paybill or Buy Goods number your business already owns. Merchant settings stay scoped to the relevant workspace.</li>
+          <li><strong>Create a payment request.</strong> Your checkout asks Melyqra Pay to start an STK Push. The customer receives the M-Pesa prompt and approves it with their PIN.</li>
+          <li><strong>Verify the outcome.</strong> The callback is checked against the payment request. Pending results can be re-queried with Daraja before the payment is treated as successful.</li>
+          <li><strong>Update your system.</strong> The payment record and event history are updated, then a signed webhook can notify the application that initiated the payment.</li>
+        </ol>
+        <h2>Controls for developers and finance teams</h2>
+        <p>Melyqra Pay is designed around traceable payment events rather than treating a browser redirect or an unverified callback as proof of payment. The workspace includes scoped API keys, server-enforced team roles, an append-only event history, signed webhook delivery and retry handling. These controls help connected systems distinguish a pending request from a verified payment result.</p>
+        <ul>
+          <li>Idempotent payment-intent requests to help prevent duplicate checkout actions.</li>
+          <li>Callback validation and payment-status rechecks before success is recorded.</li>
+          <li>Signed webhook events for connected business applications.</li>
+          <li>Separate merchant workspaces, permissions and audit history.</li>
+        </ul>
+        <h2>Who can evaluate Melyqra Pay?</h2>
+        <p>Developers building online checkouts, booking systems, SaaS products and internal business applications can explore the sandbox workflow and assess how M-Pesa collections would connect to their systems. Melyqra Pay is currently a sandbox preview: live collections are not enabled, and Safaricom production access and credentials are required before a merchant can process real payments.</p>
+        <p>For a custom Safaricom Daraja implementation, see <a href="https://melyqratech.site/mpesa-integration-kenya">M-Pesa integration services in Kenya</a>.</p>
+      </section>
+</main></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
