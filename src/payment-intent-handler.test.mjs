@@ -287,14 +287,16 @@ test('create_payment_intent 23505 replay error maps to a 409 idempotency conflic
   assert.equal((await res.json()).error, 'idempotency_key_conflict')
 })
 
-test('payment intents require both intake and STK worker flags', async () => {
+test('payment intents default on only for sandbox and respect explicit off switches', async () => {
   const { paymentIntentsAvailable } = await import('../supabase/functions/_shared/payment-intent-handler.mjs')
-  assert.equal(paymentIntentsAvailable({}), false)
-  assert.equal(paymentIntentsAvailable({ PAYMENT_INTENTS_ENABLED: 'true' }), false)
-  assert.equal(paymentIntentsAvailable({ DARAJA_STK_WORKER_ENABLED: 'true' }), false)
+  assert.equal(paymentIntentsAvailable({}), true)
+  assert.equal(paymentIntentsAvailable({ DARAJA_ENVIRONMENT: 'sandbox' }), true)
+  assert.equal(paymentIntentsAvailable({ PAYMENT_INTENTS_ENABLED: 'false' }), false)
+  assert.equal(paymentIntentsAvailable({ DARAJA_STK_WORKER_ENABLED: 'false' }), false)
   assert.equal(paymentIntentsAvailable({ PAYMENT_INTENTS_ENABLED: '1', DARAJA_STK_WORKER_ENABLED: 'true' }), false)
-  assert.equal(paymentIntentsAvailable({ PAYMENT_INTENTS_ENABLED: 'true', DARAJA_STK_WORKER_ENABLED: 'true' }), true)
-  const env = new Map([['PAYMENT_INTENTS_ENABLED', 'true'], ['DARAJA_STK_WORKER_ENABLED', 'true']])
+  assert.equal(paymentIntentsAvailable({ DARAJA_ENVIRONMENT: 'production' }), false)
+  assert.equal(paymentIntentsAvailable({ DARAJA_ENVIRONMENT: 'production', PAYMENT_INTENTS_ENABLED: 'true', DARAJA_STK_WORKER_ENABLED: 'true' }), true)
+  const env = new Map([['DARAJA_ENVIRONMENT', 'sandbox']])
   assert.equal(paymentIntentsAvailable({ get: (k) => env.get(k) }), true)
 })
 
@@ -346,7 +348,7 @@ test('trims copied Daraja credentials before Basic authentication and reports sa
   })
   await assert.rejects(
     () => adapter.initiateStkPush({ destination, payment: { amount: 120, phone: '0712345678', account_reference: 'INV-1' } }),
-    (error) => error instanceof DarajaCallError && error.code === 'DARAJA_AUTH_HTTP_401' && error.retryable === false,
+    (error) => error instanceof DarajaCallError && error.code === 'DARAJA_AUTH_INVALID_CLIENT' && error.retryable === false,
   )
   assert.equal(authorization, `Basic ${btoa('sandbox-consumer-key:sandbox-consumer-secret')}`)
 })
