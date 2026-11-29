@@ -137,6 +137,149 @@ Respond with any `2xx` within 10 seconds to acknowledge. Store
 a partial failure. After a secret rotation, in-flight deliveries signed with
 the previous secret can fail verification for up to a minute.
 
+## Hosted checkout (iframe, pop-over or redirect)
+
+Use hosted checkout when you'd rather not build your own payment form. Your
+server creates a **checkout session** for the order. The shopper then sees a
+Melyqra-hosted page, embedded in your page as an iframe, opened as a pop-over,
+or shown as a full page. They enter their M-Pesa number and approve the STK
+prompt with their PIN, and you get the result in the browser and through the
+signed webhook.
+
+```
+Shopper clicks "Pay"  ─▶  your server ── POST /checkout-sessions (secret key) ──▶ Melyqra
+                          your page   ◀── { id, url } ─────────────────────────────┘
+your page: MelyqraCheckout.mount(id) ──▶ iframe https://melyqra.melyqratech.site/checkout/<id>
+                                          shopper enters phone ─▶ STK push ─▶ PIN on phone
+your page ◀── postMessage "paid" (UX only)        your server ◀── signed webhook payment.succeeded
+```
+
+### 1. Create a session (server side)
+
+```
+POST https://<project-ref>.supabase.co/functions/v1/checkout-sessions
+Authorization: Bearer mly_test_…            (scope payments:write)
+Content-Type: application/json
+Idempotency-Key: order-1001                 (optional, 8–128 chars [A-Za-z0-9._:-])
+```
+
+```json
+{
+  "destination_id": "dst_…",
+  "amount": 120,
+  "account_reference": "ORDER1001",
+  "merchant_reference": "order-1001",
+  "description": "Order #1001",
+  "embed_origin": "https://shop.example.com",
+  "return_url": "https://shop.example.com/orders/1001",
+  "expires_in_minutes": 30
+}
+```
+
+| Field | Rules |
+| --- | --- |
+| `destination_id` | One of your active destinations (Settings → Destinations) |
+| `amount` | Whole KES, 1–250000. Fixed for the session; the shopper can't change it |
+| `account_reference` | 1–12 chars `[A-Za-z0-9._-]`, shown on the M-Pesa prompt |
+| `merchant_reference` | Optional, 1–64 chars. Your order id; returned in webhooks |
+| `description` | Optional, 1–120 chars, shown on the checkout |
+| `embed_origin` | Required to embed (iframe or pop-over). It's the exact origin of the page that shows the checkout: `https://host[:port]`, no path. `http://localhost` is accepted for test keys |
+| `return_url` | Optional, https. Used by full-page checkout; the shopper is sent there with `?checkout_session=<id>&status=paid` |
+| `expires_in_minutes` | Optional, 5–1440 (default 30) |
+
+The response is `201` (or `200` when the `Idempotency-Key` is replayed):
+
+```json
+{
+  "id": "cs_test_Q2x…",
+  "object": "checkout_session",
+  "url": "https://melyqra.melyqratech.site/checkout/cs_test_Q2x…",
+  "status": "open",
+  "amount": 120,
+  "currency": "KES",
+  "embed_origin": "https://shop.example.com",
+  "expires_at": "2026-11-29T10:30:00Z"
+}
+```
+
+Pass only `id` (or `url`) to the browser. **Never send your API key to the browser.**
+
+### 2. Show the checkout (browser)
+
+```html
+<script src="https://melyqra.melyqratech.site/embed.js"></script>
+<div id="melyqra-checkout"></div>
+<script>
+  // sessionId comes from your server (step 1)
+  MelyqraCheckout.mount(sessionId, '#melyqra-checkout', {   // or MelyqraCheckout.open(sessionId, {...}) for a pop-over
+    onStatus: (status) => console.log('checkout', status),  // open | processing | paid | failed | expired
+    onPaid:   ({ mpesa_receipt }) => { window.location.href = '/orders/1001?paid=1' },
+    onFailed: ({ result_code }) => console.log('attempt failed', result_code),
+  })
+  // Full page instead: MelyqraCheckout.redirect(sessionId)  (or just link to `url`)
+</script>
+```
+
+- The iframe resizes itself to fit the content.
+- `open()` shows a modal with a close button. Esc or clicking outside also
+  closes it, and `onClose({ paid })` fires.
+- Messages are accepted only from the Melyqra origin, from that exact iframe,
+  for that exact session id.
+- **`onPaid` is a UX signal, not proof of payment.** Fulfil the order only
+  after your server confirms it, through the signed `payment.succeeded`
+  webhook (its `merchant_reference` is your order id) or `GET
+  /checkout-sessions/<id>`.
+
+### 3. Confirm on your server
+
+```
+GET https://<project-ref>.supabase.co/functions/v1/checkout-sessions/<id>
+Authorization: Bearer mly_test_…            (payments:read or payments:write)
+```
+
+Returns the session together with its latest payment:
+`"status": "paid"`, `"payment": { "id", "status": "succeeded", "mpesa_receipt", "result_code" }`.
+
+### Session lifecycle
+
+| Status | Meaning |
+| --- | --- |
+| `open` | Waiting for the shopper's phone number, or for a retry after a cancelled or failed prompt |
+| `processing` | STK prompt sent; waiting for the PIN or a timeout |
+| `paid` | Payment verified with Safaricom (final) |
+| `failed` | All 3 attempts failed (final) |
+| `expired` | Not paid before `expires_at` (final) |
+
+Each session allows up to **3 STK attempts**, and starting payments is rate
+limited per session. Every attempt is an ordinary payment: it appears under
+Transactions, follows the same verification, and triggers the same webhooks.
+
+### Security model
+
+- Only `/checkout/*` can be framed. The browser policy allows any https site to
+  frame it, but the page renders only when the framing page matches the
+  session's `embed_origin`, and it posts messages to that origin alone. If
+  `embed_origin` isn't set, the checkout works only as a full page. The
+  dashboard and sign-in pages can't be framed at all.
+- The session id is a 256-bit random capability. Anyone who has it can see the
+  amount and description and can send a prompt to a phone number they type
+  in. Only the M-Pesa PIN on that phone can authorise the payment. Treat
+  session ids like order-specific links.
+- The shopper's browser can only supply a phone number. The amount,
+  destination and references come from the session your server created.
+
+### Checkout error codes
+
+| Status | `error` | Meaning |
+| --- | --- | --- |
+| 401 | `invalid_api_key` | Missing, malformed, revoked or unknown key |
+| 403 | `insufficient_scope` / `origin_not_allowed` / `live_payments_disabled` | Key can't do this, request came from a browser, or live mode is off |
+| 409 | `idempotency_key_conflict` | Same `Idempotency-Key`, different body |
+| 422 | `invalid_checkout_session` | Body failed validation (`message` explains) |
+| 422 | `destination_unavailable` | Unknown or inactive destination |
+| 429 | `rate_limited` | Slow down |
+| 503 | `checkout_unavailable` | Payment intake is switched off |
+
 ## Minimal integration example
 
 Node (no SDK required):

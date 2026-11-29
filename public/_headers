@@ -8,6 +8,24 @@
   Cross-Origin-Opener-Policy: same-origin
   Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://wmtnqtyigmlcahjckpup.supabase.co wss://wmtnqtyigmlcahjckpup.supabase.co; worker-src 'self' blob:; frame-src 'none'; upgrade-insecure-requests
 
+# Hosted checkout: the ONLY framable route. Must stay below /* so the detaches
+# remove what /* added. The browser-level policy allows any https store; the
+# page itself then refuses to render unless the parent matches the session's
+# registered embed_origin, and it postMessages only to that origin.
+# Cross-Origin-Opener-Policy is dropped so popup checkouts can reach window.opener.
+/checkout/*
+  ! X-Frame-Options
+  ! Content-Security-Policy
+  ! Cross-Origin-Opener-Policy
+  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self' https: http://localhost:* http://127.0.0.1:*; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://wmtnqtyigmlcahjckpup.supabase.co; worker-src 'none'; frame-src 'none'
+  Cache-Control: no-store
+
+# Merchant embed script: short cache so fixes roll out quickly.
+/embed.js
+  Cache-Control: public, max-age=300
+  Access-Control-Allow-Origin: *
+  Cross-Origin-Resource-Policy: cross-origin
+
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
