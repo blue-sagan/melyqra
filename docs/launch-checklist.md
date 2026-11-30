@@ -34,6 +34,21 @@ Payment-specific security gates are in [security-and-launch.md](security-and-lau
 | Compressed images | ✅ | PNG and JPG assets re-encoded with sharp (palette PNG and mozjpeg), from about 348 KB down to about 125 KB in total, at the same dimensions and visually lossless (PSNR above 39 dB). |
 | Search Console | 🟡 | **Owner:** go to https://search.google.com/search-console, add a **Domain** property for `melyqratech.site` and verify it with the DNS TXT record (in Cloudflare DNS). Then submit `https://melyqra.melyqratech.site/sitemap.xml`. Bing Webmaster Tools can import from Search Console; IndexNow is already served by `worker.js`. |
 
+## Checking that M-Pesa works
+
+Two dashboard tools exist for this, both built on the same code paths that real payments use.
+
+**Settings → M-Pesa connection → Test connection** (owners and admins). Moves no money. It checks:
+
+1. Gateway settings: the consumer key, secret, callback URL, passkey encryption key and environment are all set.
+2. Payment sender: `DARAJA_STK_WORKER_ENABLED`.
+3. Safaricom login: fetches a fresh Daraja OAuth token. This is the one call that proves the consumer key and secret are right.
+4. Each active shortcode: the stored passkey can be decrypted. Safaricom only confirms the passkey itself on the first STK Push.
+
+Failures are shown in plain English with the fix (for example, `DARAJA_AUTH_HTTP_400_BODY_EMPTY` reads "Safaricom rejected the consumer key or secret"). Rate limit: 10 runs per 10 minutes per workspace. Server: `POST /merchant-admin/daraja-check` (`_shared/daraja-check.mjs`).
+
+**Test payment** (anyone with `payments:write`). Sends an STK Push to a phone (sandbox: `254708374149`) and follows it live: Payment created, Prompt sent to phone, Customer enters PIN, Payment confirmed. It shows the M-Pesa receipt or the reason it failed. The same live tracker appears when you open a created or pending payment in Transactions. Server: `GET /payments/<id>/status`. Messages: `_shared/daraja-explain.mjs`.
+
 ## Account deletion: what happens
 
 `DELETE /functions/v1/account` with `{"confirm": "<your email>"}`. The user is identified from the **verified session**, never from the request body.

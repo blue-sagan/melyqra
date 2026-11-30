@@ -182,6 +182,14 @@ export function createDarajaAdapter(config, { fetchImpl = fetch, now = () => new
   }
 
   return Object.freeze({
+    // Diagnostic only: proves the consumer key/secret by fetching a fresh
+    // OAuth token. Moves no money and never returns the token.
+    async checkCredentials() {
+      cachedToken = undefined
+      await getAccessToken()
+      return Object.freeze({ ok: true })
+    },
+
     async initiateStkPush({ destination, payment }) {
       if (!destination || !['paybill', 'buygoods'].includes(destination.type) || !/^\d{4,12}$/.test(destination.shortcode ?? '')) throw new TypeError('Invalid Daraja destination')
       if (typeof destination.id !== 'string' || !destination.id || typeof destination.passkey_encrypted !== 'string') throw new TypeError('Invalid Daraja destination credentials')
