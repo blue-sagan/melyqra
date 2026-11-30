@@ -13,38 +13,15 @@ import './pages/site.css'
 import { can } from '../supabase/functions/_shared/merchant-permissions.mjs'
 import './App.css'
 import { api, ApiError, type AccountPreview } from './api'
+import { errorMessage, formatDate, money } from './lib/format'
+import { DarajaConnectionPanel, PaymentTracker, TestPaymentView } from './pages/DarajaTools'
 
 // Kept in sync with supabase/functions/_shared/merchant-permissions.mjs;
 // the server always enforces the authoritative matrix.
 type MerchantRole = 'owner' | 'admin' | 'developer' | 'finance' | 'operations' | 'analyst'
 
 type TokenGetter = () => Promise<string | null>
-type View = 'overview' | 'transactions' | 'team' | 'api-keys' | 'refunds' | 'settlements' | 'webhooks' | 'settings'
-
-function money(amount: number, currency = 'KES') {
-  return new Intl.NumberFormat('en-KE', { style: 'currency', currency, maximumFractionDigits: 0 }).format(amount)
-}
-
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
-}
-
-function errorMessage(error: unknown): string {
-  if (error instanceof ApiError) {
-    if (error.code === 'no_membership') return 'Your account is not linked to a merchant workspace yet. If you were invited, sign in with the exact email address the invitation was sent to.'
-    if (error.code === 'invalid_token' || error.code === 'not_signed_in') return 'Your session has ended. Sign in again.'
-    if (error.code === 'already_a_member') return 'That email address is already an active member of this workspace.'
-    if (error.code === 'member_not_found') return 'That member no longer exists. Refresh the list.'
-    if (error.code === 'email_not_confirmed') return 'Confirm your email address before creating a workspace.'
-    if (error.code === 'insufficient_permission') return 'Your role does not permit this action.'
-    if (error.code === 'rate_limited') return 'Too many requests. Wait a minute and try again.'
-    if (error.code === 'payment_intents_unavailable') return 'Payment collection is not switched on yet for this workspace.'
-    if (error.code === 'live_keys_require_owner_admin') return 'Only owners and admins can create or revoke live keys.'
-    if (error.code === 'refund_execution_unavailable') return 'Refund execution is not enabled yet: M-Pesa reversals are not connected. The refund stays approved.'
-    return error.code.replace(/_/g, ' ')
-  }
-  return 'Unexpected error.'
-}
+type View = 'overview' | 'transactions' | 'test-payment' | 'team' | 'api-keys' | 'refunds' | 'settlements' | 'webhooks' | 'settings'
 
 interface PaymentRow {
   id: string
@@ -102,6 +79,7 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
   const views: { id: View; label: string; icon: IconName; visible: boolean; count?: number }[] = [
     { id: 'overview', label: 'Overview', icon: 'overview', visible: true },
     { id: 'transactions', label: 'Transactions', icon: 'transactions', visible: true, count: payments.length },
+    { id: 'test-payment', label: 'Test payment', icon: 'phone', visible: can(role, 'payments:write') },
     { id: 'refunds', label: 'Refunds', icon: 'refunds', visible: can(role, 'refunds:request') || can(role, 'refunds:approve') || can(role, 'refunds:execute') },
     { id: 'settlements', label: 'Settlements', icon: 'settlements', visible: can(role, 'settlements:read') },
     { id: 'webhooks', label: 'Webhooks', icon: 'webhooks', visible: can(role, 'webhooks:manage') || can(role, 'payments:read') },
@@ -147,12 +125,13 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
           <section className="trust-row"><span className="lock" aria-hidden="true">◈</span><span>Payments verified with Safaricom before settlement</span><span className="trust-divider" aria-hidden="true">·</span><span>Roles enforced on the server</span>{!loading && !error && <span className="trust-status"><i /> Connected to Melyqra Pay</span>}</section>
         </>}
         {view === 'transactions' && !needsOnboarding && <TransactionsView payments={payments} loading={loading} onRefresh={() => setRefreshId((current) => current + 1)} getToken={getToken} role={role} />}
+        {view === 'test-payment' && !needsOnboarding && <TestPaymentView getToken={getToken} onGoToSettings={() => setView('settings')} onPaymentFinished={() => setRefreshId((current) => current + 1)} />}
         {view === 'team' && !needsOnboarding && <TeamView getToken={getToken} role={role} />}
         {view === 'api-keys' && !needsOnboarding && <ApiKeysView getToken={getToken} role={role} />}
         {view === 'refunds' && !needsOnboarding && <RefundsView getToken={getToken} role={role} payments={payments} />}
         {view === 'settlements' && !needsOnboarding && <SettlementsView getToken={getToken} role={role} />}
         {view === 'webhooks' && !needsOnboarding && <WebhooksView getToken={getToken} role={role} />}
-        {view === 'settings' && !needsOnboarding && <><SettingsView getToken={getToken} role={role} /><AccountPanel getToken={getToken} /></>}
+        {view === 'settings' && !needsOnboarding && <>{can(role, 'destinations:manage') && <DarajaConnectionPanel getToken={getToken} onOpenTestPayment={can(role, 'payments:write') ? () => setView('test-payment') : undefined} />}<SettingsView getToken={getToken} role={role} /><AccountPanel getToken={getToken} /></>}
         <footer className="page-footer"><span>© {new Date().getFullYear()} Melyqra Pay</span><span className="page-footer-links"><Link to="/support">Support</Link><Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link></span></footer>
       </div>
     </main>
@@ -209,6 +188,7 @@ function TransactionsView({ payments, loading, onRefresh, getToken, role }: { pa
     {selected && <div className="payment-detail">
       <div className="panel-heading"><div><h2>Payment {selected.slice(0, 8)}…</h2><p>Immutable event history</p></div><button className="text-action" onClick={() => setSelected(null)}>Close <span>×</span></button></div>
       {detailError && <div className="notice error-notice" role="alert"><span>!</span><div><small>{detailError}</small></div></div>}
+      {detail && ['created', 'pending'].includes(detail.payment.status) && <PaymentTracker getToken={getToken} paymentId={selected} compact onDone={onRefresh} />}
       {detail && <>
         <div className="detail-grid">
           <span>Status</span><span className={`status-pill ${detail.payment.status}`}><i />{detail.payment.status}</span>

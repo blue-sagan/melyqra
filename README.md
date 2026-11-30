@@ -10,7 +10,7 @@ The portal has a public landing page, its own branded sign-in (email + password 
 
 The M-Pesa engine's database layer is applied and validated end-to-end on the production ref (payment intent → STK push job → verified callback outcome → signed webhook enqueue → refund with approvals → settlement reconciliation, all inside a rolled-back transaction). Shared Edge Function modules cover payment intents (API-key auth), Daraja sandbox OAuth/STK Push, callback reception with provider re-verification and replay protection, a requery worker, and signed webhook delivery with SSRF guards.
 
-All fifteen Edge Functions are deployed to the production ref from verifiable bundles (each exposes `/__build` with an AST hash that matches `scripts/bundle-functions.mjs` output), and the pg_cron/pg_net worker schedules are installed but switched off. Still pending: Daraja sandbox credentials and the first real sandbox STK push. All payment feature flags remain off and no real payments are initiated.
+All Edge Functions are deployed to the production ref from verifiable bundles (each exposes `/__build` with an AST hash that matches `scripts/bundle-functions.mjs` output), and the pg_cron/pg_net worker schedules are installed but switched off. Still pending: Daraja sandbox credentials and the first real sandbox STK push. All payment feature flags remain off and no real payments are initiated.
 
 ## Launch checklist
 
@@ -66,7 +66,7 @@ All functions validate their own credentials (`verify_jwt = false` in `supabase/
 | `telemetry` | Own origins only + per-visitor rate limit | Cookie-free analytics and scrubbed browser error reports |
 | `health` | none | Liveness probe |
 
-Run `npm run check:edge` to type-check all fifteen entrypoints (JSR imports are remapped to a vendored shim for offline type-checking; see `supabase/functions/_vendor/`).
+Run `npm run check:edge` to type-check every Edge Function entrypoint (JSR imports are remapped to a vendored shim for offline type-checking; see `supabase/functions/_vendor/`).
 
 ## Supabase audit snapshot
 
@@ -81,7 +81,7 @@ Run `npm run check:edge` to type-check all fifteen entrypoints (JSR imports are 
 ## Feature state
 
 - **Implemented:** landing page and Supabase Auth sign-in; dashboard over Edge Functions (transactions + event history, team, API keys, refunds, settlements); server-enforced role matrix shared between UI and backend; migration `20261126212000_melyqra_platform.sql` applied and validated on the production ref (memberships, payment hardening, callback receipts, refunds, API-key lifecycle, provider-job outbox, ~30 service-role RPCs); end-to-end DB flow validated in a rolled-back transaction (payment → verified outcome → signed webhook enqueue → refund → settlement).
-- **Deployed, gated off:** the fifteen Edge Functions above, including the Daraja sandbox adapter, callback verification, requery and webhook-delivery workers, plus per-key API rate limiting. Runtime flags and worker schedules remain disabled; no real payments are initiated.
+- **Deployed, gated off:** the Edge Functions above, including the Daraja sandbox adapter, callback verification, requery and webhook-delivery workers, plus per-key API rate limiting. Runtime flags and worker schedules remain disabled; no real payments are initiated.
 - **Planned / awaiting provider credentials:** real sandbox STK Push end-to-end (driver ready: `node scripts/e2e-sandbox.mjs pay`, runbook in `docs/deployment.md` §6), live Daraja traffic, and monitoring/alerting.
 - **Launch gates (non-software):** CBK authorization or a legal operating arrangement with an authorized payment provider, and ODPC registration/data-protection compliance, before processing public transactions.
 

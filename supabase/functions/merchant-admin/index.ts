@@ -4,6 +4,7 @@ import { withAuth, jsonResponse, readBoundedJson, routeSegments } from '../_shar
 import { encryptWebhookSecret, validateWebhookUrl, assertPublicHost, resolveHostDoh } from '../_shared/webhook-delivery.mjs'
 import { encryptDestinationPasskey } from '../_shared/daraja-adapter.mjs'
 import { parseKeyring } from '../_shared/keyring.mjs'
+import { runDarajaCheck } from '../_shared/daraja-check.mjs'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
 const secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>
@@ -127,6 +128,28 @@ async function handle(request: Request, ctx: { context: { userId: string; email:
     if (error?.code === '23505') return jsonResponse(409, { error: 'destination_exists' }, origin, allowedOrigins)
     if (error) return jsonResponse(503, { error: 'destination_creation_failed' }, origin, allowedOrigins)
     return jsonResponse(201, { id: destinationId }, origin, allowedOrigins)
+  }
+
+  // ---- Daraja connection test (destinations:manage). Moves no money. ----
+  if (request.method === 'POST' && parts.length === 1 && parts[0] === 'daraja-check') {
+    if (!context.can('destinations:manage')) return jsonResponse(403, { error: 'insufficient_permission' }, origin, allowedOrigins)
+    const { data: rateOk, error: rateError } = await db.rpc('check_api_rate_limit', {
+      p_merchant_id: context.merchantId,
+      p_bucket: 'dashboard_daraja_check',
+      p_limit: 10,
+      p_window_seconds: 600,
+    })
+    if (rateError) return jsonResponse(503, { error: 'rate_limit_unavailable' }, origin, allowedOrigins)
+    if (rateOk === false) return jsonResponse(429, { error: 'rate_limited' }, origin, allowedOrigins)
+    const { data: destinations, error } = await db
+      .from('destinations')
+      .select('id, type, shortcode, status, passkey_encrypted')
+      .eq('merchant_id', context.merchantId)
+      .order('created_at', { ascending: false })
+      .limit(20)
+    if (error) return jsonResponse(503, { error: 'destinations_unavailable' }, origin, allowedOrigins)
+    const report = await runDarajaCheck({ env: Deno.env.toObject(), keyring: destinationKeyring, destinations: destinations ?? [] })
+    return jsonResponse(200, report, origin, allowedOrigins)
   }
 
   // ---- Audit trail (audit:read) ----

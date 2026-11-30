@@ -180,6 +180,42 @@ export interface AccountPreview {
   other_members?: number
 }
 
+export interface DarajaCheckItem {
+  id: 'config' | 'worker' | 'oauth' | 'destinations' | 'destination'
+  ok: boolean
+  code?: string
+  codes?: string[]
+  skipped?: boolean
+  latency_ms?: number
+  destination_id?: string
+  type?: string
+  shortcode?: string
+}
+
+export interface DarajaCheckReport {
+  ok: boolean
+  environment: string
+  checked_at: string
+  checks: DarajaCheckItem[]
+}
+
+export interface PaymentStatusSnapshot {
+  id: string
+  amount: number
+  currency: string
+  phone: string
+  account_reference: string
+  status: string
+  checkout_request_id_present: boolean
+  mpesa_receipt: string | null
+  result_code: number | null
+  result_desc: string | null
+  verified_at: string | null
+  created_at: string
+  updated_at: string
+  job: { status: string; attempts: number; last_error_code: string | null; next_attempt_at: string } | null
+}
+
 export const api = {
   payments: (getToken: () => Promise<string | null>) => call<PaymentsResponse>(getToken, 'payments'),
   payment: (getToken: () => Promise<string | null>, id: string) => call<PaymentDetail>(getToken, `payments/${id}`),
@@ -215,6 +251,8 @@ export const api = {
   destinations: (getToken: () => Promise<string | null>) => call<{ destinations: Destination[] }>(getToken, 'merchant-admin/destinations'),
   createDestination: (getToken: () => Promise<string | null>, payload: { type: 'paybill' | 'buygoods'; shortcode: string; passkey: string; account_reference?: string }) =>
     call<{ id: string }>(getToken, 'merchant-admin/destinations', jsonBody(payload)),
+  darajaCheck: (getToken: () => Promise<string | null>) => call<DarajaCheckReport>(getToken, 'merchant-admin/daraja-check', jsonBody({})),
+  paymentStatus: (getToken: () => Promise<string | null>, id: string) => call<PaymentStatusSnapshot>(getToken, `payments/${encodeURIComponent(id)}/status`),
   audit: (getToken: () => Promise<string | null>) => call<{ events: AuditEvent[] }>(getToken, 'merchant-admin/audit'),
   webhookConfig: (getToken: () => Promise<string | null>) => call<{ webhook_url: string | null; updated_at: string }>(getToken, 'webhooks/config'),
   setWebhookConfig: (getToken: () => Promise<string | null>, webhook_url: string) =>
