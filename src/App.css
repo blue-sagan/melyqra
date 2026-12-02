@@ -216,3 +216,6 @@ tr.row-link { cursor: pointer; }
   .pt-steps li{flex-direction:row;text-align:left}
   .pt-steps li::before{display:none}
 }
+
+/* Simpler merchant navigation: clear task groups and less technical copy. */
+.nav-group{margin:0 0 16px}.nav-group-label{padding-top:0;padding-bottom:8px;font-size:12px;letter-spacing:1.1px;color:#9eabba}.nav-group .nav-item{min-height:44px}.sidebar-footer{line-height:1.35}.sidebar-footer b{font-size:14px}.sidebar-footer small{font-size:12px}
