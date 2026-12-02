@@ -19,3 +19,15 @@ test('the main dashboard uses plain-language home and payments labels', () => {
 test('mobile navigation prioritizes home and payments before secondary features', () => {
   assert.match(app, /primaryOrder: View\[\] = \['overview', 'transactions', 'test-payment'\]/)
 })
+
+test('first-time setup keeps webhook configuration in optional advanced settings', () => {
+  const start = app.indexOf('function OnboardingScreen')
+  const end = app.indexOf('function WebhooksView', start)
+  const onboarding = app.slice(start, end)
+  const primaryStep = onboarding.split('<details className="onboarding-advanced">')[0]
+
+  assert.match(primaryStep, /placeholder="Business name"/)
+  assert.doesNotMatch(primaryStep, /Webhook URL/)
+  assert.match(onboarding, /<summary>Advanced setup \(optional\)<\/summary>/)
+  assert.match(onboarding, /You can set it up later under Developer tools/)
+})
