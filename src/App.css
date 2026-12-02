@@ -219,3 +219,16 @@ tr.row-link { cursor: pointer; }
 
 /* Simpler merchant navigation: clear task groups and less technical copy. */
 .nav-group{margin:0 0 16px}.nav-group-label{padding-top:0;padding-bottom:8px;font-size:12px;letter-spacing:1.1px;color:#9eabba}.nav-group .nav-item{min-height:44px}.sidebar-footer{line-height:1.35}.sidebar-footer b{font-size:14px}.sidebar-footer small{font-size:12px}
+
+/* Keep first-time business setup focused on one required field. */
+.onboarding-panel .panel-heading{align-items:flex-start}
+.onboarding-panel .eyebrow{margin:0 0 8px}
+.onboarding-form{display:grid;gap:18px}
+.onboarding-business-field{display:grid;gap:8px;max-width:560px;color:var(--ink);font-weight:600}
+.onboarding-business-field .field-input{width:100%;min-width:0}
+.onboarding-advanced{max-width:680px;border-top:1px solid #e8eaee;padding-top:14px}
+.onboarding-advanced summary{cursor:pointer;color:#30445b;font-weight:600}
+.onboarding-advanced-body{display:grid;gap:8px;max-width:560px;margin-top:12px}
+.onboarding-advanced-body label{font-weight:600;color:var(--ink)}
+.onboarding-advanced-body small,.onboarding-actions small{color:#58647a;line-height:1.5}
+.onboarding-actions{display:grid;justify-items:start;gap:9px;max-width:560px}
