@@ -673,7 +673,7 @@ function MobileTabBar({ views, view, onSelect, moreOpen, onToggleMore, email, on
   views: { id: View; label: string; icon: IconName }[]; view: View; onSelect: (view: View) => void
   moreOpen: boolean; onToggleMore: () => void; email: string; onSignOut: () => void
 }) {
-  const primaryOrder: View[] = ['overview', 'transactions', 'refunds', 'settlements']
+  const primaryOrder: View[] = ['overview', 'transactions', 'test-payment']
   const primary = primaryOrder.map((id) => views.find((item) => item.id === id)).filter((item): item is typeof views[number] => Boolean(item)).slice(0, 4)
   const rest = views.filter((item) => !primary.includes(item))
   const moreActive = rest.some((item) => item.id === view)
