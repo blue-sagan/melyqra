@@ -77,38 +77,47 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
   const paidVolume = successful.reduce((sum, payment) => sum + payment.amount, 0)
 
   const views: { id: View; label: string; icon: IconName; visible: boolean; count?: number }[] = [
-    { id: 'overview', label: 'Overview', icon: 'overview', visible: true },
-    { id: 'transactions', label: 'Transactions', icon: 'transactions', visible: true, count: payments.length },
+    { id: 'overview', label: 'Home', icon: 'overview', visible: true },
+    { id: 'transactions', label: 'Payments', icon: 'transactions', visible: true, count: payments.length },
     { id: 'test-payment', label: 'Test payment', icon: 'phone', visible: can(role, 'payments:write') },
     { id: 'refunds', label: 'Refunds', icon: 'refunds', visible: can(role, 'refunds:request') || can(role, 'refunds:approve') || can(role, 'refunds:execute') },
     { id: 'settlements', label: 'Settlements', icon: 'settlements', visible: can(role, 'settlements:read') },
     { id: 'webhooks', label: 'Webhooks', icon: 'webhooks', visible: can(role, 'webhooks:manage') || can(role, 'payments:read') },
     { id: 'api-keys', label: 'API keys', icon: 'api-keys', visible: can(role, 'api_keys:manage') || can(role, 'api_keys:manage_test') },
-    { id: 'settings', label: 'Settings', icon: 'settings', visible: true },
+    { id: 'settings', label: 'Business settings', icon: 'settings', visible: true },
     { id: 'team', label: 'Team', icon: 'team', visible: can(role, 'team:read') },
   ]
 
   const visibleViews = views.filter((item) => item.visible)
+  const navGroups: { label: string; ids: View[] }[] = [
+    { label: 'EVERYDAY', ids: ['overview', 'transactions', 'test-payment'] },
+    { label: 'BUSINESS', ids: ['refunds', 'settlements', 'team', 'settings'] },
+    { label: 'DEVELOPER TOOLS', ids: ['api-keys', 'webhooks'] },
+  ]
 
   return <div className="app-shell">
     <aside className="sidebar">
       <a className="brand" href="/app" aria-label="Melyqra Pay dashboard"><BrandLockup tone="onDark" tagline /></a>
       <div className="workspace-label">WORKSPACE</div>
       <div className="merchant-switch"><span className="merchant-avatar">{role.slice(0, 1).toUpperCase()}</span><span><b>{role} workspace</b><small>Server-verified membership</small></span></div>
-      <div className="nav-label">PAYMENTS</div>
-      {visibleViews.map((item) =>
-        <button key={item.id} className={`nav-item ${view === item.id ? 'active' : ''}`} onClick={() => setView(item.id)}>
-          <span className="nav-icon"><Icon name={item.icon} /></span> {item.label}{item.count !== undefined && <span className="nav-count">{item.count}</span>}
-        </button>)}
-      <div className="nav-label spaced">ACCOUNT</div>
-      <div className="sidebar-note"><span className="secure-dot" /> Secure connection<br /><small>Supabase Auth session · verified membership</small></div>
-      <div className="sidebar-footer"><span className="secure-dot" /><span><b>Protected workspace</b><small>Roles enforced server-side</small></span></div>
+      {navGroups.map((group) => {
+        const items = group.ids.map((id) => visibleViews.find((item) => item.id === id)).filter((item): item is typeof visibleViews[number] => Boolean(item))
+        if (!items.length) return null
+        return <div className="nav-group" key={group.label}>
+          <div className="nav-label nav-group-label">{group.label}</div>
+          {items.map((item) =>
+            <button key={item.id} className={`nav-item ${view === item.id ? 'active' : ''}`} onClick={() => setView(item.id)}>
+              <span className="nav-icon"><Icon name={item.icon} /></span> {item.label}{item.count !== undefined && <span className="nav-count">{item.count}</span>}
+            </button>)}
+        </div>
+      })}
+      <div className="sidebar-footer"><span className="secure-dot" /><span><b>Your account is protected</b><small>Secure access for your team</small></span></div>
     </aside>
 
     <main className="main-area">
       <header className="topbar"><div className="breadcrumb">Workspace <span>/</span> <b>{views.find((item) => item.id === view)?.label ?? view}</b></div><div className="top-actions"><span className="environment"><i /> {role.toUpperCase()}</span><div className="divider" /><div className="account-menu"><span className="account-email" title={email}>{email}</span><button className="signout-button" onClick={onSignOut}>Sign out</button></div></div></header>
       <div className="content">
-        <div className="welcome-row"><div><div className="eyebrow">MELYQRA MERCHANT WORKSPACE <span className="live-label"><i /> VERIFIED SESSION</span></div><h1>{views.find((item) => item.id === view)?.label ?? 'Overview'}</h1><p className="subtitle">A clear view of payments moving through your business.</p></div><div className="range-select" aria-label="Record coverage">Latest 200 records</div></div>
+        <div className="welcome-row"><div><div className="eyebrow">MELYQRA MERCHANT WORKSPACE <span className="live-label"><i /> VERIFIED SESSION</span></div><h1>{views.find((item) => item.id === view)?.label ?? 'Overview'}</h1><p className="subtitle">Your payments and business activity, all in one place.</p></div><div className="range-select" aria-label="Record coverage">Latest 200 records</div></div>
 
         {error && <div className="notice error-notice" role="alert"><span aria-hidden="true">!</span><div><b>Request failed</b><small>{error}</small></div><button className="retry-button" onClick={() => setRefreshId((current) => current + 1)}>Refresh</button></div>}
 
@@ -122,7 +131,7 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
             <Metric title="FAILED PAYMENTS" value={loading ? '—' : failed.length.toLocaleString('en-KE')} change="In the latest 200 visible records" icon="x" tone="red" />
           </section>
           <section className="panel transaction-panel"><div className="panel-heading"><div><h2>Recent transactions</h2><p>Latest payment activity from your account</p></div><button className="text-action" onClick={() => setView('transactions')}>View records <span>→</span></button></div><TransactionTable payments={payments.slice(0, 6)} loading={loading} /></section>
-          <section className="trust-row"><span className="lock" aria-hidden="true">◈</span><span>Payments verified with Safaricom before settlement</span><span className="trust-divider" aria-hidden="true">·</span><span>Roles enforced on the server</span>{!loading && !error && <span className="trust-status"><i /> Connected to Melyqra Pay</span>}</section>
+          <section className="trust-row"><span className="lock" aria-hidden="true">◈</span><span>Payment status is checked before it is confirmed</span><span className="trust-divider" aria-hidden="true">·</span><span>Your team has the right access</span>{!loading && !error && <span className="trust-status"><i /> Connected to Melyqra Pay</span>}</section>
         </>}
         {view === 'transactions' && !needsOnboarding && <TransactionsView payments={payments} loading={loading} onRefresh={() => setRefreshId((current) => current + 1)} getToken={getToken} role={role} />}
         {view === 'test-payment' && !needsOnboarding && <TestPaymentView getToken={getToken} onGoToSettings={() => setView('settings')} onPaymentFinished={() => setRefreshId((current) => current + 1)} />}
