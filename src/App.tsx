@@ -505,16 +505,33 @@ function OnboardingScreen({ getToken, onDone }: { getToken: TokenGetter; onDone:
     }
   }
 
-  return <section className="panel">
-    <div className="panel-heading"><div><h2>Create your merchant workspace</h2><p>You are signed in but not linked to a merchant yet. Registering makes you the owner. Joining a teammate’s workspace instead? Ask them to invite this email address, then refresh.</p></div></div>
-    {error && <div className="notice error-notice" role="alert"><span>!</span><div><small>{error}</small></div></div>}
-    <form className="inline-form" onSubmit={(event) => void submit(event)}>
-      <div className="form-row">
-        <input className="field-input" placeholder="Business name" value={name} onChange={(event) => setName(event.target.value)} required minLength={2} maxLength={80} />
-        <input className="field-input" placeholder="Webhook URL (optional, https)" value={webhookUrl} onChange={(event) => setWebhookUrl(event.target.value)} />
-        <button className="primary-action" disabled={busy}>{busy ? 'Creating…' : 'Create workspace'}</button>
+  return <section className="panel onboarding-panel">
+    <div className="panel-heading">
+      <div>
+        <p className="eyebrow">GET STARTED</p>
+        <h2>Set up your business</h2>
+        <p>Start with your business name. You can connect payment details and finish the rest later.</p>
+        <p>Already invited to a team? Ask the owner to invite this email address, then refresh.</p>
       </div>
-      <small>A webhook signing secret is generated automatically; rotate it any time under Webhooks. Payments are disabled until provider credentials are configured.</small>
+    </div>
+    {error && <div className="notice error-notice" role="alert"><span>!</span><div><small>{error}</small></div></div>}
+    <form className="inline-form onboarding-form" onSubmit={(event) => void submit(event)}>
+      <label className="onboarding-business-field">
+        <span>Business name</span>
+        <input className="field-input" placeholder="e.g. Acme Stores" value={name} onChange={(event) => setName(event.target.value)} required minLength={2} maxLength={80} />
+      </label>
+      <details className="onboarding-advanced">
+        <summary>Advanced setup (optional)</summary>
+        <div className="onboarding-advanced-body">
+          <label htmlFor="onboarding-webhook-url">Webhook URL</label>
+          <input id="onboarding-webhook-url" className="field-input" placeholder="https://your-system.example.com/webhook" value={webhookUrl} onChange={(event) => setWebhookUrl(event.target.value)} />
+          <small>Only add this if your own software needs payment updates. You can set it up later under Developer tools → Webhooks.</small>
+        </div>
+      </details>
+      <div className="onboarding-actions">
+        <button className="primary-action" disabled={busy}>{busy ? 'Setting up…' : 'Continue'}</button>
+        <small>You can add M-Pesa payment details in Business settings. Payments stay off until your provider details are configured.</small>
+      </div>
     </form>
   </section>
 }
