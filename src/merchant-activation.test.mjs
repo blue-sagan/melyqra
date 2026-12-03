@@ -16,9 +16,9 @@ test('sandbox payment action requires a successful sandbox connection report', (
 })
 
 test('test payment view refuses sandbox submission when the environment is not verified as sandbox', () => {
-  assert.match(app, /Sandbox environment has not been verified/)
-  assert.match(app, /connectionReport/)
+  assert.match(darajaTools, /Sandbox environment has not been verified/)
   assert.match(darajaTools, /Sandbox payment is available only after a successful sandbox connection check/)
+  assert.match(app, /connectionReport/)
 })
 
 test('production connection status never offers the sandbox test action', () => {
