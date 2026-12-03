@@ -244,7 +244,7 @@ export function TestPaymentView({ getToken, connectionReport, canVerifyEnvironme
       {canVerifyEnvironment && <button className="primary-action" onClick={onGoToSettings}>Go to Business settings</button>}
     </div>}
     {destinations && destinations.length > 0 && !sandboxVerified && !paymentId && <div className="tp-empty">
-      <p><b>Sandbox environment has not been verified.</b> {connectionReport?.environment === 'production' ? 'Production credentials detected. Do not send the sandbox test number to a production shortcode.' : canVerifyEnvironment ? 'Run the no-money connection check in Business settings. The sandbox test becomes available only after every check passes.' : 'Ask a workspace owner or admin to verify the sandbox connection in Business settings before you run a test payment.'}</p>
+      <p><b>Sandbox environment has not been verified.</b> Sandbox payment is available only after a successful sandbox connection check. {connectionReport?.environment === 'production' ? 'Production credentials detected. Do not send the sandbox test number to a production shortcode.' : canVerifyEnvironment ? 'Run the no-money connection check in Business settings. The sandbox test becomes available only after every check passes.' : 'Ask a workspace owner or admin to verify the sandbox connection in Business settings before you run a test payment.'}</p>
       {canVerifyEnvironment && <button className="primary-action" onClick={onGoToSettings}>Go to Business settings</button>}
     </div>}
     {paymentId ? <>
