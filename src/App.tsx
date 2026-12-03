@@ -80,7 +80,8 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
   const pending = payments.filter((payment) => ['created', 'pending'].includes(payment.status))
   const paidVolume = successful.reduce((sum, payment) => sum + payment.amount, 0)
   const activity = buildDailyActivity(payments)
-  const sandboxPaymentCompleted = connectionReport?.environment === 'sandbox' && payments.some((payment) => payment.status === 'succeeded' && payment.phone === SANDBOX_TEST_PHONE && payment.description === 'Dashboard test')
+  const sandboxVerified = connectionReport?.ok === true && connectionReport?.environment === 'sandbox'
+  const sandboxPaymentCompleted = sandboxVerified && payments.some((payment) => payment.status === 'succeeded' && payment.phone === SANDBOX_TEST_PHONE && payment.description === 'Dashboard test')
 
   const views: { id: View; label: string; icon: IconName; visible: boolean; count?: number }[] = [
     { id: 'overview', label: 'Home', icon: 'overview', visible: true },
