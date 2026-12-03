@@ -53,3 +53,31 @@ test('robots points to sitemap and lets crawlers read noindex directives on priv
   assert.match(robots, /Allow: \/\n/)
   assert.doesNotMatch(robots, /Disallow: \/(app|auth|reset-password|checkout)/)
 })
+
+const worker = readFileSync(new URL('../worker.js', import.meta.url), 'utf8')
+
+test('public information routes include crawlable initial HTML', () => {
+  for (const [name, minimumWords, phrase] of [
+    ['PRIVACY_FALLBACK', 300, 'Kenya Data Protection Act, 2019'],
+    ['TERMS_FALLBACK', 250, 'sandbox preview'],
+    ['SUPPORT_FALLBACK', 180, 'Melyqra Pay support'],
+  ]) {
+    const prefix = 'const ' + name + ' = `'
+    const start = worker.indexOf(prefix)
+    assert.notEqual(start, -1, name + ' is defined in the Worker')
+    const contentStart = start + prefix.length
+    const end = worker.indexOf('`;', contentStart)
+    assert.notEqual(end, -1, name + ' template literal is closed')
+    const fallback = worker.slice(contentStart, end)
+    const visible = fallback.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, ' ').trim().split(/\s+/).filter(Boolean)
+    assert.ok(visible.length >= minimumWords, name + ' contains substantial crawlable copy')
+    assert.match(fallback, /<h1\b/, name + ' contains a primary heading')
+    assert.ok(fallback.includes(phrase), name + ' covers its primary topic')
+  }
+})
+
+test('public information routes inject static content and WebPage schema before SPA rendering', () => {
+  assert.ok(worker.includes('if (page.fallback)'), 'route-specific fallback content is injected')
+  assert.ok(worker.includes("html = html.replace(/<div id="), 'fallback content is inserted into the SPA root')
+  assert.ok(worker.includes('"@type": "WebPage"'), 'public routes receive WebPage structured data')
+})
