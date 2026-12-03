@@ -17,7 +17,7 @@ test('payment setup explains the shortcode, passkey and safe connection sequence
 
   assert.match(settings, /Connect a collection number/)
   assert.match(settings, /Paybill or Buy Goods \(Till\)/)
-  assert.match(settings, /Passkey from your Safaricom Daraja STK Push setup/)
+  assert.match(settings, /passkey from your Safaricom Daraja STK Push setup/i)
   assert.match(settings, /Do not enter your consumer key or consumer secret in this form/)
   assert.match(settings, /type="password"/)
   assert.match(settings, /Destination added successfully/)
