@@ -6,6 +6,7 @@ const app = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8')
 
 test('dashboard activity labels its 14-day data as a recent-record view', () => {
   assert.match(app, /Payment activity/)
+  assert.match(app, /Loading recent activity/)
   assert.match(app, /latest \{recordCount\} records/)
   assert.match(app, /only verified successful payments contribute to volume/)
 })
