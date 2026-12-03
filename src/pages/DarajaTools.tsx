@@ -39,7 +39,7 @@ function Mark({ ok }: { ok: boolean }) {
   </span>
 }
 
-export function DarajaConnectionPanel({ getToken, onOpenTestPayment }: { getToken: TokenGetter; onOpenTestPayment?: () => void }) {
+export function DarajaConnectionPanel({ getToken, onOpenTestPayment, onReportChange }: { getToken: TokenGetter; onOpenTestPayment?: () => void; onReportChange?: (report: DarajaCheckReport | null) => void }) {
   const [report, setReport] = useState<DarajaCheckReport | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -48,8 +48,12 @@ export function DarajaConnectionPanel({ getToken, onOpenTestPayment }: { getToke
     setBusy(true)
     setError('')
     try {
-      setReport(await api.darajaCheck(getToken))
+      const nextReport = await api.darajaCheck(getToken)
+      setReport(nextReport)
+      onReportChange?.(nextReport)
     } catch (checkError) {
+      setReport(null)
+      onReportChange?.(null)
       setError(errorMessage(checkError))
     } finally {
       setBusy(false)
@@ -67,10 +71,11 @@ export function DarajaConnectionPanel({ getToken, onOpenTestPayment }: { getToke
       <div className={`dj-summary ${report.ok ? 'ok' : 'bad'}`}>
         <Mark ok={report.ok} />
         <div>
-          <b>{report.ok ? 'Everything is ready for a test payment' : 'Something needs attention'}</b>
+          <b>{report.ok ? report.environment === 'sandbox' ? 'Sandbox connection verified' : 'Production connection verified' : 'Something needs attention'}</b>
           <small>{report.environment === 'production' ? 'LIVE' : 'SANDBOX'} · checked {formatDate(report.checked_at)}</small>
         </div>
-        {report.ok && onOpenTestPayment && <button className="retry-button" onClick={onOpenTestPayment}>Send a test payment</button>}
+        {report.ok && report.environment === 'sandbox' && onOpenTestPayment && <button className="retry-button" onClick={onOpenTestPayment}>Send sandbox test</button>}
+        {report.environment === 'production' && <small className="dj-live-blocked">Production credentials detected. Sandbox test is unavailable, and live payments remain disabled by Melyqra.</small>}
       </div>
       <ul className="dj-list">
         {report.checks.map((item, index) => {
@@ -177,7 +182,7 @@ function newIdempotencyKey() {
   return `dashboard-test-${random}`
 }
 
-export function TestPaymentView({ getToken, onGoToSettings, onPaymentFinished }: { getToken: TokenGetter; onGoToSettings: () => void; onPaymentFinished?: () => void }) {
+export function TestPaymentView({ getToken, connectionReport, canVerifyEnvironment, onGoToSettings, onPaymentFinished }: { getToken: TokenGetter; connectionReport: Pick<DarajaCheckReport, 'ok' | 'environment'> | null; canVerifyEnvironment: boolean; onGoToSettings: () => void; onPaymentFinished?: () => void }) {
   const [destinations, setDestinations] = useState<Destination[] | null>(null)
   const [loadError, setLoadError] = useState('')
   const [form, setForm] = useState({ destination_id: '', phone: SANDBOX_TEST_PHONE, amount: '1', account_reference: 'TEST' })
@@ -185,6 +190,7 @@ export function TestPaymentView({ getToken, onGoToSettings, onPaymentFinished }:
   const [error, setError] = useState('')
   const [paymentId, setPaymentId] = useState<string | null>(null)
   const idempotencyKey = useRef(newIdempotencyKey())
+  const sandboxVerified = connectionReport?.ok === true && connectionReport?.environment === 'sandbox'
 
   useEffect(() => {
     let live = true
@@ -235,15 +241,18 @@ export function TestPaymentView({ getToken, onGoToSettings, onPaymentFinished }:
     {loadError && <div className="notice error-notice" role="alert"><span aria-hidden="true">!</span><div><small>{loadError}</small></div></div>}
     {destinations && destinations.length === 0 && <div className="tp-empty">
       <p><b>Add a shortcode first.</b> A test payment needs an active Paybill or Till number with its passkey.</p>
-      <button className="primary-action" onClick={onGoToSettings}>Go to Settings</button>
+      {canVerifyEnvironment && <button className="primary-action" onClick={onGoToSettings}>Go to Business settings</button>}
+    </div>}
+    {destinations && destinations.length > 0 && !sandboxVerified && !paymentId && <div className="tp-empty">
+      <p><b>Sandbox environment has not been verified.</b> Sandbox payment is available only after a successful sandbox connection check. {connectionReport?.environment === 'production' ? 'Production credentials detected. Do not send the sandbox test number to a production shortcode.' : canVerifyEnvironment ? 'Run the no-money connection check in Business settings. The sandbox test becomes available only after every check passes.' : 'Ask a workspace owner or admin to verify the sandbox connection in Business settings before you run a test payment.'}</p>
+      {canVerifyEnvironment && <button className="primary-action" onClick={onGoToSettings}>Go to Business settings</button>}
     </div>}
     {paymentId ? <>
       <PaymentTracker getToken={getToken} paymentId={paymentId} onDone={onPaymentFinished} />
       <div className="tp-actions"><button className="retry-button" onClick={reset}>Send another test</button></div>
-    </> : destinations && destinations.length > 0 && <form className="tp-form" onSubmit={(event) => void submit(event)} noValidate>
+    </> : destinations && destinations.length > 0 && sandboxVerified && <form className="tp-form" onSubmit={(event) => void submit(event)} noValidate>
       <div className="tp-note" role="note">
-        <b>Sandbox:</b> use Safaricom’s test number <button type="button" className="text-action" onClick={() => setForm({ ...form, phone: SANDBOX_TEST_PHONE })}>{SANDBOX_TEST_PHONE}</button> — no real money moves.
-        <span> <b>Live:</b> the phone owner is really charged, so use your own phone and KES 1.</span>
+        <b>Verified sandbox:</b> use Safaricom’s test number <button type="button" className="text-action" onClick={() => setForm({ ...form, phone: SANDBOX_TEST_PHONE })}>{SANDBOX_TEST_PHONE}</button>. No real money moves in this sandbox environment.
       </div>
       <label>Shortcode
         <select className="field-input" value={form.destination_id} onChange={(event) => setForm({ ...form, destination_id: event.target.value })} required>
