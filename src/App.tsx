@@ -14,6 +14,7 @@ import { can } from '../supabase/functions/_shared/merchant-permissions.mjs'
 import './App.css'
 import { api, ApiError, type AccountPreview } from './api'
 import { errorMessage, formatDate, money } from './lib/format'
+import { buildDailyActivity, type DailyPaymentActivity } from './lib/dashboard-metrics.mjs'
 import { DarajaConnectionPanel, PaymentTracker, TestPaymentView } from './pages/DarajaTools'
 
 // Kept in sync with supabase/functions/_shared/merchant-permissions.mjs;
@@ -75,6 +76,7 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
   const failed = payments.filter((payment) => payment.status === 'failed')
   const pending = payments.filter((payment) => ['created', 'pending'].includes(payment.status))
   const paidVolume = successful.reduce((sum, payment) => sum + payment.amount, 0)
+  const activity = buildDailyActivity(payments)
 
   const views: { id: View; label: string; icon: IconName; visible: boolean; count?: number }[] = [
     { id: 'overview', label: 'Home', icon: 'overview', visible: true },
@@ -130,6 +132,7 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
             <Metric title="PENDING PAYMENTS" value={loading ? '—' : pending.length.toLocaleString('en-KE')} change="In the latest 200 visible records" icon="clock" tone="amber" />
             <Metric title="FAILED PAYMENTS" value={loading ? '—' : failed.length.toLocaleString('en-KE')} change="In the latest 200 visible records" icon="x" tone="red" />
           </section>
+          <PaymentActivityChart activity={activity} recordCount={payments.length} loading={loading} />
           <section className="panel transaction-panel"><div className="panel-heading"><div><h2>Recent transactions</h2><p>Latest payment activity from your account</p></div><button className="text-action" onClick={() => setView('transactions')}>View records <span>→</span></button></div><TransactionTable payments={payments.slice(0, 6)} loading={loading} /></section>
           <section className="trust-row"><span className="lock" aria-hidden="true">◈</span><span>Payment status is checked before it is confirmed</span><span className="trust-divider" aria-hidden="true">·</span><span>Your team has the right access</span>{!loading && !error && <span className="trust-status"><i /> Connected to Melyqra Pay</span>}</section>
         </>}
@@ -610,6 +613,7 @@ function SettingsView({ getToken, role }: { getToken: TokenGetter; role: Merchan
   const [events, setEvents] = useState<Awaited<ReturnType<typeof api.audit>>['events']>([])
   const [form, setForm] = useState({ type: 'paybill' as 'paybill' | 'buygoods', shortcode: '', passkey: '', account_reference: '' })
   const [error, setError] = useState('')
+  const [savedMessage, setSavedMessage] = useState('')
   const [busy, setBusy] = useState(false)
 
   async function load() {
@@ -625,6 +629,7 @@ function SettingsView({ getToken, role }: { getToken: TokenGetter; role: Merchan
     event.preventDefault()
     setBusy(true)
     setError('')
+    setSavedMessage('')
     try {
       await api.createDestination(getToken, {
         type: form.type,
@@ -633,14 +638,25 @@ function SettingsView({ getToken, role }: { getToken: TokenGetter; role: Merchan
         account_reference: form.account_reference.trim() || undefined,
       })
       setForm({ type: 'paybill', shortcode: '', passkey: '', account_reference: '' })
+      setSavedMessage('Destination added successfully. The passkey was encrypted and will not be shown again.')
       await load()
     } catch (createError) { setError(errorMessage(createError)) } finally { setBusy(false) }
   }
 
   return <>
-    <section className="panel">
-      <div className="panel-heading"><div><h2>Destinations</h2><p>M-Pesa shortcodes that receive STK Push collections</p></div><button className="text-action" onClick={() => void load()}>Refresh <span>↻</span></button></div>
+    <section className="panel destination-panel">
+      <div className="panel-heading"><div><h2>Connect a collection number</h2><p>Add your Safaricom Paybill or Buy Goods (Till) number for M-Pesa STK Push collections.</p></div><button className="text-action" onClick={() => void load()}>Refresh <span>↻</span></button></div>
+      <div className="destination-guide">
+        <ol>
+          <li><b>Choose the number type.</b><span>Select Paybill or Buy Goods (Till), matching the number you are registering.</span></li>
+          <li><b>Enter the shortcode and STK Push passkey.</b><span>Use the passkey from your Safaricom Daraja STK Push setup. The passkey is encrypted before storage and is never displayed again.</span></li>
+          <li><b>Test the connection.</b><span>Run the M-Pesa connection check above, then send a sandbox test payment before using live payments.</span></li>
+        </ol>
+        <p className="destination-security-note">Do not enter your consumer key or consumer secret in this form. This form only stores the collection shortcode and its STK Push passkey.</p>
+      </div>
       {error && <div className="notice error-notice" role="alert"><span>!</span><div><small>{error}</small></div></div>}
+      {savedMessage && <div className="notice info-notice destination-saved" role="status"><span>✓</span><div><b>Destination added successfully</b><small>The passkey was encrypted and will not be shown again.</small></div></div>}
+      <div className="destination-list-heading"><h3>Configured collection numbers</h3><span>{destinations.length} saved</span></div>
       <div className="table-scroll"><table><thead><tr><th scope="col">ID</th><th scope="col">TYPE</th><th scope="col">SHORTCODE</th><th scope="col">STATUS</th><th scope="col">CREATED</th></tr></thead><tbody>
         {destinations.map((destination) => <tr key={destination.id}>
           <td><code>{destination.id.slice(0, 16)}…</code></td>
@@ -649,21 +665,34 @@ function SettingsView({ getToken, role }: { getToken: TokenGetter; role: Merchan
           <td><span className={`status-pill ${destination.status === 'active' ? 'succeeded' : 'pending'}`}>{destination.status}</span></td>
           <td>{formatDate(destination.created_at)}</td>
         </tr>)}
-        {destinations.length === 0 && <tr><td colSpan={5}><div className="table-state">No destinations configured.</div></td></tr>}
+        {destinations.length === 0 && <tr><td colSpan={5}><div className="table-state">No collection numbers have been added yet.</div></td></tr>}
       </tbody></table></div>
-      {canManageDestinations && <form className="inline-form" onSubmit={(event) => void submit(event)}>
-        <h3>Add a destination</h3>
-        <div className="form-row">
-          <select className="field-input" value={form.type} onChange={(event) => setForm({ ...form, type: event.target.value as 'paybill' | 'buygoods' })}>
-            <option value="paybill">Paybill</option>
-            <option value="buygoods">Buy Goods (Till)</option>
-          </select>
-          <input className="field-input" placeholder="Shortcode (digits)" value={form.shortcode} onChange={(event) => setForm({ ...form, shortcode: event.target.value })} required minLength={4} maxLength={12} pattern="[0-9]{4,12}" />
-          <input className="field-input" type="password" placeholder="Passkey" value={form.passkey} onChange={(event) => setForm({ ...form, passkey: event.target.value })} required minLength={8} maxLength={64} />
-          <input className="field-input" placeholder="Account reference (optional)" value={form.account_reference} onChange={(event) => setForm({ ...form, account_reference: event.target.value })} maxLength={12} />
-          <button className="primary-action" disabled={busy}>{busy ? 'Adding…' : 'Add'}</button>
+      {canManageDestinations && <form className="inline-form destination-form" onSubmit={(event) => void submit(event)}>
+        <h3>Add a collection number</h3>
+        <div className="destination-form-grid">
+          <label className="destination-field">Number type
+            <select className="field-input" value={form.type} onChange={(event) => setForm({ ...form, type: event.target.value as 'paybill' | 'buygoods' })}>
+              <option value="paybill">Paybill</option>
+              <option value="buygoods">Buy Goods (Till)</option>
+            </select>
+          </label>
+          <label className="destination-field">Shortcode
+            <input className="field-input" inputMode="numeric" autoComplete="off" placeholder="Digits from your Paybill or Till" value={form.shortcode} onChange={(event) => setForm({ ...form, shortcode: event.target.value })} required minLength={4} maxLength={12} pattern="[0-9]{4,12}" />
+            <small>Use the Safaricom collection number, not your phone number.</small>
+          </label>
+          <label className="destination-field">STK Push passkey
+            <input className="field-input" type="password" autoComplete="new-password" placeholder="Paste your STK Push passkey" value={form.passkey} onChange={(event) => setForm({ ...form, passkey: event.target.value })} required minLength={8} maxLength={64} />
+            <small>Passkey from your Safaricom Daraja STK Push setup. It is encrypted before storage.</small>
+          </label>
+          <label className="destination-field">Account reference <span>(optional)</span>
+            <input className="field-input" placeholder="e.g. INVOICE" value={form.account_reference} onChange={(event) => setForm({ ...form, account_reference: event.target.value })} maxLength={12} />
+            <small>Optional default Paybill reference. Leave blank to use the reference provided with each payment.</small>
+          </label>
         </div>
-        <small>The passkey is encrypted with an envelope key before storage and never displayed again.</small>
+        <div className="destination-form-footer">
+          <small>Your passkey is stored encrypted and cannot be viewed again after saving.</small>
+          <button className="primary-action" disabled={busy}>{busy ? 'Adding…' : 'Add collection number'}</button>
+        </div>
       </form>}
     </section>
     {canReadAudit && <section className="panel">
@@ -679,6 +708,34 @@ function SettingsView({ getToken, role }: { getToken: TokenGetter; role: Merchan
       </tbody></table></div>
     </section>}
   </>
+}
+
+
+function PaymentActivityChart({ activity, recordCount, loading }: { activity: DailyPaymentActivity[]; recordCount: number; loading: boolean }) {
+  const peak = Math.max(0, ...activity.map((day) => day.successfulAmount))
+  const total = activity.reduce((sum, day) => sum + day.successfulAmount, 0)
+  const hasPayments = activity.some((day) => day.count > 0)
+  const dateLabel = new Intl.DateTimeFormat('en-KE', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+
+  return <section className="panel activity-panel" aria-labelledby="activity-title">
+    <div className="panel-heading">
+      <div><h2 id="activity-title">Payment activity</h2><p>Successful collection volume over the last 14 days</p></div>
+      <div className="activity-total"><b>{money(total)}</b><small>Successful payment volume</small></div>
+    </div>
+    <div className="activity-bars" role="list" aria-label="Daily payment activity for the last 14 days">
+      {activity.map((day) => {
+        const label = dateLabel.format(new Date(`${day.date}T00:00:00.000Z`))
+        const height = peak > 0 ? Math.max(day.successfulAmount > 0 ? 5 : 0, (day.successfulAmount / peak) * 100) : 0
+        return <div className="activity-day" role="listitem" key={day.date} aria-label={`${label}: ${day.count} payments, ${money(day.successfulAmount)} successful volume`}>
+          <div className="activity-track" aria-hidden="true"><span style={{ height: `${height}%` }} /></div>
+          <small className="activity-date">{label}</small>
+          <small className="activity-count">{day.count} {day.count === 1 ? 'payment' : 'payments'}</small>
+        </div>
+      })}
+    </div>
+    {loading ? <p className="activity-empty">Loading recent activity…</p> : !hasPayments && <p className="activity-empty">No payment activity in this 14-day window yet.</p>}
+    <p className="activity-footnote">Based on latest {recordCount} records returned by the dashboard. Only verified successful payments contribute to volume.</p>
+  </section>
 }
 
 function Metric({ title, value, change, icon, tone }: { title: string; value: string; change: string; icon: IconName; tone: string }) {

@@ -232,3 +232,57 @@ tr.row-link { cursor: pointer; }
 .onboarding-advanced-body label{font-weight:600;color:var(--ink)}
 .onboarding-advanced-body small,.onboarding-actions small{color:#58647a;line-height:1.5}
 .onboarding-actions{display:grid;justify-items:start;gap:9px;max-width:560px}
+
+
+/* Recent payments chart: intentionally scoped to the latest records loaded by the dashboard. */
+.activity-panel{padding-bottom:18px}
+.activity-panel .panel-heading{align-items:flex-start}
+.activity-total{display:grid;justify-items:end;gap:3px;white-space:nowrap}
+.activity-total b{font:800 21px 'Manrope Variable',Manrope,sans-serif;color:var(--ink)}
+.activity-total small,.activity-footnote{font-size:13px;color:#68758a}
+.activity-bars{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:8px;padding:4px 20px 0;align-items:end}
+.activity-day{display:grid;grid-template-rows:112px auto auto;gap:5px;min-width:0;text-align:center}
+.activity-track{display:flex;align-items:flex-end;justify-content:center;overflow:hidden;border-radius:7px 7px 3px 3px;background:#f0f3f6}
+.activity-track span{display:block;width:min(70%,22px);min-height:0;border-radius:6px 6px 2px 2px;background:linear-gradient(180deg,#d8b86a,#a97b27);transition:height .25s ease}
+.activity-date{font-size:12px;color:#56627a;white-space:nowrap}
+.activity-count{font-size:11px;color:#7a879a;white-space:nowrap}
+.activity-empty{margin:12px 20px 0;color:#68758a;font-size:14px}
+.activity-footnote{margin:12px 20px 0;line-height:1.5}
+.destination-guide{margin:0 20px 18px;padding:14px 16px;border:1px solid #e4e9ef;border-radius:10px;background:#f8fafc}
+.destination-guide ol{list-style:none;counter-reset:destination-step;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:0;padding:0}
+.destination-guide li{counter-increment:destination-step;display:grid;grid-template-columns:25px 1fr;gap:5px 8px;align-content:start}
+.destination-guide li::before{content:counter(destination-step);grid-row:span 2;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:#f2e7ce;color:#805d22;font-size:12px;font-weight:800}
+.destination-guide li b{font-size:14px;color:var(--ink)}
+.destination-guide li span{font-size:13px;line-height:1.45;color:#5a6679}
+.destination-security-note{margin:12px 0 0;padding-top:11px;border-top:1px solid #e3e8ee;font-size:13px;line-height:1.45;color:#59677c}
+.destination-list-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px 8px;border-top:1px solid #edf0f4}
+.destination-list-heading h3{margin:0;font-size:15px;color:var(--ink)}
+.destination-list-heading span{font-size:13px;color:#68758a}
+.destination-form{margin:14px 20px 0;padding:16px 0 0}
+.destination-form h3{font-size:16px}
+.destination-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.destination-field{display:grid;align-content:start;gap:7px;font-size:14px;font-weight:700;color:#29364b}
+.destination-field>span{font-weight:500;color:#68758a}
+.destination-field .field-input{width:100%;min-height:44px}
+.destination-field small,.destination-form-footer small{font-size:12px;line-height:1.45;font-weight:400;color:#68758a}
+.destination-form-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.destination-saved{margin:0 20px 14px}
+@media(max-width:860px){
+  .activity-bars{gap:5px;padding-inline:14px}
+  .activity-day{grid-template-rows:86px auto auto;gap:4px}
+  .activity-date{font-size:11px}
+  .activity-count{font-size:10px}
+  .activity-total b{font-size:18px}
+  .destination-guide{margin-inline:16px;padding:13px}
+  .destination-guide ol{grid-template-columns:1fr;gap:12px}
+  .destination-form{margin-inline:16px}
+  .destination-form-grid{grid-template-columns:1fr}
+  .destination-list-heading{padding-inline:16px}
+  .destination-form-footer{align-items:stretch;flex-direction:column}
+  .destination-form-footer .primary-action{width:100%;min-height:46px}
+  .destination-saved{margin-inline:16px}
+}
+@media(max-width:420px){
+  .activity-bars{grid-template-columns:repeat(14,minmax(17px,1fr));overflow-x:auto;padding-bottom:4px}
+  .activity-day{grid-template-rows:72px auto auto}
+}
