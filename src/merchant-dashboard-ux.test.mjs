@@ -8,7 +8,7 @@ test('dashboard activity labels its 14-day data as a recent-record view', () => 
   assert.match(app, /Payment activity/)
   assert.match(app, /Loading recent activity/)
   assert.match(app, /latest \{recordCount\} records/)
-  assert.match(app, /only verified successful payments contribute to volume/)
+  assert.match(app, /Only verified successful payments contribute to volume/)
 })
 
 test('payment setup explains the shortcode, passkey and safe connection sequence', () => {
