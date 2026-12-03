@@ -132,7 +132,7 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
             <Metric title="PENDING PAYMENTS" value={loading ? '—' : pending.length.toLocaleString('en-KE')} change="In the latest 200 visible records" icon="clock" tone="amber" />
             <Metric title="FAILED PAYMENTS" value={loading ? '—' : failed.length.toLocaleString('en-KE')} change="In the latest 200 visible records" icon="x" tone="red" />
           </section>
-          <PaymentActivityChart activity={activity} recordCount={payments.length} />
+          <PaymentActivityChart activity={activity} recordCount={payments.length} loading={loading} />
           <section className="panel transaction-panel"><div className="panel-heading"><div><h2>Recent transactions</h2><p>Latest payment activity from your account</p></div><button className="text-action" onClick={() => setView('transactions')}>View records <span>→</span></button></div><TransactionTable payments={payments.slice(0, 6)} loading={loading} /></section>
           <section className="trust-row"><span className="lock" aria-hidden="true">◈</span><span>Payment status is checked before it is confirmed</span><span className="trust-divider" aria-hidden="true">·</span><span>Your team has the right access</span>{!loading && !error && <span className="trust-status"><i /> Connected to Melyqra Pay</span>}</section>
         </>}
@@ -711,7 +711,7 @@ function SettingsView({ getToken, role }: { getToken: TokenGetter; role: Merchan
 }
 
 
-function PaymentActivityChart({ activity, recordCount }: { activity: DailyPaymentActivity[]; recordCount: number }) {
+function PaymentActivityChart({ activity, recordCount, loading }: { activity: DailyPaymentActivity[]; recordCount: number; loading: boolean }) {
   const peak = Math.max(0, ...activity.map((day) => day.successfulAmount))
   const total = activity.reduce((sum, day) => sum + day.successfulAmount, 0)
   const hasPayments = activity.some((day) => day.count > 0)
@@ -733,7 +733,7 @@ function PaymentActivityChart({ activity, recordCount }: { activity: DailyPaymen
         </div>
       })}
     </div>
-    {!hasPayments && <p className="activity-empty">No payment activity in this 14-day window yet.</p>}
+    {loading ? <p className="activity-empty">Loading recent activity…</p> : !hasPayments && <p className="activity-empty">No payment activity in this 14-day window yet.</p>}
     <p className="activity-footnote">Based on latest {recordCount} records returned by the dashboard. Only verified successful payments contribute to volume.</p>
   </section>
 }
