@@ -51,7 +51,26 @@ test('a production environment blocks sandbox testing even when credentials pass
   assert.equal(step(checklist, 'live').state, 'blocked')
 })
 
-test('a failed connection check keeps sandbox testing blocked pending a fix', () => {
+test('a failed production connection check still blocks the sandbox test', () => {
+  const checklist = buildActivationChecklist({
+    destinationCount: 1,
+    connectionReport: { ok: false, environment: 'production' },
+  })
+
+  assert.equal(step(checklist, 'connection').state, 'action')
+  assert.equal(step(checklist, 'sandbox').state, 'blocked')
+})
+
+test('an unsupported gateway environment blocks sandbox testing', () => {
+  const checklist = buildActivationChecklist({
+    destinationCount: 1,
+    connectionReport: { ok: true, environment: 'staging' },
+  })
+
+  assert.equal(step(checklist, 'sandbox').state, 'blocked')
+})
+
+test('a failed sandbox connection check keeps sandbox testing waiting pending a fix', () => {
   const checklist = buildActivationChecklist({
     destinationCount: 1,
     connectionReport: { ok: false, environment: 'sandbox' },
