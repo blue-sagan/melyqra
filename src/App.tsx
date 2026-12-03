@@ -12,10 +12,11 @@ import { usePageMeta } from './lib/page-meta'
 import './pages/site.css'
 import { can } from '../supabase/functions/_shared/merchant-permissions.mjs'
 import './App.css'
-import { api, ApiError, type AccountPreview } from './api'
+import { api, ApiError, type AccountPreview, type DarajaCheckReport, type Destination } from './api'
 import { errorMessage, formatDate, money } from './lib/format'
 import { buildDailyActivity, type DailyPaymentActivity } from './lib/dashboard-metrics.mjs'
-import { DarajaConnectionPanel, PaymentTracker, TestPaymentView } from './pages/DarajaTools'
+import { buildActivationChecklist } from './lib/activation-checklist.mjs'
+import { DarajaConnectionPanel, PaymentTracker, SANDBOX_TEST_PHONE, TestPaymentView } from './pages/DarajaTools'
 
 // Kept in sync with supabase/functions/_shared/merchant-permissions.mjs;
 // the server always enforces the authoritative matrix.
@@ -33,6 +34,7 @@ interface PaymentRow {
   created_at: string
   phone?: string
   account_reference?: string
+  description?: string | null
 }
 
 function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut: () => void }) {
@@ -46,6 +48,7 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [needsOnboarding, setNeedsOnboarding] = useState(false)
+  const [connectionReport, setConnectionReport] = useState<DarajaCheckReport | null>(null)
   const [refreshId, setRefreshId] = useState(0)
 
   useEffect(() => {
@@ -77,6 +80,7 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
   const pending = payments.filter((payment) => ['created', 'pending'].includes(payment.status))
   const paidVolume = successful.reduce((sum, payment) => sum + payment.amount, 0)
   const activity = buildDailyActivity(payments)
+  const sandboxPaymentCompleted = connectionReport?.environment === 'sandbox' && payments.some((payment) => payment.status === 'succeeded' && payment.phone === SANDBOX_TEST_PHONE && payment.description === 'Dashboard test')
 
   const views: { id: View; label: string; icon: IconName; visible: boolean; count?: number }[] = [
     { id: 'overview', label: 'Home', icon: 'overview', visible: true },
@@ -126,6 +130,7 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
         {needsOnboarding && <><OnboardingScreen getToken={getToken} onDone={() => setRefreshId((current) => current + 1)} /><AccountPanel getToken={getToken} /></>}
 
         {!needsOnboarding && view === 'overview' && <>
+          {can(role, 'destinations:manage') && <MerchantActivationChecklist getToken={getToken} connectionReport={connectionReport} sandboxPaymentCompleted={sandboxPaymentCompleted} onGoToSettings={() => setView('settings')} onGoToSandboxTest={() => setView('test-payment')} />}
           <section className="metrics-grid" aria-label="Payment metrics">
             <Metric title="PAYMENT VOLUME" value={loading ? '—' : money(paidVolume)} change="Successful total in loaded records" icon="trend" tone="gold" />
             <Metric title="SUCCESSFUL PAYMENTS" value={loading ? '—' : successful.length.toLocaleString('en-KE')} change="In the latest 200 visible records" icon="check" tone="green" />
@@ -137,13 +142,13 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
           <section className="trust-row"><span className="lock" aria-hidden="true">◈</span><span>Payment status is checked before it is confirmed</span><span className="trust-divider" aria-hidden="true">·</span><span>Your team has the right access</span>{!loading && !error && <span className="trust-status"><i /> Connected to Melyqra Pay</span>}</section>
         </>}
         {view === 'transactions' && !needsOnboarding && <TransactionsView payments={payments} loading={loading} onRefresh={() => setRefreshId((current) => current + 1)} getToken={getToken} role={role} />}
-        {view === 'test-payment' && !needsOnboarding && <TestPaymentView getToken={getToken} onGoToSettings={() => setView('settings')} onPaymentFinished={() => setRefreshId((current) => current + 1)} />}
+        {view === 'test-payment' && !needsOnboarding && <TestPaymentView getToken={getToken} connectionReport={connectionReport} canVerifyEnvironment={can(role, 'destinations:manage')} onGoToSettings={() => setView('settings')} onPaymentFinished={() => setRefreshId((current) => current + 1)} />}
         {view === 'team' && !needsOnboarding && <TeamView getToken={getToken} role={role} />}
         {view === 'api-keys' && !needsOnboarding && <ApiKeysView getToken={getToken} role={role} />}
         {view === 'refunds' && !needsOnboarding && <RefundsView getToken={getToken} role={role} payments={payments} />}
         {view === 'settlements' && !needsOnboarding && <SettlementsView getToken={getToken} role={role} />}
         {view === 'webhooks' && !needsOnboarding && <WebhooksView getToken={getToken} role={role} />}
-        {view === 'settings' && !needsOnboarding && <>{can(role, 'destinations:manage') && <DarajaConnectionPanel getToken={getToken} onOpenTestPayment={can(role, 'payments:write') ? () => setView('test-payment') : undefined} />}<SettingsView getToken={getToken} role={role} /><AccountPanel getToken={getToken} /></>}
+        {view === 'settings' && !needsOnboarding && <>{can(role, 'destinations:manage') && <DarajaConnectionPanel getToken={getToken} onReportChange={setConnectionReport} onOpenTestPayment={can(role, 'payments:write') ? () => setView('test-payment') : undefined} />}<SettingsView getToken={getToken} role={role} /><AccountPanel getToken={getToken} /></>}
         <footer className="page-footer"><span>© {new Date().getFullYear()} Melyqra Pay</span><span className="page-footer-links"><Link to="/support">Support</Link><Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link></span></footer>
       </div>
     </main>
@@ -710,6 +715,68 @@ function SettingsView({ getToken, role }: { getToken: TokenGetter; role: Merchan
   </>
 }
 
+
+
+function MerchantActivationChecklist({ getToken, connectionReport, sandboxPaymentCompleted, onGoToSettings, onGoToSandboxTest }: {
+  getToken: TokenGetter
+  connectionReport: Pick<DarajaCheckReport, 'ok' | 'environment'> | null
+  sandboxPaymentCompleted: boolean
+  onGoToSettings: () => void
+  onGoToSandboxTest: () => void
+}) {
+  const [destinations, setDestinations] = useState<Destination[] | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [reloadId, setReloadId] = useState(0)
+
+  useEffect(() => {
+    let live = true
+    setLoading(true)
+    setError('')
+    api.destinations(getToken)
+      .then(({ destinations: list }) => { if (live) setDestinations(list) })
+      .catch((loadError) => { if (live) { setDestinations(null); setError(errorMessage(loadError)) } })
+      .finally(() => { if (live) setLoading(false) })
+    return () => { live = false }
+  }, [getToken, reloadId])
+
+  const activeDestinations = destinations?.filter((destination) => destination.status === 'active').length ?? 0
+  const steps = buildActivationChecklist({
+    destinationCount: activeDestinations,
+    connectionReport,
+    sandboxPaymentCompleted,
+  })
+  const completedSteps = steps.filter((step) => step.id !== 'live' && step.state === 'complete').length
+  const stateLabels = { complete: 'Complete', action: 'Next step', waiting: 'Waiting', blocked: 'Blocked' }
+
+  return <section className="panel activation-panel" aria-labelledby="activation-title">
+    <div className="panel-heading">
+      <div>
+        <p className="eyebrow">GET READY TO COLLECT</p>
+        <h2 id="activation-title">Your M-Pesa setup</h2>
+        <p>Follow these steps to verify your collection setup safely.</p>
+      </div>
+      <div className="activation-progress"><b>{completedSteps} of 4</b><small>setup steps complete</small></div>
+    </div>
+    {loading && <p className="activation-loading" role="status">Checking your collection numbers…</p>}
+    {error && <div className="notice error-notice activation-error" role="alert"><span>!</span><div><small>{error}</small></div><button className="retry-button" onClick={() => setReloadId((id) => id + 1)}>Retry</button></div>}
+    {!loading && !error && <ol className="activation-list">
+      {steps.map((step, index) => (
+        <li className={`activation-step ${step.state}`} key={step.id}>
+          <span className="activation-marker" aria-hidden="true">{step.state === 'complete' ? '✓' : step.state === 'blocked' ? '!' : index + 1}</span>
+          <div className="activation-copy">
+            <div className="activation-step-title"><b>{step.title}</b><span className={`activation-state ${step.state}`}>{stateLabels[step.state]}</span></div>
+            <small>{step.detail}</small>
+          </div>
+          {step.state === 'action' && step.id === 'destination' && <button className="retry-button activation-action" onClick={onGoToSettings}>Add collection number</button>}
+          {step.state === 'action' && step.id === 'connection' && <button className="retry-button activation-action" onClick={onGoToSettings}>Verify connection</button>}
+          {step.state === 'action' && step.id === 'sandbox' && <button className="primary-action activation-action" onClick={onGoToSandboxTest}>Start sandbox test</button>}
+        </li>
+      ))}
+    </ol>}
+    <p className="activation-live-note">Live payments are currently disabled by Melyqra. Completing sandbox verification does not enable live payments.</p>
+  </section>
+}
 
 function PaymentActivityChart({ activity, recordCount, loading }: { activity: DailyPaymentActivity[]; recordCount: number; loading: boolean }) {
   const peak = Math.max(0, ...activity.map((day) => day.successfulAmount))
