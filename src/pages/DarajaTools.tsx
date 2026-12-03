@@ -75,7 +75,7 @@ export function DarajaConnectionPanel({ getToken, onOpenTestPayment, onReportCha
           <small>{report.environment === 'production' ? 'LIVE' : 'SANDBOX'} · checked {formatDate(report.checked_at)}</small>
         </div>
         {report.ok && report.environment === 'sandbox' && onOpenTestPayment && <button className="retry-button" onClick={onOpenTestPayment}>Send sandbox test</button>}
-        {report.ok && report.environment === 'production' && <small className="dj-live-blocked">Production credentials detected. Sandbox test is unavailable, and live payments remain disabled by Melyqra.</small>}
+        {report.environment === 'production' && <small className="dj-live-blocked">Production credentials detected. Sandbox test is unavailable, and live payments remain disabled by Melyqra.</small>}
       </div>
       <ul className="dj-list">
         {report.checks.map((item, index) => {
