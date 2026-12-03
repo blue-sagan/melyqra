@@ -26,7 +26,8 @@ test('first-time setup keeps webhook configuration in optional advanced settings
   const onboarding = app.slice(start, end)
   const primaryStep = onboarding.split('<details className="onboarding-advanced">')[0]
 
-  assert.match(primaryStep, /placeholder="Business name"/)
+  assert.match(primaryStep, /<span>Business name<\/span>/)
+  assert.match(primaryStep, /placeholder="e.g. Acme Stores"/)
   assert.doesNotMatch(primaryStep, /Webhook URL/)
   assert.match(onboarding, /<summary>Advanced setup \(optional\)<\/summary>/)
   assert.match(onboarding, /You can set it up later under Developer tools/)
