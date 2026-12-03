@@ -53,3 +53,26 @@ test('robots points to sitemap and lets crawlers read noindex directives on priv
   assert.match(robots, /Allow: \/\n/)
   assert.doesNotMatch(robots, /Disallow: \/(app|auth|reset-password|checkout)/)
 })
+
+const worker = readFileSync(new URL('../worker.js', import.meta.url), 'utf8')
+
+test('public information routes include crawlable initial HTML', () => {
+  for (const [name, minimumWords, phrase] of [
+    ['PRIVACY_FALLBACK', 300, 'Kenya Data Protection Act, 2019'],
+    ['TERMS_FALLBACK', 250, 'sandbox preview'],
+    ['SUPPORT_FALLBACK', 180, 'Melyqra Pay support'],
+  ]) {
+    const match = worker.match(new RegExp('const ' + name + ' = \`([\\s\\S]*?)\\`;'))
+    assert.ok(match, name + ' is defined in the Worker')
+    const visible = match[1].replace(/<[^>]+>/g, ' ').replace(/&amp;/g, ' ').trim().split(/\\s+/).filter(Boolean)
+    assert.ok(visible.length >= minimumWords, name + ' contains substantial crawlable copy')
+    assert.match(match[1], /<h1\\b/, name + ' contains one primary heading')
+    assert.ok(match[1].includes(phrase), name + ' covers its primary topic')
+  }
+})
+
+test('public information routes inject static content and WebPage schema before SPA rendering', () => {
+  assert.match(worker, /if \\(page\\.fallback\\)/)
+  assert.match(worker, /id=["']root["'][^>]*>.*page\\.fallback/s)
+  assert.match(worker, /"@type":"WebPage"/)
+})
