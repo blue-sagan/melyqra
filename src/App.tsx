@@ -49,6 +49,7 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
   const [error, setError] = useState('')
   const [needsOnboarding, setNeedsOnboarding] = useState(false)
   const [connectionReport, setConnectionReport] = useState<DarajaCheckReport | null>(null)
+  const [connectionPanelRevision, setConnectionPanelRevision] = useState(0)
   const [refreshId, setRefreshId] = useState(0)
 
   useEffect(() => {
@@ -149,7 +150,7 @@ function AuthenticatedDashboard({ email, onSignOut }: { email: string; onSignOut
         {view === 'refunds' && !needsOnboarding && <RefundsView getToken={getToken} role={role} payments={payments} />}
         {view === 'settlements' && !needsOnboarding && <SettlementsView getToken={getToken} role={role} />}
         {view === 'webhooks' && !needsOnboarding && <WebhooksView getToken={getToken} role={role} />}
-        {view === 'settings' && !needsOnboarding && <>{can(role, 'destinations:manage') && <DarajaConnectionPanel getToken={getToken} onReportChange={setConnectionReport} onOpenTestPayment={can(role, 'payments:write') ? () => setView('test-payment') : undefined} />}<SettingsView getToken={getToken} role={role} /><AccountPanel getToken={getToken} /></>}
+        {view === 'settings' && !needsOnboarding && <>{can(role, 'destinations:manage') && <DarajaConnectionPanel key={connectionPanelRevision} getToken={getToken} onReportChange={setConnectionReport} onOpenTestPayment={can(role, 'payments:write') ? () => setView('test-payment') : undefined} />}<SettingsView getToken={getToken} role={role} onDestinationsChanged={() => { setConnectionReport(null); setConnectionPanelRevision((revision) => revision + 1) }} /><AccountPanel getToken={getToken} /></>}
         <footer className="page-footer"><span>© {new Date().getFullYear()} Melyqra Pay</span><span className="page-footer-links"><Link to="/support">Support</Link><Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link></span></footer>
       </div>
     </main>
@@ -612,7 +613,7 @@ function WebhooksView({ getToken, role }: { getToken: TokenGetter; role: Merchan
   </section>
 }
 
-function SettingsView({ getToken, role }: { getToken: TokenGetter; role: MerchantRole }) {
+function SettingsView({ getToken, role, onDestinationsChanged }: { getToken: TokenGetter; role: MerchantRole; onDestinationsChanged: () => void }) {
   const canManageDestinations = can(role, 'destinations:manage')
   const canReadAudit = can(role, 'audit:read')
   const [destinations, setDestinations] = useState<Awaited<ReturnType<typeof api.destinations>>['destinations']>([])
@@ -643,6 +644,7 @@ function SettingsView({ getToken, role }: { getToken: TokenGetter; role: Merchan
         passkey: form.passkey,
         account_reference: form.account_reference.trim() || undefined,
       })
+      onDestinationsChanged()
       setForm({ type: 'paybill', shortcode: '', passkey: '', account_reference: '' })
       setSavedMessage('Destination added successfully. The passkey was encrypted and will not be shown again.')
       await load()
