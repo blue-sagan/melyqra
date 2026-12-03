@@ -6,8 +6,8 @@ export function buildActivationChecklist({
   const hasDestination = Number.isFinite(destinationCount) && destinationCount > 0
   const connectionPassed = hasDestination && connectionReport?.ok === true
   const sandboxVerified = connectionPassed && connectionReport.environment === 'sandbox'
-  const productionDetected = connectionPassed && connectionReport.environment === 'production'
-  const unknownEnvironment = connectionPassed && !sandboxVerified && !productionDetected
+  const productionDetected = connectionReport?.environment === 'production'
+  const unknownEnvironment = connectionReport !== null && connectionReport.environment !== 'sandbox' && connectionReport.environment !== 'production'
 
   return [
     {
