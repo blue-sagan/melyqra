@@ -21,6 +21,15 @@ test('test payment view refuses sandbox submission when the environment is not v
   assert.match(app, /connectionReport/)
 })
 
+test('adding a collection number clears the previous connection verification', () => {
+  const settingsStart = app.indexOf('function SettingsView')
+  const settingsEnd = app.indexOf('function PaymentActivityChart', settingsStart)
+  const settings = app.slice(settingsStart, settingsEnd)
+
+  assert.match(settings, /onDestinationsChanged\(\)/)
+  assert.match(app, /setConnectionReport\(null\)/)
+})
+
 test('production connection status never offers the sandbox test action', () => {
   assert.match(darajaTools, /report\.environment === 'sandbox'/)
   assert.match(darajaTools, /Production credentials detected/)
