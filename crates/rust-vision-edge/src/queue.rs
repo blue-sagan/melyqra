@@ -8,6 +8,7 @@ pub struct QueueRecord {
     pub id: i64,
     pub path: String,
     pub payload: Value,
+    pub snapshot: Option<Vec<u8>>,
 }
 
 pub struct OfflineQueue {
@@ -65,22 +66,24 @@ impl OfflineQueue {
             .lock()
             .map_err(|_| anyhow::anyhow!("offline queue mutex is poisoned"))?;
         let mut statement = connection.prepare(
-            "SELECT id, path, payload_json FROM pending_events
+            "SELECT id, path, payload_json, snapshot FROM pending_events
              WHERE next_attempt_at <= unixepoch() ORDER BY id LIMIT ?1",
         )?;
         let rows = statement.query_map([limit.min(100) as i64], |row| {
             let id: i64 = row.get(0)?;
             let path: String = row.get(1)?;
             let payload: String = row.get(2)?;
-            Ok((id, path, payload))
+            let snapshot: Option<Vec<u8>> = row.get(3)?;
+            Ok((id, path, payload, snapshot))
         })?;
         let mut result = Vec::new();
         for row in rows {
-            let (id, path, payload) = row?;
+            let (id, path, payload, snapshot) = row?;
             result.push(QueueRecord {
                 id,
                 path,
                 payload: serde_json::from_str(&payload)?,
+                snapshot,
             });
         }
         Ok(result)
