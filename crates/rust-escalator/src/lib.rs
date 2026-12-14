@@ -1,4 +1,4 @@
-use chrono::{NaiveTime, Timelike};
+use chrono::NaiveTime;
 use chrono_tz::Tz;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -92,7 +92,7 @@ async fn claim_batch(pool: &PgPool, limit: i64) -> anyhow::Result<Vec<OutboxItem
         "SELECT id, tenant_id, incident_id FROM public.event_outbox \
          WHERE (status IN ('pending', 'failed') AND available_at <= now()) \
             OR (status = 'processing' AND locked_at < now() - interval '5 minutes') \
-         ORDER BY available_at, id FOR UPDATE SKIP LOCKED LIMIT $1"
+         ORDER BY available_at, id LIMIT $1 FOR UPDATE SKIP LOCKED"
     )
     .bind(limit.clamp(1, 50))
     .fetch_all(&mut *tx)
@@ -159,17 +159,25 @@ async fn load_settings(
 }
 
 async fn finish_item(pool: &PgPool, item: &OutboxItem, status: &str, error: Option<&str>) -> anyhow::Result<()> {
-    let (available_sql, delay) = if status == "failed" { (", available_at = now() + ($3 * interval '1 second')", Some(30_i64)) } else { ("", None) };
-    let sql = format!(
-        "UPDATE public.event_outbox SET status = $2, locked_at = NULL, last_error = $4{available_sql} WHERE id = $1"
-    );
-    sqlx::query(&sql)
+    if status == "failed" {
+        sqlx::query(
+            "UPDATE public.event_outbox SET status = $2, locked_at = NULL, last_error = $3, available_at = now() + interval '30 seconds' WHERE id = $1"
+        )
         .bind(item.id)
         .bind(status)
-        .bind(delay)
         .bind(error)
         .execute(pool)
         .await?;
+    } else {
+        sqlx::query(
+            "UPDATE public.event_outbox SET status = $2, locked_at = NULL, last_error = $3 WHERE id = $1"
+        )
+        .bind(item.id)
+        .bind(status)
+        .bind(error)
+        .execute(pool)
+        .await?;
+    }
     Ok(())
 }
 
@@ -242,7 +250,6 @@ async fn process_item(
         let role: String = contact.try_get("role_name")?;
         let phone: Option<String> = contact.try_get("phone_e164")?;
         let voip_target: Option<String> = contact.try_get("voip_target")?;
-        let email: Option<String> = contact.try_get("email")?;
         let request = RingRequest {
             incident_id: item.incident_id,
             tenant_id: item.tenant_id,
