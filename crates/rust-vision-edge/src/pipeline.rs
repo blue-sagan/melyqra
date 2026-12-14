@@ -105,7 +105,7 @@ pub async fn process_frames(
     let last_centers: DashMap<(Uuid, Uuid, u64), Point> = DashMap::new();
 
     while let Some(frame) = receiver.recv().await {
-        let result = match inference.analyze(&frame.jpeg).await {
+        let result = match inference.analyze(&frame.jpeg, frame.camera.attendance_camera).await {
             Ok(result) => result,
             Err(error) => {
                 warn!(camera_id = %frame.camera.id, %error, "inference failed; frame skipped");
