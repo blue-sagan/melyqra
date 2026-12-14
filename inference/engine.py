@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from datetime import datetime, timezone
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ class FaceLicense:
     licensee: str
     embedding_sha256: str
     detector_sha256: str
+    liveness_sha256: str | None
 
 
 @dataclass
@@ -44,33 +46,70 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _manifest_is_current(manifest: dict[str, Any]) -> bool:
+    expires_at = manifest.get("expires_at")
+    if expires_at in (None, ""):
+        return True
+    if not isinstance(expires_at, str):
+        return False
+    try:
+        expiry = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        return expiry > datetime.now(timezone.utc)
+    except ValueError:
+        return False
+
+
+def _read_manifest(path: Path, accepted: bool) -> dict[str, Any] | None:
+    if not accepted or not path.is_file():
+        return None
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(manifest, dict):
+        return None
+    if manifest.get("commercial_use") is not True:
+        return None
+    if not isinstance(manifest.get("license_name"), str) or not manifest["license_name"].strip():
+        return None
+    if not isinstance(manifest.get("licensee"), str) or not manifest["licensee"].strip():
+        return None
+    if not _manifest_is_current(manifest):
+        return None
+    return manifest
+
+
+def load_commercial_object_license(
+    license_path: Path,
+    model_path: Path,
+    accepted: bool,
+) -> bool:
+    manifest = _read_manifest(license_path, accepted)
+    if not manifest or not model_path.is_file():
+        return False
+    expected = str(manifest.get("object_model_sha256", "")).lower()
+    return bool(expected) and sha256_file(model_path) == expected
+
+
 def load_commercial_face_license(
     license_path: Path,
     detector_path: Path,
     embedding_path: Path,
     accepted: bool,
+    liveness_path: Path | None = None,
 ) -> FaceLicense | None:
     """Verify explicit operator acceptance and the model-file hashes.
 
     This is a technical gate, not a legal determination. The operator must
     obtain a license that actually grants the intended commercial use.
     """
-    if not accepted or not license_path.is_file():
+    manifest = _read_manifest(license_path, accepted)
+    if not manifest or not detector_path.is_file() or not embedding_path.is_file():
         return None
-    try:
-        manifest = json.loads(license_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-
-    required = (
-        manifest.get("commercial_use") is True,
-        isinstance(manifest.get("model_id"), str) and bool(manifest["model_id"].strip()),
-        isinstance(manifest.get("license_name"), str) and bool(manifest["license_name"].strip()),
-        isinstance(manifest.get("licensee"), str) and bool(manifest["licensee"].strip()),
-        detector_path.is_file(),
-        embedding_path.is_file(),
-    )
-    if not all(required):
+    model_id = manifest.get("model_id")
+    if not isinstance(model_id, str) or not model_id.strip():
         return None
 
     detector_hash = sha256_file(detector_path)
@@ -80,14 +119,21 @@ def load_commercial_face_license(
     if detector_hash != expected_detector or embedding_hash != expected_embedding:
         return None
 
+    liveness_hash: str | None = None
+    if liveness_path and liveness_path.is_file():
+        expected_liveness = str(manifest.get("liveness_model_sha256", "")).lower()
+        actual_liveness = sha256_file(liveness_path)
+        if expected_liveness and actual_liveness == expected_liveness:
+            liveness_hash = actual_liveness
+
     return FaceLicense(
-        model_id=manifest["model_id"].strip(),
+        model_id=model_id.strip(),
         license_name=manifest["license_name"].strip(),
         licensee=manifest["licensee"].strip(),
         embedding_sha256=embedding_hash,
         detector_sha256=detector_hash,
+        liveness_sha256=liveness_hash,
     )
-
 
 def letterbox_rgb(image: Image.Image, size: int) -> tuple[np.ndarray, tuple[float, float, float, float]]:
     """Resize to a square and pad with black, returning scale and offsets."""
@@ -344,7 +390,9 @@ class InferenceEngine:
         self.face_engine: FaceEngine | None = None
         self.load_error: str | None = None
         object_path = Path(os.getenv("OBJECT_MODEL_PATH", "/models/object/detector.onnx"))
-        if object_path.is_file():
+        object_license_path = Path(os.getenv("OBJECT_MODEL_LICENSE", "/models/object/MODEL.LICENSE"))
+        object_accepted = os.getenv("OBJECT_MODEL_LICENSE_ACCEPTED", "false").lower() == "true"
+        if load_commercial_object_license(object_license_path, object_path, object_accepted):
             self.object_detector = ObjectDetector(object_path)
 
         face_dir = Path(os.getenv("FACE_MODEL_DIR", "/models/face/commercial-pack"))
@@ -352,10 +400,14 @@ class InferenceEngine:
         embedding_path = Path(os.getenv("FACE_EMBEDDING_MODEL_PATH", str(face_dir / "face_embedding.onnx")))
         license_path = Path(os.getenv("FACE_MODEL_LICENSE_FILE", str(face_dir / "MODEL.LICENSE")))
         accepted = os.getenv("FACE_MODEL_LICENSE_ACCEPTED", "false").lower() == "true"
-        license = load_commercial_face_license(license_path, detector_path, embedding_path, accepted)
+        liveness_value = os.getenv("LIVENESS_MODEL_PATH", "").strip()
+        liveness_path = Path(liveness_value) if liveness_value else None
+        license = load_commercial_face_license(
+            license_path, detector_path, embedding_path, accepted, liveness_path
+        )
         if license:
-            liveness_value = os.getenv("LIVENESS_MODEL_PATH", "").strip()
-            liveness_path = Path(liveness_value) if liveness_value else None
+            if not license.liveness_sha256:
+                liveness_path = None
             self.face_engine = FaceEngine(detector_path, embedding_path, license, liveness_path)
 
     def health(self) -> dict[str, Any]:
