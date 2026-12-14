@@ -293,6 +293,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn queued_snapshot_is_attached_to_the_payload_only_when_flushing() {
+        let payload = json!({"event_type": "intrusion", "snapshot_base64": null});
+        let enriched = payload_with_snapshot(payload, Some(&[1, 2, 3]));
+        assert_eq!(
+            enriched["snapshot_base64"],
+            STANDARD.encode([1, 2, 3])
+        );
+    }
+
+    #[test]
+    fn inactive_track_positions_are_pruned_without_touching_other_cameras() {
+        let camera = Uuid::new_v4();
+        let other_camera = Uuid::new_v4();
+        let zone = Uuid::new_v4();
+        let positions = DashMap::new();
+        positions.insert((camera, zone, 1), Point { x: 0.1, y: 0.1 });
+        positions.insert((camera, zone, 2), Point { x: 0.2, y: 0.2 });
+        positions.insert((other_camera, zone, 3), Point { x: 0.3, y: 0.3 });
+
+        prune_inactive_tracks(&positions, camera, &std::collections::HashSet::from([1]));
+
+        assert!(positions.contains_key(&(camera, zone, 1)));
+        assert!(!positions.contains_key(&(camera, zone, 2)));
+        assert!(positions.contains_key(&(other_camera, zone, 3)));
+    }
+
+    #[test]
     fn armed_only_zones_trigger_only_when_the_site_is_closed() {
         assert!(!zone_is_active(true, false));
         assert!(zone_is_active(true, true));
