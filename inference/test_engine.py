@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from inference.engine import non_max_suppression, parse_yolo_output, time_in_window if False else non_max_suppression
+from inference.engine import non_max_suppression, parse_yolo_output
 
 
 def test_nms_keeps_highest_confidence_overlapping_box():
@@ -16,7 +16,10 @@ def test_yolo_decoder_outputs_normalized_box_and_label(monkeypatch):
     result = parse_yolo_output(raw, image_width=100, image_height=100, confidence_threshold=0.3)
     assert len(result) == 1
     assert result[0]["class_name"] == "person"
-    assert result[0]["bbox"] == {"left": 0.4, "top": 0.4, "right": 0.6, "bottom": 0.6}
+    assert result[0]["bbox"]["left"] == pytest.approx(0.4)
+    assert result[0]["bbox"]["top"] == pytest.approx(0.4)
+    assert result[0]["bbox"]["right"] == pytest.approx(0.6)
+    assert result[0]["bbox"]["bottom"] == pytest.approx(0.6)
 
 
 def test_yolo_decoder_rejects_wrong_output_rank():
