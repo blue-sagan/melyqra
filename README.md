@@ -29,7 +29,7 @@ The codebase is a Rust-first platform with a separate Python ONNX inference serv
 
 ## Local development
 
-Requirements: Docker Engine with Compose v2, Git, and a supported x86-64 or ARM64 environment. For native builds, use Rust 1.85 or newer, Python 3.12, and Node.js 22.12 or newer.
+Requirements: Docker Engine with Compose v2, Git, and a supported x86-64 or ARM64 environment. For native builds, use Rust 1.89 or newer, Python 3.12, and Node.js 22.12 or newer.
 
 1. Clone the repository and check out `feat/smart-premises-cctv-platform`.
 2. Copy `.env.example` to `.env`.
