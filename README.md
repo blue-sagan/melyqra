@@ -79,3 +79,10 @@ All tenant APIs require a tenant-scoped bearer key. Bootstrap is separately prot
 ## Licensing
 
 Application code is MIT. Model weights are not bundled. Each detector, face-recognition model, liveness model, and optional telephony/WebRTC adapter must be reviewed and licensed for the intended deployment. NVIDIA LocateAnything-3B is not a default runtime dependency.
+
+
+## Supabase database
+
+This deployment uses the user's Supabase project `eoxwfqzildmtqfnkchwl` (PostgreSQL 17, `eu-central-1`), not a separate local Postgres service. The core schema is applied as migration `smartpremises_cctv_attendance_core`; a second migration hardens function search paths and adds tenant foreign-key indexes. pgvector 0.8.2 is installed in the `extensions` schema and the 512-dimensional face vector index is present.
+
+Set `DATABASE_URL` and `ESCALATOR_DATABASE_URL` in your private `.env` using the password from the Supabase project Connect panel. The checked-in `.env.example` contains only the project host and a password placeholder. Keep all database credentials and the server-only service-role key out of Git and out of browser bundles. All tenant-scoped SQL requests must run inside a transaction that sets `app.tenant_id` before accessing tenant tables; the database enforces tenant isolation with RLS.

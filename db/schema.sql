@@ -1,7 +1,8 @@
--- SmartPremises AI PostgreSQL schema.
--- Requires PostgreSQL 16+ and pgvector. Safe to run repeatedly.
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
-CREATE EXTENSION IF NOT EXISTS vector;
+-- SmartPremises AI schema for Supabase PostgreSQL 17 + pgvector.
+-- Supabase-managed extensions are installed in the extensions schema.
+CREATE SCHEMA IF NOT EXISTS extensions;
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
+CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA extensions;
 
 DO $$ BEGIN
   CREATE TYPE incident_severity AS ENUM ('low', 'medium', 'high', 'critical');
@@ -167,7 +168,7 @@ CREATE TABLE IF NOT EXISTS employee_face_embeddings (
   employee_id uuid NOT NULL,
   consent_id uuid NOT NULL,
   model_id text NOT NULL,
-  embedding vector(512) NOT NULL,
+  embedding extensions.vector(512) NOT NULL,
   quality_score real NOT NULL CHECK (quality_score BETWEEN 0 AND 1),
   created_at timestamptz NOT NULL DEFAULT now(),
   FOREIGN KEY (tenant_id, employee_id) REFERENCES employees(tenant_id, id) ON DELETE CASCADE,
@@ -260,7 +261,8 @@ CREATE TABLE IF NOT EXISTS incidents (
   created_at timestamptz NOT NULL DEFAULT now(),
   FOREIGN KEY (tenant_id, site_id) REFERENCES sites(tenant_id, id) ON DELETE CASCADE,
   FOREIGN KEY (tenant_id, camera_id) REFERENCES cameras(tenant_id, id) ON DELETE CASCADE,
-  FOREIGN KEY (tenant_id, zone_id) REFERENCES zones(tenant_id, id) ON DELETE RESTRICT
+  FOREIGN KEY (tenant_id, zone_id) REFERENCES zones(tenant_id, id) ON DELETE RESTRICT,
+  UNIQUE (tenant_id, id)
 );
 CREATE INDEX IF NOT EXISTS incidents_tenant_created_idx ON incidents(tenant_id, site_id, detected_at DESC);
 CREATE INDEX IF NOT EXISTS incidents_open_idx ON incidents(tenant_id, site_id, severity) WHERE status = 'open';
@@ -278,7 +280,8 @@ CREATE TABLE IF NOT EXISTS escalation_contacts (
   enabled boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now(),
   FOREIGN KEY (tenant_id, site_id) REFERENCES sites(tenant_id, id) ON DELETE CASCADE,
-  UNIQUE (tenant_id, site_id, sequence_order)
+  UNIQUE (tenant_id, site_id, sequence_order),
+  UNIQUE (tenant_id, id)
 );
 
 CREATE TABLE IF NOT EXISTS escalation_attempts (
@@ -365,7 +368,7 @@ DO $$
 DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY[
-    'sites','shifts','cameras','zones','alert_policies','employees',
+    'api_keys','sites','shifts','cameras','zones','alert_policies','employees',
     'biometric_consents','employee_face_embeddings','attendance_logs',
     'incidents','escalation_contacts','escalation_attempts','event_outbox',
     'edge_nodes','push_subscriptions','audit_log'
