@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { clearApiKey, getApiKey, setApiKey } from "./api.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api, clearApiKey, getApiKey, setApiKey } from "./api.js";
 
 describe("dashboard API key session handling", () => {
   afterEach(() => {
     clearApiKey();
+    vi.unstubAllGlobals();
   });
 
   it("stores and reads the key for the current browser session", () => {
@@ -15,5 +16,21 @@ describe("dashboard API key session handling", () => {
     setApiKey("sp_live_test_key");
     clearApiKey();
     expect(getApiKey()).toBe("");
+  });
+
+  it("sends the session API key as a bearer token", async () => {
+    setApiKey("sp_live_test_key");
+    const fetchMock = vi.fn().mockResolvedValue({
+      status: 200,
+      ok: true,
+      headers: new Headers({ "content-type": "application/json" }),
+      json: async () => ({ ok: true })
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api("/api/v1/sites")).resolves.toEqual({ ok: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1].headers.get("Authorization"))
+      .toBe("Bearer sp_live_test_key");
   });
 });
