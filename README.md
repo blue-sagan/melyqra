@@ -14,7 +14,7 @@ The codebase is a Rust-first platform with a separate Python ONNX inference serv
 | `crates/smart-common` | Shared request/response types and tested geometry functions |
 | `inference` | FastAPI and ONNX Runtime service for object detection, face embeddings, and optional liveness |
 | `dashboard` | React PWA for sites, cameras/zones, incidents, staff enrolment, attendance reports, and escalation configuration |
-| `supabase/migrations` | Supabase migration history maintained with the project |
+| `supabase/migrations` | Production migration notes plus a complete fresh/dev schema snapshot |
 | `db/schema.sql` | Development schema reference; do not replay it over an already migrated project |
 
 ## Architecture
@@ -125,8 +125,8 @@ Run the repository checks after installing the appropriate dependencies:
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
 
 python -m pip install -r inference/requirements.txt
 python -m pytest inference -q
@@ -137,7 +137,7 @@ npm test -- --run
 npm run build
 ```
 
-GitHub Actions runs Rust format/lint/tests, Python inference tests, and dashboard tests/build on pushes and pull requests to `main` and this feature branch.
+GitHub Actions runs Rust format/lint/tests, Python inference tests, dashboard tests/build, fresh PostgreSQL 17 + pgvector schema validation, all production Docker image builds, and an inference liveness/readiness smoke test on pushes and pull requests to `main` and this feature branch.
 
 ## Current limitations and production gates
 
