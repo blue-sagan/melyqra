@@ -4,11 +4,9 @@ on:
   push:
     branches:
       - main
-      - feat/smart-premises-cctv-platform
   pull_request:
     branches:
       - main
-      - feat/smart-premises-cctv-platform
 
 permissions:
   contents: read
