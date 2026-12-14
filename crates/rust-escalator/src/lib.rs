@@ -1,0 +1,518 @@
+use chrono::{DateTime, Duration as ChronoDuration, NaiveTime, Utc};
+use chrono_tz::Tz;
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sqlx::{Row, postgres::PgPool};
+use std::{str::FromStr, time::Duration};
+use tracing::{info, warn};
+use uuid::Uuid;
+
+use smart_common::Severity;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VoiceWindow {
+    pub minimum_severity: Severity,
+    pub quiet_start: NaiveTime,
+    pub quiet_end: NaiveTime,
+}
+
+pub fn is_quiet_hours(now: NaiveTime, start: NaiveTime, end: NaiveTime) -> bool {
+    if start == end {
+        return false;
+    }
+    if start < end {
+        now >= start && now < end
+    } else {
+        now >= start || now < end
+    }
+}
+
+pub fn voice_is_allowed(severity: Severity, local_time: NaiveTime, window: VoiceWindow) -> bool {
+    severity >= window.minimum_severity
+        && (severity == Severity::Critical
+            || !is_quiet_hours(local_time, window.quiet_start, window.quiet_end))
+}
+
+fn voice_webhook_enabled(url: Option<&str>) -> bool {
+    url.is_some_and(|value| !value.trim().is_empty())
+}
+
+fn parse_severity(value: &str) -> Option<Severity> {
+    match value {
+        "low" => Some(Severity::Low),
+        "medium" => Some(Severity::Medium),
+        "high" => Some(Severity::High),
+        "critical" => Some(Severity::Critical),
+        _ => None,
+    }
+}
+
+fn parse_time(value: &str, fallback: &str) -> NaiveTime {
+    NaiveTime::parse_from_str(value, "%H:%M:%S")
+        .or_else(|_| NaiveTime::parse_from_str(value, "%H:%M"))
+        .or_else(|_| NaiveTime::parse_from_str(fallback, "%H:%M"))
+        .unwrap_or(NaiveTime::MIN)
+}
+
+fn cooldown_cutoff(now: DateTime<Utc>, seconds: i32) -> DateTime<Utc> {
+    now - ChronoDuration::seconds(i64::from(seconds.clamp(30, 86_400)))
+}
+
+#[derive(Debug, Clone)]
+struct OutboxItem {
+    id: i64,
+    tenant_id: Uuid,
+    incident_id: Uuid,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ProviderResponse {
+    #[serde(default)]
+    answered: bool,
+    provider_reference: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct RingRequest<'a> {
+    incident_id: Uuid,
+    tenant_id: Uuid,
+    severity: &'a str,
+    description: &'a str,
+    contact_id: Uuid,
+    contact_name: &'a str,
+    contact_role: &'a str,
+    phone_e164: Option<&'a str>,
+    voip_target: Option<&'a str>,
+    timeout_seconds: i32,
+}
+
+#[derive(Debug)]
+struct EscalationSettings {
+    window: VoiceWindow,
+    timeout_seconds: i32,
+    camera_cooldown_seconds: i32,
+    timezone: Tz,
+    enabled: bool,
+}
+
+async fn claim_batch(pool: &PgPool, limit: i64) -> anyhow::Result<Vec<OutboxItem>> {
+    let mut tx = pool.begin().await?;
+    let rows = sqlx::query(
+        "SELECT id, tenant_id, incident_id FROM public.event_outbox \
+         WHERE (status IN ('pending', 'failed') AND available_at <= now()) \
+            OR (status = 'processing' AND locked_at < now() - interval '5 minutes') \
+         ORDER BY available_at, id LIMIT $1 FOR UPDATE SKIP LOCKED",
+    )
+    .bind(limit.clamp(1, 50))
+    .fetch_all(&mut *tx)
+    .await?;
+
+    let mut claimed = Vec::with_capacity(rows.len());
+    for row in rows {
+        let item = OutboxItem {
+            id: row.try_get("id")?,
+            tenant_id: row.try_get("tenant_id")?,
+            incident_id: row.try_get("incident_id")?,
+        };
+        sqlx::query(
+            "UPDATE public.event_outbox SET status = 'processing', locked_at = now(), attempts = attempts + 1 \
+             WHERE id = $1"
+        )
+        .bind(item.id)
+        .execute(&mut *tx)
+        .await?;
+        claimed.push(item);
+    }
+    tx.commit().await?;
+    Ok(claimed)
+}
+
+async fn load_settings(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    site_id: Uuid,
+) -> anyhow::Result<EscalationSettings> {
+    let row = sqlx::query(
+        "SELECT s.timezone, \
+                COALESCE(p.minimum_voice_severity::text, 'high') AS minimum_voice_severity, \
+                COALESCE(p.quiet_start::text, '21:00:00') AS quiet_start, \
+                COALESCE(p.quiet_end::text, '06:00:00') AS quiet_end, \
+                COALESCE(p.voice_timeout_seconds, 20) AS voice_timeout_seconds, \
+                COALESCE(p.camera_cooldown_seconds, 300) AS camera_cooldown_seconds, \
+                COALESCE(p.enabled, true) AS escalation_enabled \
+         FROM public.sites s \
+         LEFT JOIN public.alert_policies p ON p.tenant_id = s.tenant_id AND p.site_id = s.id \
+         WHERE s.tenant_id = $1 AND s.id = $2",
+    )
+    .bind(tenant_id)
+    .bind(site_id)
+    .fetch_one(pool)
+    .await?;
+
+    let minimum = row.try_get::<String, _>("minimum_voice_severity")?;
+    let minimum_severity = parse_severity(&minimum)
+        .ok_or_else(|| anyhow::anyhow!("database contains invalid minimum voice severity"))?;
+    let timezone_name: String = row.try_get("timezone")?;
+    let timezone = Tz::from_str(&timezone_name)
+        .map_err(|_| anyhow::anyhow!("site has an invalid IANA timezone"))?;
+    let quiet_start: String = row.try_get("quiet_start")?;
+    let quiet_end: String = row.try_get("quiet_end")?;
+
+    Ok(EscalationSettings {
+        window: VoiceWindow {
+            minimum_severity,
+            quiet_start: parse_time(&quiet_start, "21:00"),
+            quiet_end: parse_time(&quiet_end, "06:00"),
+        },
+        timeout_seconds: row.try_get("voice_timeout_seconds")?,
+        camera_cooldown_seconds: row.try_get("camera_cooldown_seconds")?,
+        timezone,
+        enabled: row.try_get("escalation_enabled")?,
+    })
+}
+
+async fn finish_item(
+    pool: &PgPool,
+    item: &OutboxItem,
+    status: &str,
+    error: Option<&str>,
+) -> anyhow::Result<()> {
+    if status == "failed" {
+        sqlx::query(
+            "UPDATE public.event_outbox SET status = $2, locked_at = NULL, last_error = $3, available_at = now() + interval '30 seconds' WHERE id = $1"
+        )
+        .bind(item.id)
+        .bind(status)
+        .bind(error)
+        .execute(pool)
+        .await?;
+    } else {
+        sqlx::query(
+            "UPDATE public.event_outbox SET status = $2, locked_at = NULL, last_error = $3 WHERE id = $1"
+        )
+        .bind(item.id)
+        .bind(status)
+        .bind(error)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Atomically reserve a camera's voice-alert window. The upsert serializes
+/// concurrent incidents from the same camera, so only one worker can dispatch
+/// a call during the configured cooldown interval.
+async fn claim_camera_cooldown(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    camera_id: Uuid,
+    incident_id: Uuid,
+    cooldown_seconds: i32,
+) -> anyhow::Result<bool> {
+    let now = Utc::now();
+    let cutoff = cooldown_cutoff(now, cooldown_seconds);
+    let cooldown_seconds = cooldown_seconds.clamp(30, 86_400);
+    let claimed = sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO public.camera_voice_cooldowns AS cooldown \
+         (tenant_id, camera_id, last_triggered_at, cooldown_seconds, last_incident_id) \
+         VALUES ($1, $2, $3, $4, $5) \
+         ON CONFLICT (tenant_id, camera_id) DO UPDATE SET \
+           last_triggered_at = EXCLUDED.last_triggered_at, \
+           cooldown_seconds = EXCLUDED.cooldown_seconds, \
+           last_incident_id = EXCLUDED.last_incident_id \
+         WHERE cooldown.last_triggered_at <= $6 \
+         RETURNING camera_id",
+    )
+    .bind(tenant_id)
+    .bind(camera_id)
+    .bind(now)
+    .bind(cooldown_seconds)
+    .bind(incident_id)
+    .bind(cutoff)
+    .fetch_optional(pool)
+    .await?;
+    Ok(claimed.is_some())
+}
+
+async fn process_item(
+    pool: &PgPool,
+    client: &Client,
+    webhook_url: Option<&str>,
+    webhook_token: Option<&str>,
+    item: &OutboxItem,
+) -> anyhow::Result<()> {
+    let incident = sqlx::query(
+        "SELECT id, site_id, camera_id, severity::text AS severity, status::text AS status, description \
+         FROM public.incidents WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(item.tenant_id)
+    .bind(item.incident_id)
+    .fetch_optional(pool)
+    .await?;
+
+    let Some(incident) = incident else {
+        finish_item(pool, item, "failed", Some("incident record was not found")).await?;
+        return Ok(());
+    };
+    let site_id: Uuid = incident.try_get("site_id")?;
+    let camera_id: Uuid = incident.try_get("camera_id")?;
+    let severity: String = incident.try_get("severity")?;
+    let incident_status: String = incident.try_get("status")?;
+    let description: String = incident.try_get("description")?;
+
+    if incident_status != "open" {
+        finish_item(pool, item, "completed", None).await?;
+        return Ok(());
+    }
+
+    // The SmartPremises mobile app reads the authenticated incident feed directly.
+    // Without an explicitly configured voice webhook, do not retry a provider call
+    // forever or make an external call; keep the incident open for in-app response.
+    if !voice_webhook_enabled(webhook_url) {
+        finish_item(
+            pool,
+            item,
+            "completed",
+            Some("mobile app is the primary alert channel; no voice provider configured"),
+        )
+        .await?;
+        info!(incident_id = %item.incident_id, "incident left open for SmartPremises mobile app response");
+        return Ok(());
+    }
+
+    let settings = load_settings(pool, item.tenant_id, site_id).await?;
+    if !settings.enabled {
+        finish_item(pool, item, "completed", None).await?;
+        info!(incident_id = %item.incident_id, "voice escalation disabled for this site");
+        return Ok(());
+    }
+    let local_time = chrono::Utc::now().with_timezone(&settings.timezone).time();
+    let severity_value = parse_severity(&severity)
+        .ok_or_else(|| anyhow::anyhow!("database contains invalid incident severity"))?;
+    if !voice_is_allowed(severity_value, local_time, settings.window) {
+        finish_item(pool, item, "completed", None).await?;
+        info!(incident_id = %item.incident_id, "voice escalation suppressed by severity or quiet-hours policy");
+        return Ok(());
+    }
+
+    let contacts = sqlx::query(
+        "SELECT id, display_name, role_name, phone_e164, voip_target, email \
+         FROM public.escalation_contacts \
+         WHERE tenant_id = $1 AND site_id = $2 AND enabled = true \
+         ORDER BY sequence_order ASC",
+    )
+    .bind(item.tenant_id)
+    .bind(site_id)
+    .fetch_all(pool)
+    .await?;
+
+    if contacts.is_empty() {
+        finish_item(
+            pool,
+            item,
+            "failed",
+            Some("no enabled escalation contacts are configured"),
+        )
+        .await?;
+        return Ok(());
+    }
+    let url = webhook_url.expect("voice webhook presence was checked before processing");
+
+    if !claim_camera_cooldown(
+        pool,
+        item.tenant_id,
+        camera_id,
+        item.incident_id,
+        settings.camera_cooldown_seconds,
+    )
+    .await?
+    {
+        finish_item(pool, item, "completed", None).await?;
+        info!(
+            incident_id = %item.incident_id,
+            camera_id = %camera_id,
+            cooldown_seconds = settings.camera_cooldown_seconds,
+            "voice escalation suppressed by camera cooldown"
+        );
+        return Ok(());
+    }
+
+    let mut last_error: Option<String> = None;
+    for (index, contact) in contacts.iter().enumerate() {
+        let contact_id: Uuid = contact.try_get("id")?;
+        let name: String = contact.try_get("display_name")?;
+        let role: String = contact.try_get("role_name")?;
+        let phone: Option<String> = contact.try_get("phone_e164")?;
+        let voip_target: Option<String> = contact.try_get("voip_target")?;
+        let request = RingRequest {
+            incident_id: item.incident_id,
+            tenant_id: item.tenant_id,
+            severity: &severity,
+            description: &description,
+            contact_id,
+            contact_name: &name,
+            contact_role: &role,
+            phone_e164: phone.as_deref(),
+            voip_target: voip_target.as_deref(),
+            timeout_seconds: settings.timeout_seconds,
+        };
+
+        let mut call = client.post(url).json(&request);
+        if let Some(token) = webhook_token {
+            call = call.bearer_auth(token);
+        }
+        let response = call
+            .timeout(Duration::from_secs(
+                (settings.timeout_seconds.max(5) + 10) as u64,
+            ))
+            .send()
+            .await;
+
+        let (attempt_status, provider_reference, response_payload, call_error) = match response {
+            Ok(response) if response.status().is_success() => {
+                match response.json::<ProviderResponse>().await {
+                    Ok(body) => {
+                        let status = if body.answered {
+                            "answered"
+                        } else {
+                            "unanswered"
+                        };
+                        (
+                            status,
+                            body.provider_reference,
+                            json!({"answered": body.answered}),
+                            None,
+                        )
+                    }
+                    Err(error) => ("failed", None, json!({}), Some(error.to_string())),
+                }
+            }
+            Ok(response) => {
+                let status = response.status();
+                (
+                    "failed",
+                    None,
+                    json!({"http_status": status.as_u16()}),
+                    Some(format!("voice webhook returned HTTP {status}")),
+                )
+            }
+            Err(error) => ("failed", None, json!({}), Some(error.to_string())),
+        };
+
+        sqlx::query(
+            "INSERT INTO public.escalation_attempts(tenant_id, incident_id, contact_id, channel, attempt_number, status, provider_reference, completed_at, response_payload) \
+             VALUES ($1, $2, $3, 'web_rtc', $4, $5, $6, now(), $7)"
+        )
+        .bind(item.tenant_id)
+        .bind(item.incident_id)
+        .bind(contact_id)
+        .bind((index + 1) as i16)
+        .bind(attempt_status)
+        .bind(&provider_reference)
+        .bind(&response_payload)
+        .execute(pool)
+        .await?;
+
+        if attempt_status == "answered" {
+            sqlx::query(
+                "UPDATE public.incidents SET status = 'acknowledged', acknowledged_at = now(), acknowledged_by = $3 \
+                 WHERE tenant_id = $1 AND id = $2 AND status = 'open'"
+            )
+            .bind(item.tenant_id)
+            .bind(item.incident_id)
+            .bind(format!("voice-contact:{contact_id}"))
+            .execute(pool)
+            .await?;
+            finish_item(pool, item, "completed", None).await?;
+            info!(incident_id = %item.incident_id, contact_id = %contact_id, "incident acknowledged by voice contact");
+            return Ok(());
+        }
+        if let Some(error) = call_error {
+            last_error = Some(error);
+            warn!(incident_id = %item.incident_id, contact_id = %contact_id, "voice escalation attempt failed; trying next contact");
+        }
+    }
+
+    let reason = last_error
+        .as_deref()
+        .unwrap_or("all enabled contacts were unanswered");
+    finish_item(pool, item, "completed", Some(reason)).await?;
+    Ok(())
+}
+
+pub async fn process_batch(
+    pool: &PgPool,
+    client: &Client,
+    webhook_url: Option<&str>,
+    webhook_token: Option<&str>,
+) -> anyhow::Result<usize> {
+    let items = claim_batch(pool, 10).await?;
+    let count = items.len();
+    for item in items {
+        if let Err(error) = process_item(pool, client, webhook_url, webhook_token, &item).await {
+            let reason = error.to_string();
+            let _ = finish_item(pool, &item, "failed", Some(&reason)).await;
+            warn!(outbox_id = item.id, %error, "could not process escalation event");
+        }
+    }
+    Ok(count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn time(value: &str) -> NaiveTime {
+        NaiveTime::parse_from_str(value, "%H:%M").unwrap()
+    }
+
+    #[test]
+    fn mobile_app_is_the_default_delivery_when_no_voice_webhook_is_configured() {
+        assert!(!voice_webhook_enabled(None));
+        assert!(!voice_webhook_enabled(Some("  ")));
+        assert!(voice_webhook_enabled(Some(
+            "https://alerts.example.test/ring"
+        )));
+    }
+
+    #[test]
+    fn camera_cooldown_cutoff_respects_the_policy_window_and_database_limits() {
+        let now = DateTime::<Utc>::from_timestamp(1_800_000_000, 0).unwrap();
+        assert_eq!(
+            cooldown_cutoff(now, 300),
+            now - ChronoDuration::seconds(300)
+        );
+        assert_eq!(cooldown_cutoff(now, 10), now - ChronoDuration::seconds(30));
+        assert_eq!(
+            cooldown_cutoff(now, 90_000),
+            now - ChronoDuration::seconds(86_400)
+        );
+    }
+
+    #[test]
+    fn quiet_window_supports_midnight_crossing() {
+        assert!(is_quiet_hours(time("22:00"), time("21:00"), time("06:00")));
+        assert!(is_quiet_hours(time("05:59"), time("21:00"), time("06:00")));
+        assert!(!is_quiet_hours(time("06:00"), time("21:00"), time("06:00")));
+        assert!(!is_quiet_hours(time("14:00"), time("21:00"), time("06:00")));
+    }
+
+    #[test]
+    fn equal_quiet_start_and_end_means_no_quiet_window() {
+        assert!(!is_quiet_hours(time("22:00"), time("08:00"), time("08:00")));
+    }
+
+    #[test]
+    fn critical_incidents_bypass_quiet_hours_but_low_severity_does_not_escalate() {
+        let policy = VoiceWindow {
+            minimum_severity: Severity::High,
+            quiet_start: time("21:00"),
+            quiet_end: time("06:00"),
+        };
+        assert!(voice_is_allowed(Severity::Critical, time("23:00"), policy));
+        assert!(!voice_is_allowed(Severity::High, time("23:00"), policy));
+        assert!(!voice_is_allowed(Severity::Medium, time("12:00"), policy));
+        assert!(voice_is_allowed(Severity::High, time("12:00"), policy));
+    }
+}
