@@ -511,3 +511,9 @@ ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
   REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated;
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
   REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
+-- Preserve the live project's function and service-role grants.
+GRANT EXECUTE ON FUNCTION public.app_current_tenant_id() TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.assert_active_biometric_consent() TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.purge_embeddings_on_consent_withdrawal() TO anon, authenticated;
+GRANT TRUNCATE, REFERENCES, TRIGGER, MAINTAIN
+  ON ALL TABLES IN SCHEMA public TO service_role;
