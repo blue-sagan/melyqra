@@ -64,6 +64,36 @@ jobs:
       - name: Build inference image
         run: docker build -f inference/Dockerfile -t smartpremises-inference:ci .
 
+      - name: Smoke-test inference liveness without licensed models
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run -d --name smartpremises-inference-smoke \
+            -e INFERENCE_API_TOKEN=ci-smoke-token-0123456789abcdef0123456789abcdef \
+            smartpremises-inference:ci
+          cleanup() { docker rm -f smartpremises-inference-smoke >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          healthy=0
+          for attempt in $(seq 1 30); do
+            if docker exec smartpremises-inference-smoke python -c \
+              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=2)" \
+              >/dev/null 2>&1; then
+              healthy=1
+              break
+            fi
+            sleep 1
+          done
+          test "$healthy" -eq 1
+          docker exec smartpremises-inference-smoke python -c "
+          import urllib.error, urllib.request
+          try:
+              urllib.request.urlopen('http://127.0.0.1:8090/ready', timeout=2)
+          except urllib.error.HTTPError as error:
+              assert error.code == 503, error.code
+          else:
+              raise SystemExit('/ready must return HTTP 503 when no licensed model is installed')
+          "
+
       - name: Build dashboard image
         run: docker build -f dashboard/Dockerfile --build-arg VITE_API_BASE_URL=https://api.example.invalid -t smartpremises-dashboard:ci .
 
