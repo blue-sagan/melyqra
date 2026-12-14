@@ -58,6 +58,10 @@ impl Tracker {
     }
 }
 
+fn zone_is_active(armed_only: bool, site_closed: bool) -> bool {
+    !armed_only || site_closed
+}
+
 fn distance(a: Point, b: Point) -> f64 {
     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
 }
@@ -92,6 +96,7 @@ pub async fn process_frames(
     mut receiver: mpsc::Receiver<Frame>,
     tenant_id: Uuid,
     site_id: Uuid,
+    site_closed: bool,
     inference: Arc<InferenceClient>,
     queue: Arc<OfflineQueue>,
 ) -> Result<()> {
@@ -120,7 +125,9 @@ pub async fn process_frames(
             let center = detection.bbox.center();
 
             for zone in &frame.camera.zones {
-                if !zone.enabled || matches!(zone.kind, ZoneKind::AttendanceEntry | ZoneKind::AttendanceExit) {
+                if !zone.enabled || (zone.armed_only && !site_closed)
+                    || matches!(zone.kind, ZoneKind::AttendanceEntry | ZoneKind::AttendanceExit)
+                {
                     continue;
                 }
                 let previous_key = (frame.camera.id, zone.id, track_id);
@@ -250,6 +257,14 @@ pub async fn flush_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn armed_only_zones_trigger_only_when_the_site_is_closed() {
+        assert!(!zone_is_active(true, false));
+        assert!(zone_is_active(true, true));
+        assert!(zone_is_active(false, false));
+        assert!(zone_is_active(false, true));
+    }
 
     #[test]
     fn tracker_retains_ids_for_nearby_centroids() {
