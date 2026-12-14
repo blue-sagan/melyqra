@@ -67,7 +67,9 @@ fn point_on_segment(p: Point, a: Point, b: Point) -> bool {
 mod tests {
     use super::*;
 
-    fn p(x: f64, y: f64) -> Point { Point { x, y } }
+    fn p(x: f64, y: f64) -> Point {
+        Point { x, y }
+    }
 
     #[test]
     fn polygon_contains_inside_and_boundary_points() {
@@ -80,7 +82,10 @@ mod tests {
     #[test]
     fn rejects_degenerate_polygons_and_non_finite_points() {
         assert!(!point_in_polygon(p(0.0, 0.0), &[p(0.0, 0.0), p(1.0, 1.0)]));
-        assert!(!point_in_polygon(p(f64::NAN, 0.0), &[p(0.0, 0.0), p(1.0, 0.0), p(0.0, 1.0)]));
+        assert!(!point_in_polygon(
+            p(f64::NAN, 0.0),
+            &[p(0.0, 0.0), p(1.0, 0.0), p(0.0, 1.0)]
+        ));
     }
 
     #[test]

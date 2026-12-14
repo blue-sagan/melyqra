@@ -1,20 +1,18 @@
-use crate::{
-    camera::Frame,
-    config::EdgeSettings,
-    inference::InferenceClient,
-    queue::OfflineQueue,
-};
+use crate::{camera::Frame, config::EdgeSettings, inference::InferenceClient, queue::OfflineQueue};
 use anyhow::Result;
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use dashmap::DashMap;
 use serde_json::json;
 use smart_common::{
-    geometry::{crossed_tripwire, point_in_polygon},
     AttendanceMatchRequest, Detection, Point, SecurityEvent, ZoneKind,
+    geometry::{crossed_tripwire, point_in_polygon},
 };
 use std::{
     collections::HashMap,
-    sync::{atomic::{AtomicU64, Ordering}, Arc},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 use tokio::{sync::mpsc, time::sleep};
@@ -43,13 +41,17 @@ impl Tracker {
                 continue;
             }
             let center = detection.bbox.center();
-            let nearest = tracks.items.iter()
+            let nearest = tracks
+                .items
+                .iter()
                 .filter(|(id, _)| !used.contains(*id))
                 .map(|(id, old)| (*id, distance(center, *old)))
                 .filter(|(_, distance)| *distance <= 0.08)
                 .min_by(|a, b| a.1.total_cmp(&b.1));
 
-            let id = nearest.map(|(id, _)| id).unwrap_or_else(|| self.next_id.fetch_add(1, Ordering::Relaxed) + 1);
+            let id = nearest
+                .map(|(id, _)| id)
+                .unwrap_or_else(|| self.next_id.fetch_add(1, Ordering::Relaxed) + 1);
             used.insert(id);
             detection.track_id = Some(id);
             next.insert(id, center);
@@ -105,7 +107,10 @@ pub async fn process_frames(
     let last_centers: DashMap<(Uuid, Uuid, u64), Point> = DashMap::new();
 
     while let Some(frame) = receiver.recv().await {
-        let result = match inference.analyze(&frame.jpeg, frame.camera.attendance_camera).await {
+        let result = match inference
+            .analyze(&frame.jpeg, frame.camera.attendance_camera)
+            .await
+        {
             Ok(result) => result,
             Err(error) => {
                 warn!(camera_id = %frame.camera.id, %error, "inference failed; frame skipped");
@@ -118,15 +123,21 @@ pub async fn process_frames(
         let mut zone_events = 0_u64;
 
         for detection in &detections {
-            let Some(track_id) = detection.track_id else { continue };
+            let Some(track_id) = detection.track_id else {
+                continue;
+            };
             if detection.confidence < 0.35 || !detection.bbox.is_valid() {
                 continue;
             }
             let center = detection.bbox.center();
 
             for zone in &frame.camera.zones {
-                if !zone.enabled || !zone_is_active(zone.armed_only, site_closed)
-                    || matches!(zone.kind, ZoneKind::AttendanceEntry | ZoneKind::AttendanceExit)
+                if !zone.enabled
+                    || !zone_is_active(zone.armed_only, site_closed)
+                    || matches!(
+                        zone.kind,
+                        ZoneKind::AttendanceEntry | ZoneKind::AttendanceExit
+                    )
                 {
                     continue;
                 }
@@ -134,14 +145,21 @@ pub async fn process_frames(
                 let previous = last_centers.get(&previous_key).map(|value| *value);
                 let triggered = match zone.kind {
                     ZoneKind::Restricted => point_in_polygon(center, &zone.polygon),
-                    ZoneKind::Tripwire => zone.tripwire
-                        .map(|line| previous.map(|old| crossed_tripwire(old, center, line)).unwrap_or(false))
+                    ZoneKind::Tripwire => zone
+                        .tripwire
+                        .map(|line| {
+                            previous
+                                .map(|old| crossed_tripwire(old, center, line))
+                                .unwrap_or(false)
+                        })
                         .unwrap_or(false),
                     ZoneKind::AttendanceEntry | ZoneKind::AttendanceExit => false,
                 };
                 last_centers.insert(previous_key, center);
 
-                if !triggered || !cooldowns.should_emit(frame.camera.id, zone.id, zone.cooldown_seconds) {
+                if !triggered
+                    || !cooldowns.should_emit(frame.camera.id, zone.id, zone.cooldown_seconds)
+                {
                     continue;
                 }
 
@@ -156,7 +174,10 @@ pub async fn process_frames(
                         ZoneKind::Tripwire => "tripwire_crossing".into(),
                         _ => "restricted_zone_entry".into(),
                     },
-                    description: format!("{} detected in zone '{}' on camera '{}'", detection.class_name, zone.name, frame.camera.name),
+                    description: format!(
+                        "{} detected in zone '{}' on camera '{}'",
+                        detection.class_name, zone.name, frame.camera.name
+                    ),
                     confidence: detection.confidence,
                     detected_at: frame.captured_at,
                     snapshot_base64: Some(STANDARD.encode(&frame.jpeg)),
@@ -200,11 +221,7 @@ pub async fn process_frames(
     Ok(())
 }
 
-pub async fn flush_loop(
-    client: reqwest::Client,
-    settings: EdgeSettings,
-    queue: Arc<OfflineQueue>,
-) {
+pub async fn flush_loop(client: reqwest::Client, settings: EdgeSettings, queue: Arc<OfflineQueue>) {
     let interval = Duration::from_secs(settings.flush_interval_seconds.max(1));
     loop {
         let queue_clone = Arc::clone(&queue);
@@ -224,7 +241,11 @@ pub async fn flush_loop(
 
         for item in batch {
             let response = client
-                .post(format!("{}{}", settings.api_url.trim_end_matches('/'), item.path))
+                .post(format!(
+                    "{}{}",
+                    settings.api_url.trim_end_matches('/'),
+                    item.path
+                ))
                 .bearer_auth(&settings.api_key)
                 .json(&item.payload)
                 .send()
@@ -235,8 +256,12 @@ pub async fn flush_loop(
                 Ok(response) if response.status().is_success() => {
                     match tokio::task::spawn_blocking(move || queue_clone.acknowledge(id)).await {
                         Ok(Ok(())) => {}
-                        Ok(Err(error)) => warn!(queue_id = id, %error, "could not acknowledge delivered event"),
-                        Err(error) => warn!(queue_id = id, %error, "queue acknowledgement worker failed"),
+                        Ok(Err(error)) => {
+                            warn!(queue_id = id, %error, "could not acknowledge delivered event")
+                        }
+                        Err(error) => {
+                            warn!(queue_id = id, %error, "queue acknowledgement worker failed")
+                        }
                     }
                 }
                 Ok(response) => {
@@ -273,7 +298,12 @@ mod tests {
         let mut first = vec![Detection {
             class_name: "person".into(),
             confidence: 0.9,
-            bbox: smart_common::BoundingBox { left: 0.1, top: 0.1, right: 0.2, bottom: 0.3 },
+            bbox: smart_common::BoundingBox {
+                left: 0.1,
+                top: 0.1,
+                right: 0.2,
+                bottom: 0.3,
+            },
             track_id: None,
         }];
         tracker.assign(camera, &mut first);
@@ -282,7 +312,12 @@ mod tests {
         let mut second = vec![Detection {
             class_name: "person".into(),
             confidence: 0.9,
-            bbox: smart_common::BoundingBox { left: 0.11, top: 0.1, right: 0.21, bottom: 0.3 },
+            bbox: smart_common::BoundingBox {
+                left: 0.11,
+                top: 0.1,
+                right: 0.21,
+                bottom: 0.3,
+            },
             track_id: None,
         }];
         tracker.assign(camera, &mut second);

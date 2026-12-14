@@ -1,20 +1,20 @@
 use aes_gcm::{
-    aead::{Aead, KeyInit},
     Aes256Gcm, Nonce,
+    aead::{Aead, KeyInit},
 };
 use axum::{
+    Json, Router,
     body::Body,
     extract::{DefaultBodyLimit, Path, Query, State},
-    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, patch, post, put},
-    Json, Router,
 };
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{postgres::PgPool, Row, Transaction, Postgres};
+use sqlx::{Postgres, Row, Transaction, postgres::PgPool};
 use std::{env, str::FromStr, sync::Arc};
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 use uuid::Uuid;
@@ -40,7 +40,9 @@ impl AppState {
             .map_err(|_| anyhow::anyhow!("FIELD_ENCRYPTION_KEY is required"))?;
         let key = hex::decode(key_hex)?;
         if key.len() != 32 {
-            anyhow::bail!("FIELD_ENCRYPTION_KEY must be exactly 32 bytes encoded as 64 hex characters");
+            anyhow::bail!(
+                "FIELD_ENCRYPTION_KEY must be exactly 32 bytes encoded as 64 hex characters"
+            );
         }
         let field_cipher = Aes256Gcm::new_from_slice(&key)
             .map_err(|_| anyhow::anyhow!("FIELD_ENCRYPTION_KEY is invalid"))?;
@@ -78,7 +80,13 @@ pub fn router(state: AppState) -> Router {
 
     let cors = CorsLayer::new()
         .allow_origin(allowed_origins)
-        .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::PUT, Method::OPTIONS])
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PATCH,
+            Method::PUT,
+            Method::OPTIONS,
+        ])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
 
     Router::new()
@@ -101,8 +109,14 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/incidents", get(list_incidents))
         .route("/api/v1/incidents/{id}", patch(update_incident))
         .route("/api/v1/incidents/{id}/evidence", get(incident_evidence))
-        .route("/api/v1/escalation/settings", get(get_escalation_settings).put(save_escalation_settings))
-        .route("/api/v1/escalation/contacts", get(list_escalation_contacts).post(create_escalation_contact))
+        .route(
+            "/api/v1/escalation/settings",
+            get(get_escalation_settings).put(save_escalation_settings),
+        )
+        .route(
+            "/api/v1/escalation/contacts",
+            get(list_escalation_contacts).post(create_escalation_contact),
+        )
         .layer(DefaultBodyLimit::max(6 * 1024 * 1024))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
@@ -117,7 +131,10 @@ struct ApiError {
 
 impl ApiError {
     fn new(status: StatusCode, message: impl Into<String>) -> Self {
-        Self { status, message: message.into() }
+        Self {
+            status,
+            message: message.into(),
+        }
     }
 
     fn internal() -> Self {
@@ -138,10 +155,12 @@ struct AuthContext {
 }
 
 fn bearer_token(headers: &HeaderMap) -> Result<&str, ApiError> {
-    let value = headers.get(header::AUTHORIZATION)
+    let value = headers
+        .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "bearer token is required"))?;
-    value.strip_prefix("Bearer ")
+    value
+        .strip_prefix("Bearer ")
         .filter(|token| !token.trim().is_empty())
         .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "bearer token is required"))
 }
@@ -150,7 +169,7 @@ async fn authenticate(headers: &HeaderMap, state: &AppState) -> Result<AuthConte
     let token = bearer_token(headers)?;
     let digest = hash_secret(token);
     let row = sqlx::query(
-        "SELECT tenant_id, role FROM public.api_keys WHERE key_hash = $1 AND revoked_at IS NULL"
+        "SELECT tenant_id, role FROM public.api_keys WHERE key_hash = $1 AND revoked_at IS NULL",
     )
     .bind(digest)
     .fetch_optional(&state.pool)
@@ -167,7 +186,10 @@ fn require_role(auth: &AuthContext, permitted: &[&str]) -> Result<(), ApiError> 
     if permitted.iter().any(|role| *role == auth.role) {
         Ok(())
     } else {
-        Err(ApiError::new(StatusCode::FORBIDDEN, "API key does not have permission for this operation"))
+        Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "API key does not have permission for this operation",
+        ))
     }
 }
 
@@ -191,17 +213,25 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
     }
-    left.iter().zip(right).fold(0_u8, |acc, (a, b)| acc | (a ^ b)) == 0
+    left.iter()
+        .zip(right)
+        .fold(0_u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
 }
 
 fn new_api_key() -> String {
-    format!("sp_live_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+    format!(
+        "sp_live_{}{}",
+        Uuid::new_v4().simple(),
+        Uuid::new_v4().simple()
+    )
 }
 
 fn encrypt_field(cipher: &Aes256Gcm, plaintext: &[u8]) -> Result<Vec<u8>, ApiError> {
     let random = Uuid::new_v4();
     let nonce_bytes = &random.as_bytes()[..12];
-    let ciphertext = cipher.encrypt(Nonce::from_slice(nonce_bytes), plaintext)
+    let ciphertext = cipher
+        .encrypt(Nonce::from_slice(nonce_bytes), plaintext)
         .map_err(|_| ApiError::internal())?;
     let mut output = Vec::with_capacity(12 + ciphertext.len());
     output.extend_from_slice(nonce_bytes);
@@ -214,15 +244,17 @@ fn decrypt_field(cipher: &Aes256Gcm, ciphertext: &[u8]) -> Result<String, ApiErr
         return Err(ApiError::internal());
     }
     let (nonce, encrypted) = ciphertext.split_at(12);
-    let plaintext = cipher.decrypt(Nonce::from_slice(nonce), encrypted)
+    let plaintext = cipher
+        .decrypt(Nonce::from_slice(nonce), encrypted)
         .map_err(|_| ApiError::internal())?;
     String::from_utf8(plaintext).map_err(|_| ApiError::internal())
 }
 
 async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
-    sqlx::query("SELECT 1").execute(&state.pool).await.map_err(|_| {
-        ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "database unavailable")
-    })?;
+    sqlx::query("SELECT 1")
+        .execute(&state.pool)
+        .await
+        .map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "database unavailable"))?;
     Ok(Json(json!({ "ok": true, "service": "smartpremises-api" })))
 }
 
@@ -234,7 +266,9 @@ struct BootstrapRequest {
     #[serde(default = "default_timezone")]
     timezone: String,
 }
-fn default_timezone() -> String { "Africa/Nairobi".to_owned() }
+fn default_timezone() -> String {
+    "Africa/Nairobi".to_owned()
+}
 
 #[derive(Debug, Serialize)]
 struct BootstrapResponse {
@@ -252,7 +286,10 @@ async fn bootstrap_tenant(
 ) -> Result<(StatusCode, Json<BootstrapResponse>), ApiError> {
     let supplied = bearer_token(&headers)?;
     if !constant_time_eq(supplied.as_bytes(), state.bootstrap_token.as_bytes()) {
-        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "invalid bootstrap token"));
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "invalid bootstrap token",
+        ));
     }
     if request.name.trim().is_empty()
         || request.name.len() > 120
@@ -260,19 +297,28 @@ async fn bootstrap_tenant(
         || request.site_name.len() > 120
         || request.slug.len() > 80
         || request.slug.is_empty()
-        || !request.slug.bytes().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == b'-')
+        || !request
+            .slug
+            .bytes()
+            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == b'-')
     {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "tenant name, site name or lowercase slug is invalid"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "tenant name, site name or lowercase slug is invalid",
+        ));
     }
     if chrono_tz::Tz::from_str(&request.timezone).is_err() {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "timezone must be a valid IANA timezone"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "timezone must be a valid IANA timezone",
+        ));
     }
 
     let admin_key = new_api_key();
     let edge_key = new_api_key();
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     let tenant_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO public.tenants(name, slug, timezone) VALUES ($1, $2, $3) RETURNING id"
+        "INSERT INTO public.tenants(name, slug, timezone) VALUES ($1, $2, $3) RETURNING id",
     )
     .bind(request.name.trim())
     .bind(request.slug)
@@ -289,7 +335,7 @@ async fn bootstrap_tenant(
 
     set_tenant_context(&mut tx, tenant_id).await?;
     let site_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO public.sites(tenant_id, name) VALUES ($1, $2) RETURNING id"
+        "INSERT INTO public.sites(tenant_id, name) VALUES ($1, $2) RETURNING id",
     )
     .bind(tenant_id)
     .bind(request.site_name.trim())
@@ -315,13 +361,16 @@ async fn bootstrap_tenant(
     }
     tx.commit().await.map_err(|_| ApiError::internal())?;
 
-    Ok((StatusCode::CREATED, Json(BootstrapResponse {
-        tenant_id,
-        site_id,
-        admin_api_key: admin_key,
-        edge_api_key: edge_key,
-        warning: "API keys are shown once. Store them in a secrets manager; do not put them in the browser or Git.",
-    })))
+    Ok((
+        StatusCode::CREATED,
+        Json(BootstrapResponse {
+            tenant_id,
+            site_id,
+            admin_api_key: admin_key,
+            edge_api_key: edge_key,
+            warning: "API keys are shown once. Store them in a secrets manager; do not put them in the browser or Git.",
+        }),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -339,14 +388,13 @@ async fn edge_config(
 
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
-    let site_closed: Option<bool> = sqlx::query_scalar(
-        "SELECT is_closed FROM public.sites WHERE tenant_id = $1 AND id = $2"
-    )
-    .bind(auth.tenant_id)
-    .bind(query.site_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|_| ApiError::internal())?;
+    let site_closed: Option<bool> =
+        sqlx::query_scalar("SELECT is_closed FROM public.sites WHERE tenant_id = $1 AND id = $2")
+            .bind(auth.tenant_id)
+            .bind(query.site_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|_| ApiError::internal())?;
     let Some(site_closed) = site_closed else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "site not found"));
     };
@@ -364,7 +412,9 @@ async fn edge_config(
     let mut camera_values = Vec::with_capacity(cameras.len());
     for camera in cameras {
         let camera_id: Uuid = camera.try_get("id").map_err(|_| ApiError::internal())?;
-        let encrypted: Vec<u8> = camera.try_get("rtsp_url_ciphertext").map_err(|_| ApiError::internal())?;
+        let encrypted: Vec<u8> = camera
+            .try_get("rtsp_url_ciphertext")
+            .map_err(|_| ApiError::internal())?;
         let rtsp_url = decrypt_field(&state.field_cipher, &encrypted)?;
         let zones = sqlx::query(
             "SELECT id, camera_id, name, kind, polygon, tripwire, severity::text AS severity, \
@@ -381,7 +431,8 @@ async fn edge_config(
         let mut zone_values = Vec::with_capacity(zones.len());
         for zone in zones {
             let polygon: Value = zone.try_get("polygon").map_err(|_| ApiError::internal())?;
-            let tripwire: Option<Value> = zone.try_get("tripwire").map_err(|_| ApiError::internal())?;
+            let tripwire: Option<Value> =
+                zone.try_get("tripwire").map_err(|_| ApiError::internal())?;
             zone_values.push(json!({
                 "id": zone.try_get::<Uuid, _>("id").map_err(|_| ApiError::internal())?,
                 "camera_id": camera_id,
@@ -429,15 +480,26 @@ async fn ingest_event(
         || event.description.len() > 2000
         || event.event_type.len() > 80
     {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "event payload is invalid for this tenant"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "event payload is invalid for this tenant",
+        ));
     }
 
-    let snapshot = event.snapshot_base64.as_deref()
+    let snapshot = event
+        .snapshot_base64
+        .as_deref()
         .map(|encoded| STANDARD.decode(encoded))
         .transpose()
         .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "snapshot is not valid base64"))?;
-    if snapshot.as_ref().is_some_and(|bytes| bytes.len() > 4 * 1024 * 1024) {
-        return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "snapshot exceeds 4 MiB"));
+    if snapshot
+        .as_ref()
+        .is_some_and(|bytes| bytes.len() > 4 * 1024 * 1024)
+    {
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "snapshot exceeds 4 MiB",
+        ));
     }
 
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
@@ -447,7 +509,7 @@ async fn ingest_event(
             id, tenant_id, site_id, camera_id, zone_id, severity, event_type, description, \
             confidence, metadata, detected_at \
          ) VALUES ($1, $2, $3, $4, $5, $6::public.incident_severity, $7, $8, $9, $10, $11) \
-         ON CONFLICT (id) DO NOTHING"
+         ON CONFLICT (id) DO NOTHING",
     )
     .bind(event.id)
     .bind(auth.tenant_id)
@@ -462,14 +524,19 @@ async fn ingest_event(
     .bind(event.detected_at)
     .execute(&mut *tx)
     .await
-    .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "event references an unknown tenant site, camera or zone"))?;
+    .map_err(|_| {
+        ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "event references an unknown tenant site, camera or zone",
+        )
+    })?;
 
     if inserted.rows_affected() > 0 {
         sqlx::query(
             "INSERT INTO public.event_outbox(tenant_id, incident_id, event_type, payload) \
              VALUES ($1, $2, 'incident.created', jsonb_build_object( \
                'incident_id', $2::text, 'site_id', $3::text, 'severity', $4, 'event_type', $5 \
-             ))"
+             ))",
         )
         .bind(auth.tenant_id)
         .bind(event.id)
@@ -510,7 +577,9 @@ struct CameraInput {
     #[serde(default)]
     attendance_camera: bool,
 }
-fn default_sample_fps() -> i16 { 2 }
+fn default_sample_fps() -> i16 {
+    2
+}
 
 async fn list_cameras(
     State(state): State<AppState>,
@@ -558,7 +627,10 @@ async fn create_camera(
         || input.rtsp_url.len() > 2048
         || input.rtsp_url.chars().any(char::is_control)
     {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "camera name, FPS or RTSP URL is invalid"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "camera name, FPS or RTSP URL is invalid",
+        ));
     }
     let encrypted_url = encrypt_field(&state.field_cipher, input.rtsp_url.as_bytes())?;
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
@@ -578,9 +650,11 @@ async fn create_camera(
     .await
     .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "site does not exist or camera name is already in use"))?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
-    Ok((StatusCode::CREATED, Json(json!({ "id": id, "name": input.name.trim(), "enabled": true }))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "id": id, "name": input.name.trim(), "enabled": true })),
+    ))
 }
-
 
 #[derive(Debug, Deserialize)]
 struct SiteInput {
@@ -589,31 +663,51 @@ struct SiteInput {
     timezone: String,
 }
 
-async fn list_sites(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
+async fn list_sites(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin", "edge"])?;
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
     let rows = sqlx::query(
-        "SELECT id, name, timezone, is_closed FROM public.sites WHERE tenant_id = $1 ORDER BY name"
-    ).bind(auth.tenant_id).fetch_all(&mut *tx).await.map_err(|_| ApiError::internal())?;
-    let sites: Result<Vec<Value>, ApiError> = rows.into_iter().map(|row| Ok(json!({
-        "id": row.try_get::<Uuid, _>("id").map_err(|_| ApiError::internal())?,
-        "name": row.try_get::<String, _>("name").map_err(|_| ApiError::internal())?,
-        "timezone": row.try_get::<String, _>("timezone").map_err(|_| ApiError::internal())?,
-        "is_closed": row.try_get::<bool, _>("is_closed").map_err(|_| ApiError::internal())?
-    }))).collect();
+        "SELECT id, name, timezone, is_closed FROM public.sites WHERE tenant_id = $1 ORDER BY name",
+    )
+    .bind(auth.tenant_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    let sites: Result<Vec<Value>, ApiError> = rows
+        .into_iter()
+        .map(|row| {
+            Ok(json!({
+                "id": row.try_get::<Uuid, _>("id").map_err(|_| ApiError::internal())?,
+                "name": row.try_get::<String, _>("name").map_err(|_| ApiError::internal())?,
+                "timezone": row.try_get::<String, _>("timezone").map_err(|_| ApiError::internal())?,
+                "is_closed": row.try_get::<bool, _>("is_closed").map_err(|_| ApiError::internal())?
+            }))
+        })
+        .collect();
     tx.commit().await.map_err(|_| ApiError::internal())?;
     Ok(Json(json!(sites?)))
 }
 
 async fn create_site(
-    State(state): State<AppState>, headers: HeaderMap, Json(input): Json<SiteInput>
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<SiteInput>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
-    if input.name.trim().is_empty() || input.name.len() > 120 || chrono_tz::Tz::from_str(&input.timezone).is_err() {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "site name or IANA timezone is invalid"));
+    if input.name.trim().is_empty()
+        || input.name.len() > 120
+        || chrono_tz::Tz::from_str(&input.timezone).is_err()
+    {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "site name or IANA timezone is invalid",
+        ));
     }
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
@@ -632,10 +726,15 @@ async fn create_site(
 }
 
 #[derive(Debug, Deserialize)]
-struct SiteStateInput { is_closed: bool }
+struct SiteStateInput {
+    is_closed: bool,
+}
 
 async fn update_site(
-    State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Json(input): Json<SiteStateInput>
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(input): Json<SiteStateInput>,
 ) -> Result<Json<Value>, ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
@@ -657,7 +756,9 @@ async fn update_site(
 }
 
 #[derive(Debug, Deserialize)]
-struct ShiftQuery { site_id: Uuid }
+struct ShiftQuery {
+    site_id: Uuid,
+}
 
 #[derive(Debug, Deserialize)]
 struct ShiftInput {
@@ -673,7 +774,9 @@ struct ShiftInput {
 }
 
 async fn list_shifts(
-    State(state): State<AppState>, headers: HeaderMap, Query(query): Query<ShiftQuery>
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ShiftQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin", "edge"])?;
@@ -703,15 +806,21 @@ async fn list_shifts(
 }
 
 async fn create_shift(
-    State(state): State<AppState>, headers: HeaderMap, Json(input): Json<ShiftInput>
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<ShiftInput>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
-    if input.name.trim().is_empty() || input.name.len() > 100
+    if input.name.trim().is_empty()
+        || input.name.len() > 100
         || !(0..=240).contains(&input.grace_minutes)
         || !(0..=1440).contains(&input.minimum_gap_minutes)
     {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "shift name or timing policy is invalid"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "shift name or timing policy is invalid",
+        ));
     }
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
@@ -736,7 +845,10 @@ async fn create_shift(
     Ok((StatusCode::CREATED, Json(value)))
 }
 
-async fn list_zones(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
+async fn list_zones(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin", "edge"])?;
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
@@ -779,30 +891,66 @@ struct ZoneInput {
     #[serde(default)]
     armed_only: bool,
 }
-fn default_severity() -> String { "high".to_owned() }
-fn default_zone_cooldown() -> i32 { 300 }
+fn default_severity() -> String {
+    "high".to_owned()
+}
+fn default_zone_cooldown() -> i32 {
+    300
+}
 
 async fn create_zone(
-    State(state): State<AppState>, headers: HeaderMap, Json(input): Json<ZoneInput>
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<ZoneInput>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
-    let valid_kind = matches!(input.kind.as_str(), "restricted" | "tripwire" | "attendance_entry" | "attendance_exit");
-    let valid_polygon = input.polygon.iter().all(|p| p.x.is_finite() && p.y.is_finite() && (0.0..=1.0).contains(&p.x) && (0.0..=1.0).contains(&p.y));
-    let valid_tripwire = input.tripwire.as_ref().is_none_or(|line| line.iter().all(|p| p.x.is_finite() && p.y.is_finite() && (0.0..=1.0).contains(&p.x) && (0.0..=1.0).contains(&p.y)));
+    let valid_kind = matches!(
+        input.kind.as_str(),
+        "restricted" | "tripwire" | "attendance_entry" | "attendance_exit"
+    );
+    let valid_polygon = input.polygon.iter().all(|p| {
+        p.x.is_finite()
+            && p.y.is_finite()
+            && (0.0..=1.0).contains(&p.x)
+            && (0.0..=1.0).contains(&p.y)
+    });
+    let valid_tripwire = input.tripwire.as_ref().is_none_or(|line| {
+        line.iter().all(|p| {
+            p.x.is_finite()
+                && p.y.is_finite()
+                && (0.0..=1.0).contains(&p.x)
+                && (0.0..=1.0).contains(&p.y)
+        })
+    });
     let shape_valid = match input.kind.as_str() {
         "restricted" => input.polygon.len() >= 3 && input.tripwire.is_none(),
         "tripwire" => input.tripwire.is_some(),
         _ => input.tripwire.is_none(),
     };
-    if input.name.trim().is_empty() || input.name.len() > 120 || !valid_kind || !valid_polygon
-        || !valid_tripwire || !shape_valid || !(1..=86400).contains(&input.cooldown_seconds)
-        || !matches!(input.severity.as_str(), "low" | "medium" | "high" | "critical")
+    if input.name.trim().is_empty()
+        || input.name.len() > 120
+        || !valid_kind
+        || !valid_polygon
+        || !valid_tripwire
+        || !shape_valid
+        || !(1..=86400).contains(&input.cooldown_seconds)
+        || !matches!(
+            input.severity.as_str(),
+            "low" | "medium" | "high" | "critical"
+        )
     {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "zone geometry, severity or settings are invalid"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "zone geometry, severity or settings are invalid",
+        ));
     }
     let polygon = serde_json::to_value(&input.polygon).map_err(|_| ApiError::internal())?;
-    let tripwire = input.tripwire.map(|line| serde_json::to_value(line)).transpose().map_err(|_| ApiError::internal())?;
+    let tripwire = input
+        .tripwire
+        .map(|line| serde_json::to_value(line))
+        .transpose()
+        .map_err(|_| ApiError::internal())?;
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
     let id: Uuid = sqlx::query_scalar(
@@ -812,7 +960,10 @@ async fn create_zone(
      .bind(&input.kind).bind(polygon).bind(tripwire).bind(input.severity).bind(input.cooldown_seconds).bind(input.armed_only)
      .fetch_one(&mut *tx).await.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "camera/site association is invalid or zone name conflicts"))?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
-    Ok((StatusCode::CREATED, Json(json!({"id":id,"name":input.name.trim(),"kind":input.kind,"enabled":true}))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({"id":id,"name":input.name.trim(),"kind":input.kind,"enabled":true})),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -828,7 +979,10 @@ struct StaffInput {
     consent_granted: bool,
 }
 
-async fn list_staff(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
+async fn list_staff(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
@@ -857,14 +1011,21 @@ async fn list_staff(State(state): State<AppState>, headers: HeaderMap) -> Result
 }
 
 async fn create_staff(
-    State(state): State<AppState>, headers: HeaderMap, Json(input): Json<StaffInput>
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<StaffInput>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
-    if input.employee_code.trim().is_empty() || input.employee_code.len() > 60
-        || input.full_name.trim().is_empty() || input.full_name.len() > 160
+    if input.employee_code.trim().is_empty()
+        || input.employee_code.len() > 60
+        || input.full_name.trim().is_empty()
+        || input.full_name.len() > 160
     {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "employee code and full name are required"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "employee code and full name are required",
+        ));
     }
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
@@ -884,18 +1045,23 @@ async fn create_staff(
      .bind(input.consent_granted)
      .execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
-    Ok((StatusCode::CREATED, Json(json!({
-        "id": employee_id,
-        "employee_code": input.employee_code.trim(),
-        "full_name": input.full_name.trim(),
-        "active": true,
-        "consent_granted": input.consent_granted,
-        "has_face_template": false
-    }))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "id": employee_id,
+            "employee_code": input.employee_code.trim(),
+            "full_name": input.full_name.trim(),
+            "active": true,
+            "consent_granted": input.consent_granted,
+            "has_face_template": false
+        })),
+    ))
 }
 
 async fn exit_staff(
-    State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
@@ -903,10 +1069,18 @@ async fn exit_staff(
     set_tenant_context(&mut tx, auth.tenant_id).await?;
     let result = sqlx::query(
         "UPDATE public.employees SET active = false, exited_at = now(), updated_at = now() \
-         WHERE tenant_id = $1 AND id = $2 AND exited_at IS NULL"
-    ).bind(auth.tenant_id).bind(id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+         WHERE tenant_id = $1 AND id = $2 AND exited_at IS NULL",
+    )
+    .bind(auth.tenant_id)
+    .bind(id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
     if result.rows_affected() == 0 {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "active employee not found"));
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "active employee not found",
+        ));
     }
     tx.commit().await.map_err(|_| ApiError::internal())?;
     Ok(StatusCode::NO_CONTENT)
@@ -919,7 +1093,9 @@ struct AttendanceQuery {
 }
 
 async fn attendance_rows(
-    state: &AppState, auth: &AuthContext, query: &AttendanceQuery
+    state: &AppState,
+    auth: &AuthContext,
+    query: &AttendanceQuery,
 ) -> Result<Vec<Value>, ApiError> {
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
@@ -959,7 +1135,9 @@ async fn attendance_rows(
 }
 
 async fn list_attendance(
-    State(state): State<AppState>, headers: HeaderMap, Query(query): Query<AttendanceQuery>
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<AttendanceQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
@@ -967,12 +1145,16 @@ async fn list_attendance(
 }
 
 async fn attendance_csv(
-    State(state): State<AppState>, headers: HeaderMap, Query(query): Query<AttendanceQuery>
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<AttendanceQuery>,
 ) -> Result<Response, ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
     let rows = attendance_rows(&state, &auth, &query).await?;
-    let mut csv = String::from("employee_name,employee_code,local_work_date,attendance_type,observed_at,similarity,liveness_score,verification_status,late_minutes\n");
+    let mut csv = String::from(
+        "employee_name,employee_code,local_work_date,attendance_type,observed_at,similarity,liveness_score,verification_status,late_minutes\n",
+    );
     for row in rows {
         let values = vec![
             row["full_name"].as_str().unwrap_or("").to_owned(),
@@ -981,18 +1163,33 @@ async fn attendance_csv(
             row["attendance_type"].as_str().unwrap_or("").to_owned(),
             row["observed_at"].as_str().unwrap_or("").to_owned(),
             row["similarity"].to_string(),
-            if row["liveness_score"].is_null() { String::new() } else { row["liveness_score"].to_string() },
+            if row["liveness_score"].is_null() {
+                String::new()
+            } else {
+                row["liveness_score"].to_string()
+            },
             row["verification_status"].as_str().unwrap_or("").to_owned(),
             row["late_minutes"].to_string(),
         ];
-        let escaped = values.iter()
+        let escaped = values
+            .iter()
             .map(|value| format!("\"{}\"", value.replace('"', "\"\"")))
             .collect::<Vec<_>>()
             .join(",");
         csv.push_str(&escaped);
         csv.push('\n');
     }
-    Ok(([(header::CONTENT_TYPE, "text/csv; charset=utf-8"), (header::CONTENT_DISPOSITION, "attachment; filename=\"smartpremises-attendance.csv\"")], csv).into_response())
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"smartpremises-attendance.csv\"",
+            ),
+        ],
+        csv,
+    )
+        .into_response())
 }
 
 #[derive(Debug, Deserialize)]
@@ -1009,8 +1206,10 @@ async fn review_attendance(
 ) -> Result<StatusCode, ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
-    if !matches!(input.verification_status.as_str(), "manual_override" | "rejected")
-        || input.review_note.trim().is_empty()
+    if !matches!(
+        input.verification_status.as_str(),
+        "manual_override" | "rejected"
+    ) || input.review_note.trim().is_empty()
         || input.review_note.len() > 1000
     {
         return Err(ApiError::new(
@@ -1061,13 +1260,21 @@ struct IncidentQuery {
 }
 
 async fn list_incidents(
-    State(state): State<AppState>, headers: HeaderMap, Query(query): Query<IncidentQuery>
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<IncidentQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
     if let Some(status) = &query.status {
-        if !matches!(status.as_str(), "open" | "acknowledged" | "resolved" | "false_positive") {
-            return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid incident status"));
+        if !matches!(
+            status.as_str(),
+            "open" | "acknowledged" | "resolved" | "false_positive"
+        ) {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "invalid incident status",
+            ));
         }
     }
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
@@ -1097,15 +1304,27 @@ async fn list_incidents(
 }
 
 #[derive(Debug, Deserialize)]
-struct IncidentUpdate { status: String, review_note: Option<String> }
+struct IncidentUpdate {
+    status: String,
+    review_note: Option<String>,
+}
 
 async fn update_incident(
-    State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Json(input): Json<IncidentUpdate>
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(input): Json<IncidentUpdate>,
 ) -> Result<StatusCode, ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
-    if !matches!(input.status.as_str(), "acknowledged" | "resolved" | "false_positive") {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid incident transition"));
+    if !matches!(
+        input.status.as_str(),
+        "acknowledged" | "resolved" | "false_positive"
+    ) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid incident transition",
+        ));
     }
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
@@ -1126,7 +1345,9 @@ async fn update_incident(
 }
 
 async fn incident_evidence(
-    State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
 ) -> Result<Response, ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
@@ -1134,20 +1355,38 @@ async fn incident_evidence(
     set_tenant_context(&mut tx, auth.tenant_id).await?;
     let row = sqlx::query(
         "SELECT snapshot_bytes, clip_bytes FROM public.incident_evidence \
-         WHERE tenant_id = $1 AND incident_id = $2 ORDER BY created_at DESC LIMIT 1"
-    ).bind(auth.tenant_id).bind(id).fetch_optional(&mut *tx).await.map_err(|_| ApiError::internal())?
-     .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "incident evidence not found"))?;
-    let bytes: Option<Vec<u8>> = row.try_get("snapshot_bytes").map_err(|_| ApiError::internal())?;
+         WHERE tenant_id = $1 AND incident_id = $2 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(auth.tenant_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?
+    .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "incident evidence not found"))?;
+    let bytes: Option<Vec<u8>> = row
+        .try_get("snapshot_bytes")
+        .map_err(|_| ApiError::internal())?;
     let bytes = bytes.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "snapshot not found"))?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
-    Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "private, no-store")], bytes).into_response())
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CACHE_CONTROL, "private, no-store"),
+        ],
+        bytes,
+    )
+        .into_response())
 }
 
 #[derive(Debug, Deserialize)]
-struct SiteIdQuery { site_id: Uuid }
+struct SiteIdQuery {
+    site_id: Uuid,
+}
 
 async fn get_escalation_settings(
-    State(state): State<AppState>, headers: HeaderMap, Query(query): Query<SiteIdQuery>
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<SiteIdQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
@@ -1187,15 +1426,22 @@ struct EscalationPolicyInput {
 }
 
 async fn save_escalation_settings(
-    State(state): State<AppState>, headers: HeaderMap, Json(input): Json<EscalationPolicyInput>
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<EscalationPolicyInput>,
 ) -> Result<StatusCode, ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
-    if !matches!(input.minimum_voice_severity.as_str(), "low" | "medium" | "high" | "critical")
-        || !(5..=120).contains(&input.voice_timeout_seconds)
+    if !matches!(
+        input.minimum_voice_severity.as_str(),
+        "low" | "medium" | "high" | "critical"
+    ) || !(5..=120).contains(&input.voice_timeout_seconds)
         || !(30..=86400).contains(&input.camera_cooldown_seconds)
     {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "escalation policy values are invalid"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "escalation policy values are invalid",
+        ));
     }
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
@@ -1214,7 +1460,9 @@ async fn save_escalation_settings(
 }
 
 async fn list_escalation_contacts(
-    State(state): State<AppState>, headers: HeaderMap, Query(query): Query<SiteIdQuery>
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<SiteIdQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
@@ -1251,16 +1499,26 @@ struct EscalationContactInput {
 }
 
 async fn create_escalation_contact(
-    State(state): State<AppState>, headers: HeaderMap, Json(input): Json<EscalationContactInput>
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<EscalationContactInput>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
-    if input.display_name.trim().is_empty() || input.display_name.len() > 120
-        || input.role_name.trim().is_empty() || input.role_name.len() > 80
+    if input.display_name.trim().is_empty()
+        || input.display_name.len() > 120
+        || input.role_name.trim().is_empty()
+        || input.role_name.len() > 80
         || !(1..=20).contains(&input.sequence_order)
-        || input.phone_e164.as_ref().is_some_and(|value| !value.starts_with('+') || value.len() > 18)
+        || input
+            .phone_e164
+            .as_ref()
+            .is_some_and(|value| !value.starts_with('+') || value.len() > 18)
     {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "contact fields are invalid"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "contact fields are invalid",
+        ));
     }
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
@@ -1281,7 +1539,6 @@ async fn create_escalation_contact(
     tx.commit().await.map_err(|_| ApiError::internal())?;
     Ok((StatusCode::CREATED, Json(value)))
 }
-
 
 #[derive(Debug, Deserialize)]
 struct FaceEnrollmentInput {
@@ -1306,16 +1563,29 @@ async fn enroll_staff_face(
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
     if input.model_id.trim().is_empty() || input.model_id.len() > 120 {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "a valid licensed model ID is required"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "a valid licensed model ID is required",
+        ));
     }
 
-    let image = STANDARD.decode(&input.image_base64)
-        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "enrollment image must be valid base64"))?;
+    let image = STANDARD.decode(&input.image_base64).map_err(|_| {
+        ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "enrollment image must be valid base64",
+        )
+    })?;
     if image.is_empty() || image.len() > 4 * 1024 * 1024 {
-        return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "enrollment image must be between 1 byte and 4 MiB"));
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "enrollment image must be between 1 byte and 4 MiB",
+        ));
     }
     if !image.starts_with(&[0xff, 0xd8, 0xff]) && !image.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "enrollment image must be JPEG or PNG"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "enrollment image must be JPEG or PNG",
+        ));
     }
 
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
@@ -1325,35 +1595,60 @@ async fn enroll_staff_face(
          JOIN public.biometric_consents c ON c.tenant_id = e.tenant_id AND c.employee_id = e.id \
          WHERE e.tenant_id = $1 AND e.id = $2 AND e.active = true AND e.exited_at IS NULL \
            AND c.consent_granted = true AND c.withdrawn_at IS NULL \
-         ORDER BY c.consented_at DESC NULLS LAST, c.created_at DESC LIMIT 1"
+         ORDER BY c.consented_at DESC NULLS LAST, c.created_at DESC LIMIT 1",
     )
     .bind(auth.tenant_id)
     .bind(employee_id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|_| ApiError::internal())?
-    .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "active employee and recorded biometric consent are required"))?;
+    .ok_or_else(|| {
+        ApiError::new(
+            StatusCode::CONFLICT,
+            "active employee and recorded biometric consent are required",
+        )
+    })?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
 
     let image_part = reqwest::multipart::Part::bytes(image)
         .file_name("enrollment.jpg")
-        .mime_str(if input.image_base64.starts_with("/9j/") { "image/jpeg" } else { "image/png" })
+        .mime_str(if input.image_base64.starts_with("/9j/") {
+            "image/jpeg"
+        } else {
+            "image/png"
+        })
         .map_err(|_| ApiError::internal())?;
     let form = reqwest::multipart::Form::new()
         .part("frame", image_part)
         .text("model_id", input.model_id.clone());
-    let response = state.inference_client
+    let response = state
+        .inference_client
         .post(format!("{}/v1/face-embedding", state.inference_url))
         .bearer_auth(&state.inference_token)
         .multipart(form)
         .send()
         .await
-        .map_err(|_| ApiError::new(StatusCode::BAD_GATEWAY, "face inference service is unavailable"))?;
+        .map_err(|_| {
+            ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "face inference service is unavailable",
+            )
+        })?;
     if !response.status().is_success() {
-        return Err(ApiError::new(StatusCode::BAD_GATEWAY, "face inference service rejected the enrollment image"));
+        return Err(ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "face inference service rejected the enrollment image",
+        ));
     }
-    let output = response.json::<FaceEmbeddingResponse>().await
-        .map_err(|_| ApiError::new(StatusCode::BAD_GATEWAY, "face inference service returned an invalid response"))?;
+    let output = response
+        .json::<FaceEmbeddingResponse>()
+        .await
+        .map_err(|_| {
+            ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "face inference service returned an invalid response",
+            )
+        })?;
     if output.embedding.len() != smart_common::EMBEDDING_DIMENSIONS
         || output.embedding.iter().any(|value| !value.is_finite())
         || !output.quality_score.is_finite()
@@ -1361,11 +1656,19 @@ async fn enroll_staff_face(
         || !output.license_verified
         || output.model_id != input.model_id
     {
-        return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "face model output or commercial license verification is invalid"));
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "face model output or commercial license verification is invalid",
+        ));
     }
     let vector_literal = format!(
         "[{}]",
-        output.embedding.iter().map(|value| value.to_string()).collect::<Vec<_>>().join(",")
+        output
+            .embedding
+            .iter()
+            .map(|value| value.to_string())
+            .collect::<Vec<_>>()
+            .join(",")
     );
 
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
@@ -1391,7 +1694,10 @@ async fn enroll_staff_face(
     .await
     .map_err(|_| ApiError::internal())?;
     if stored.rows_affected() == 0 {
-        return Err(ApiError::new(StatusCode::CONFLICT, "employee consent was withdrawn during enrollment"));
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "employee consent was withdrawn during enrollment",
+        ));
     }
     tx.commit().await.map_err(|_| ApiError::internal())?;
     Ok(Json(json!({
@@ -1414,17 +1720,27 @@ fn attendance_settings() -> AttendanceSettings {
         .map(|value| value.eq_ignore_ascii_case("true"))
         .unwrap_or(true);
     let liveness_threshold = env::var("LIVENESS_THRESHOLD")
-        .ok().and_then(|value| value.parse::<f32>().ok())
+        .ok()
+        .and_then(|value| value.parse::<f32>().ok())
         .filter(|value| value.is_finite() && (0.0..=1.0).contains(value))
         .unwrap_or(0.90);
     let match_threshold = env::var("FACE_MATCH_THRESHOLD")
-        .ok().and_then(|value| value.parse::<f32>().ok())
+        .ok()
+        .and_then(|value| value.parse::<f32>().ok())
         .filter(|value| value.is_finite() && (0.0..=1.0).contains(value))
         .unwrap_or(0.50);
-    AttendanceSettings { require_liveness, liveness_threshold, match_threshold }
+    AttendanceSettings {
+        require_liveness,
+        liveness_threshold,
+        match_threshold,
+    }
 }
 
-fn time_in_window(now: chrono::NaiveTime, start: chrono::NaiveTime, end: chrono::NaiveTime) -> bool {
+fn time_in_window(
+    now: chrono::NaiveTime,
+    start: chrono::NaiveTime,
+    end: chrono::NaiveTime,
+) -> bool {
     if start <= end {
         now >= start && now <= end
     } else {
@@ -1448,19 +1764,31 @@ async fn match_attendance(
     require_role(&auth, &["edge", "admin"])?;
     if input.embedding.len() != smart_common::EMBEDDING_DIMENSIONS
         || input.embedding.iter().any(|value| !value.is_finite())
-        || input.liveness_score.is_some_and(|value| !value.is_finite() || !(0.0..=1.0).contains(&value))
+        || input
+            .liveness_score
+            .is_some_and(|value| !value.is_finite() || !(0.0..=1.0).contains(&value))
     {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "attendance embedding or liveness score is invalid"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "attendance embedding or liveness score is invalid",
+        ));
     }
 
     let settings = attendance_settings();
     let liveness_failed = settings.require_liveness
-        && input.liveness_score.is_none_or(|score| score < settings.liveness_threshold);
+        && input
+            .liveness_score
+            .is_none_or(|score| score < settings.liveness_threshold);
     let liveness_review_reason = "liveness check is missing or below the configured threshold";
 
     let vector_literal = format!(
         "[{}]",
-        input.embedding.iter().map(|value| value.to_string()).collect::<Vec<_>>().join(",")
+        input
+            .embedding
+            .iter()
+            .map(|value| value.to_string())
+            .collect::<Vec<_>>()
+            .join(",")
     );
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
@@ -1476,13 +1804,22 @@ async fn match_attendance(
     .await
     .map_err(|_| ApiError::internal())?
     .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "attendance camera not found"))?;
-    if !camera.try_get::<bool, _>("attendance_camera").map_err(|_| ApiError::internal())? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "camera is not enabled for staff attendance"));
+    if !camera
+        .try_get::<bool, _>("attendance_camera")
+        .map_err(|_| ApiError::internal())?
+    {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "camera is not enabled for staff attendance",
+        ));
     }
-    let site_id: Uuid = camera.try_get("site_id").map_err(|_| ApiError::internal())?;
-    let timezone_name: String = camera.try_get("timezone").map_err(|_| ApiError::internal())?;
-    let timezone = chrono_tz::Tz::from_str(&timezone_name)
+    let site_id: Uuid = camera
+        .try_get("site_id")
         .map_err(|_| ApiError::internal())?;
+    let timezone_name: String = camera
+        .try_get("timezone")
+        .map_err(|_| ApiError::internal())?;
+    let timezone = chrono_tz::Tz::from_str(&timezone_name).map_err(|_| ApiError::internal())?;
     let local_observed = input.occurred_at.with_timezone(&timezone);
     let local_time = local_observed.time();
     let local_date = local_observed.date_naive();
@@ -1494,7 +1831,7 @@ async fn match_attendance(
          JOIN public.biometric_consents c ON c.tenant_id = fe.tenant_id AND c.id = fe.consent_id \
          WHERE fe.tenant_id = $1 AND e.site_id = $3 AND e.active = true AND e.exited_at IS NULL \
            AND c.consent_granted = true AND c.withdrawn_at IS NULL \
-         ORDER BY fe.embedding <=> $2::extensions.vector ASC LIMIT 1"
+         ORDER BY fe.embedding <=> $2::extensions.vector ASC LIMIT 1",
     )
     .bind(auth.tenant_id)
     .bind(&vector_literal)
@@ -1513,10 +1850,18 @@ async fn match_attendance(
             review_reason: Some("no active, consented employee face template matched".to_owned()),
         }));
     };
-    let employee_id: Uuid = vector_match.try_get("id").map_err(|_| ApiError::internal())?;
-    let employee_name: String = vector_match.try_get("full_name").map_err(|_| ApiError::internal())?;
-    let shift_id: Option<Uuid> = vector_match.try_get("shift_id").map_err(|_| ApiError::internal())?;
-    let distance: f64 = vector_match.try_get("distance").map_err(|_| ApiError::internal())?;
+    let employee_id: Uuid = vector_match
+        .try_get("id")
+        .map_err(|_| ApiError::internal())?;
+    let employee_name: String = vector_match
+        .try_get("full_name")
+        .map_err(|_| ApiError::internal())?;
+    let shift_id: Option<Uuid> = vector_match
+        .try_get("shift_id")
+        .map_err(|_| ApiError::internal())?;
+    let distance: f64 = vector_match
+        .try_get("distance")
+        .map_err(|_| ApiError::internal())?;
     let similarity = (1.0 - distance) as f32;
     if !similarity.is_finite() || similarity < settings.match_threshold {
         tx.commit().await.map_err(|_| ApiError::internal())?;
@@ -1526,7 +1871,9 @@ async fn match_attendance(
             employee_name: None,
             similarity: Some(similarity),
             attendance_type: None,
-            review_reason: Some("face similarity is below the configured matching threshold".to_owned()),
+            review_reason: Some(
+                "face similarity is below the configured matching threshold".to_owned(),
+            ),
         }));
     }
 
@@ -1534,7 +1881,7 @@ async fn match_attendance(
         sqlx::query(
             "SELECT clock_in_start::text AS clock_in_start, clock_in_end::text AS clock_in_end, \
                     clock_out_start::text AS clock_out_start, minimum_gap_minutes \
-             FROM public.shifts WHERE tenant_id = $1 AND id = $2 AND active = true"
+             FROM public.shifts WHERE tenant_id = $1 AND id = $2 AND active = true",
         )
         .bind(auth.tenant_id)
         .bind(shift_id)
@@ -1547,10 +1894,27 @@ async fn match_attendance(
     let (clock_in_start, clock_in_end, clock_out_start, minimum_gap_minutes) =
         if let Some(shift) = shift {
             (
-                parse_db_time(&shift.try_get::<String, _>("clock_in_start").map_err(|_| ApiError::internal())?, "06:00"),
-                parse_db_time(&shift.try_get::<String, _>("clock_in_end").map_err(|_| ApiError::internal())?, "11:00"),
-                parse_db_time(&shift.try_get::<String, _>("clock_out_start").map_err(|_| ApiError::internal())?, "15:00"),
-                shift.try_get::<i32, _>("minimum_gap_minutes").map_err(|_| ApiError::internal())?,
+                parse_db_time(
+                    &shift
+                        .try_get::<String, _>("clock_in_start")
+                        .map_err(|_| ApiError::internal())?,
+                    "06:00",
+                ),
+                parse_db_time(
+                    &shift
+                        .try_get::<String, _>("clock_in_end")
+                        .map_err(|_| ApiError::internal())?,
+                    "11:00",
+                ),
+                parse_db_time(
+                    &shift
+                        .try_get::<String, _>("clock_out_start")
+                        .map_err(|_| ApiError::internal())?,
+                    "15:00",
+                ),
+                shift
+                    .try_get::<i32, _>("minimum_gap_minutes")
+                    .map_err(|_| ApiError::internal())?,
             )
         } else {
             (
@@ -1580,10 +1944,14 @@ async fn match_attendance(
     .await
     .map_err(|_| ApiError::internal())?;
     let pending_review = logs.iter().find(|row| {
-        row.try_get::<String, _>("verification_status").ok().as_deref() == Some("needs_review")
+        row.try_get::<String, _>("verification_status")
+            .ok()
+            .as_deref()
+            == Some("needs_review")
     });
     if let Some(pending) = pending_review {
-        let pending_type = pending.try_get::<String, _>("attendance_type")
+        let pending_type = pending
+            .try_get::<String, _>("attendance_type")
             .unwrap_or_else(|_| "attendance".to_owned());
         tx.commit().await.map_err(|_| ApiError::internal())?;
         return Ok(Json(smart_common::AttendanceMatchResponse {
@@ -1592,7 +1960,9 @@ async fn match_attendance(
             employee_name: Some(employee_name),
             similarity: Some(similarity),
             attendance_type: Some(pending_type),
-            review_reason: Some("an earlier attendance event is awaiting manager review".to_owned()),
+            review_reason: Some(
+                "an earlier attendance event is awaiting manager review".to_owned(),
+            ),
         }));
     }
 
@@ -1600,14 +1970,17 @@ async fn match_attendance(
         let event_type = row.try_get::<String, _>("attendance_type").ok()?;
         let status = row.try_get::<String, _>("verification_status").ok()?;
         if event_type == "clock_in" && matches!(status.as_str(), "verified" | "manual_override") {
-            row.try_get::<chrono::DateTime<chrono::Utc>, _>("observed_at").ok()
+            row.try_get::<chrono::DateTime<chrono::Utc>, _>("observed_at")
+                .ok()
         } else {
             None
         }
     });
     let has_clock_out = logs.iter().any(|row| {
         row.try_get::<String, _>("attendance_type").ok().as_deref() == Some("clock_out")
-            && row.try_get::<String, _>("verification_status").ok()
+            && row
+                .try_get::<String, _>("verification_status")
+                .ok()
                 .is_some_and(|status| matches!(status.as_str(), "verified" | "manual_override"))
     });
 
@@ -1619,11 +1992,17 @@ async fn match_attendance(
             employee_name: Some(employee_name),
             similarity: Some(similarity),
             attendance_type: Some("clock_out".to_owned()),
-            review_reason: Some("clock-out has already been recorded for this work date".to_owned()),
+            review_reason: Some(
+                "clock-out has already been recorded for this work date".to_owned(),
+            ),
         }));
     }
 
-    let suggested_type = if first_clock_in.is_some() { "clock_out" } else { "clock_in" };
+    let suggested_type = if first_clock_in.is_some() {
+        "clock_out"
+    } else {
+        "clock_in"
+    };
     if liveness_failed {
         sqlx::query(
             "INSERT INTO public.attendance_logs(tenant_id, site_id, employee_id, camera_id, attendance_type, observed_at, local_work_date, similarity, liveness_score, verification_status, source, review_note) \
@@ -1688,7 +2067,9 @@ async fn match_attendance(
                 employee_name: Some(employee_name),
                 similarity: Some(similarity),
                 attendance_type: None,
-                review_reason: Some("minimum shift gap has not elapsed; manager review is required".to_owned()),
+                review_reason: Some(
+                    "minimum shift gap has not elapsed; manager review is required".to_owned(),
+                ),
             }));
         }
         "clock_out"
@@ -1748,7 +2129,10 @@ mod tests {
         let first = encrypt_field(&cipher, plaintext).unwrap();
         let second = encrypt_field(&cipher, plaintext).unwrap();
         assert_ne!(first, second);
-        assert_eq!(decrypt_field(&cipher, &first).unwrap().as_bytes(), plaintext);
+        assert_eq!(
+            decrypt_field(&cipher, &first).unwrap().as_bytes(),
+            plaintext
+        );
     }
 
     #[test]

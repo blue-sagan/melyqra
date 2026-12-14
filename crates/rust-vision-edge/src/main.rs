@@ -9,9 +9,11 @@ use config::EdgeSettings;
 use inference::InferenceClient;
 use queue::OfflineQueue;
 use std::sync::Arc;
-use tokio::{sync::{mpsc, watch}, time::{sleep, Duration}};
+use tokio::{
+    sync::{mpsc, watch},
+    time::{Duration, sleep},
+};
 use tracing::{info, warn};
-
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -84,7 +86,9 @@ async fn main() -> Result<()> {
                 Ok(current) => match serde_json::to_value(&current) {
                     Ok(snapshot) if snapshot == initial_config => {}
                     Ok(_) => {
-                        info!("edge configuration changed; restarting to reconcile camera processes");
+                        info!(
+                            "edge configuration changed; restarting to reconcile camera processes"
+                        );
                         let _ = config_changed_tx.send(true);
                         return;
                     }

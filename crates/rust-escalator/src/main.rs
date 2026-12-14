@@ -8,7 +8,9 @@ use tracing::{error, info};
 async fn main() -> Result<()> {
     dotenvy::dotenv().ok();
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
         .init();
 
     let database_url = env::var("ESCALATOR_DATABASE_URL")
@@ -26,7 +28,9 @@ async fn main() -> Result<()> {
         .timeout(Duration::from_secs(130))
         .pool_max_idle_per_host(8)
         .build()?;
-    let webhook = env::var("VOIP_RING_WEBHOOK_URL").ok().filter(|value| !value.trim().is_empty());
+    let webhook = env::var("VOIP_RING_WEBHOOK_URL")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
     let webhook_token = env::var("VOIP_RING_WEBHOOK_TOKEN").ok();
     let poll_seconds = env::var("ESCALATOR_POLL_SECONDS")
         .ok()
@@ -34,14 +38,20 @@ async fn main() -> Result<()> {
         .unwrap_or(2)
         .clamp(1, 60);
 
-    info!(poll_seconds, webhook_configured = webhook.is_some(), "SmartPremises escalation worker started");
+    info!(
+        poll_seconds,
+        webhook_configured = webhook.is_some(),
+        "SmartPremises escalation worker started"
+    );
     loop {
         if let Err(error) = rust_escalator::process_batch(
             &pool,
             &client,
             webhook.as_deref(),
             webhook_token.as_deref(),
-        ).await {
+        )
+        .await
+        {
             error!(%error, "escalation batch failed");
         }
         tokio::time::sleep(Duration::from_secs(poll_seconds)).await;

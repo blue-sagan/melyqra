@@ -74,7 +74,9 @@ impl EdgeSettings {
 
 fn parse_u64(key: &str, default: u64) -> Result<u64> {
     match env::var(key) {
-        Ok(value) => Ok(value.parse().with_context(|| format!("{key} must be an integer"))?),
+        Ok(value) => Ok(value
+            .parse()
+            .with_context(|| format!("{key} must be an integer"))?),
         Err(_) => Ok(default),
     }
 }
@@ -83,7 +85,11 @@ pub async fn fetch_edge_config(
     client: &reqwest::Client,
     settings: &EdgeSettings,
 ) -> Result<EdgeConfig> {
-    let url = format!("{}/api/v1/edge/config?site_id={}", settings.api_url.trim_end_matches('/'), settings.site_id);
+    let url = format!(
+        "{}/api/v1/edge/config?site_id={}",
+        settings.api_url.trim_end_matches('/'),
+        settings.site_id
+    );
     let response = client
         .get(url)
         .bearer_auth(&settings.api_key)

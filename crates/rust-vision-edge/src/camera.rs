@@ -5,7 +5,7 @@ use tokio::{
     io::AsyncReadExt,
     process::Command,
     sync::mpsc,
-    time::{sleep, Duration},
+    time::{Duration, sleep},
 };
 use tracing::{info, warn};
 
@@ -35,15 +35,23 @@ pub async fn run_camera(
         let mut child = match Command::new(&ffmpeg_path)
             .args([
                 "-hide_banner",
-                "-loglevel", "error",
-                "-rtsp_transport", "tcp",
-                "-rw_timeout", "10000000",
-                "-i", &camera.rtsp_url,
+                "-loglevel",
+                "error",
+                "-rtsp_transport",
+                "tcp",
+                "-rw_timeout",
+                "10000000",
+                "-i",
+                &camera.rtsp_url,
                 "-an",
-                "-vf", &format!("fps={}", camera.sample_fps),
-                "-q:v", "5",
-                "-f", "image2pipe",
-                "-vcodec", "mjpeg",
+                "-vf",
+                &format!("fps={}", camera.sample_fps),
+                "-q:v",
+                "5",
+                "-f",
+                "image2pipe",
+                "-vcodec",
+                "mjpeg",
                 "pipe:1",
             ])
             .stdout(Stdio::piped())
@@ -158,13 +166,14 @@ mod tests {
 
     #[test]
     fn extracts_concatenated_jpeg_frames_without_corrupting_partial_frame() {
-        let mut bytes = vec![
-            0, 1, 0xff, 0xd8, 3, 4, 0xff, 0xd9, 0xff, 0xd8, 9, 0xff,
-        ];
+        let mut bytes = vec![0, 1, 0xff, 0xd8, 3, 4, 0xff, 0xd9, 0xff, 0xd8, 9, 0xff];
         let frames = extract_jpegs(&mut bytes);
         assert_eq!(frames, vec![vec![0xff, 0xd8, 3, 4, 0xff, 0xd9]]);
         assert_eq!(bytes, vec![0xff, 0xd8, 9, 0xff]);
         bytes.extend_from_slice(&[0xd9]);
-        assert_eq!(extract_jpegs(&mut bytes), vec![vec![0xff, 0xd8, 9, 0xff, 0xd9]]);
+        assert_eq!(
+            extract_jpegs(&mut bytes),
+            vec![vec![0xff, 0xd8, 9, 0xff, 0xd9]]
+        );
     }
 }

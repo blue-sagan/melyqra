@@ -90,8 +90,12 @@ pub struct Zone {
     pub enabled: bool,
 }
 
-fn default_cooldown() -> u64 { 300 }
-fn default_true() -> bool { true }
+fn default_cooldown() -> u64 {
+    300
+}
+fn default_true() -> bool {
+    true
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Detection {

@@ -2,8 +2,8 @@ use chrono::NaiveTime;
 use chrono_tz::Tz;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use sqlx::{postgres::PgPool, Row};
+use serde_json::{Value, json};
+use sqlx::{Row, postgres::PgPool};
 use std::{str::FromStr, time::Duration};
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -93,7 +93,7 @@ async fn claim_batch(pool: &PgPool, limit: i64) -> anyhow::Result<Vec<OutboxItem
         "SELECT id, tenant_id, incident_id FROM public.event_outbox \
          WHERE (status IN ('pending', 'failed') AND available_at <= now()) \
             OR (status = 'processing' AND locked_at < now() - interval '5 minutes') \
-         ORDER BY available_at, id LIMIT $1 FOR UPDATE SKIP LOCKED"
+         ORDER BY available_at, id LIMIT $1 FOR UPDATE SKIP LOCKED",
     )
     .bind(limit.clamp(1, 50))
     .fetch_all(&mut *tx)
@@ -133,7 +133,7 @@ async fn load_settings(
                 COALESCE(p.enabled, true) AS escalation_enabled \
          FROM public.sites s \
          LEFT JOIN public.alert_policies p ON p.tenant_id = s.tenant_id AND p.site_id = s.id \
-         WHERE s.tenant_id = $1 AND s.id = $2"
+         WHERE s.tenant_id = $1 AND s.id = $2",
     )
     .bind(tenant_id)
     .bind(site_id)
@@ -161,7 +161,12 @@ async fn load_settings(
     })
 }
 
-async fn finish_item(pool: &PgPool, item: &OutboxItem, status: &str, error: Option<&str>) -> anyhow::Result<()> {
+async fn finish_item(
+    pool: &PgPool,
+    item: &OutboxItem,
+    status: &str,
+    error: Option<&str>,
+) -> anyhow::Result<()> {
     if status == "failed" {
         sqlx::query(
             "UPDATE public.event_outbox SET status = $2, locked_at = NULL, last_error = $3, available_at = now() + interval '30 seconds' WHERE id = $1"
@@ -193,7 +198,7 @@ async fn process_item(
 ) -> anyhow::Result<()> {
     let incident = sqlx::query(
         "SELECT id, site_id, severity::text AS severity, status::text AS status, description \
-         FROM public.incidents WHERE tenant_id = $1 AND id = $2"
+         FROM public.incidents WHERE tenant_id = $1 AND id = $2",
     )
     .bind(item.tenant_id)
     .bind(item.incident_id)
@@ -220,9 +225,7 @@ async fn process_item(
         info!(incident_id = %item.incident_id, "voice escalation disabled for this site");
         return Ok(());
     }
-    let local_time = chrono::Utc::now()
-        .with_timezone(&settings.timezone)
-        .time();
+    let local_time = chrono::Utc::now().with_timezone(&settings.timezone).time();
     let severity_value = parse_severity(&severity)
         .ok_or_else(|| anyhow::anyhow!("database contains invalid incident severity"))?;
     if !voice_is_allowed(severity_value, local_time, settings.window) {
@@ -235,7 +238,7 @@ async fn process_item(
         "SELECT id, display_name, role_name, phone_e164, voip_target, email \
          FROM public.escalation_contacts \
          WHERE tenant_id = $1 AND site_id = $2 AND enabled = true \
-         ORDER BY sequence_order ASC"
+         ORDER BY sequence_order ASC",
     )
     .bind(item.tenant_id)
     .bind(site_id)
@@ -243,11 +246,23 @@ async fn process_item(
     .await?;
 
     if contacts.is_empty() {
-        finish_item(pool, item, "failed", Some("no enabled escalation contacts are configured")).await?;
+        finish_item(
+            pool,
+            item,
+            "failed",
+            Some("no enabled escalation contacts are configured"),
+        )
+        .await?;
         return Ok(());
     }
     let Some(url) = webhook_url else {
-        finish_item(pool, item, "failed", Some("VOIP_RING_WEBHOOK_URL is not configured")).await?;
+        finish_item(
+            pool,
+            item,
+            "failed",
+            Some("VOIP_RING_WEBHOOK_URL is not configured"),
+        )
+        .await?;
         return Ok(());
     };
 
@@ -276,7 +291,9 @@ async fn process_item(
             call = call.bearer_auth(token);
         }
         let response = call
-            .timeout(Duration::from_secs((settings.timeout_seconds.max(5) + 10) as u64))
+            .timeout(Duration::from_secs(
+                (settings.timeout_seconds.max(5) + 10) as u64,
+            ))
             .send()
             .await;
 
@@ -284,15 +301,29 @@ async fn process_item(
             Ok(response) if response.status().is_success() => {
                 match response.json::<ProviderResponse>().await {
                     Ok(body) => {
-                        let status = if body.answered { "answered" } else { "unanswered" };
-                        (status, body.provider_reference, json!({"answered": body.answered}), None)
+                        let status = if body.answered {
+                            "answered"
+                        } else {
+                            "unanswered"
+                        };
+                        (
+                            status,
+                            body.provider_reference,
+                            json!({"answered": body.answered}),
+                            None,
+                        )
                     }
                     Err(error) => ("failed", None, json!({}), Some(error.to_string())),
                 }
             }
             Ok(response) => {
                 let status = response.status();
-                ("failed", None, json!({"http_status": status.as_u16()}), Some(format!("voice webhook returned HTTP {status}")))
+                (
+                    "failed",
+                    None,
+                    json!({"http_status": status.as_u16()}),
+                    Some(format!("voice webhook returned HTTP {status}")),
+                )
             }
             Err(error) => ("failed", None, json!({}), Some(error.to_string())),
         };
@@ -331,7 +362,9 @@ async fn process_item(
         }
     }
 
-    let reason = last_error.as_deref().unwrap_or("all enabled contacts were unanswered");
+    let reason = last_error
+        .as_deref()
+        .unwrap_or("all enabled contacts were unanswered");
     finish_item(pool, item, "completed", Some(reason)).await?;
     Ok(())
 }

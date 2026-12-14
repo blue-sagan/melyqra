@@ -16,8 +16,12 @@ pub struct OfflineQueue {
 
 impl OfflineQueue {
     pub fn open(path: &str) -> Result<Self> {
-        if let Some(parent) = std::path::Path::new(path).parent().filter(|parent| !parent.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent).with_context(|| format!("cannot create queue directory {}", parent.display()))?;
+        if let Some(parent) = std::path::Path::new(path)
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("cannot create queue directory {}", parent.display()))?;
         }
         let connection = Connection::open(path).context("cannot open SQLite offline queue")?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
@@ -35,7 +39,9 @@ impl OfflineQueue {
              CREATE INDEX IF NOT EXISTS pending_events_due_idx
              ON pending_events(next_attempt_at, id);",
         )?;
-        Ok(Self { connection: Mutex::new(connection) })
+        Ok(Self {
+            connection: Mutex::new(connection),
+        })
     }
 
     pub fn enqueue(&self, path: &str, payload: &Value, snapshot: Option<&[u8]>) -> Result<()> {
@@ -54,12 +60,13 @@ impl OfflineQueue {
     }
 
     pub fn due_batch(&self, limit: usize) -> Result<Vec<QueueRecord>> {
-        let connection = self.connection
+        let connection = self
+            .connection
             .lock()
             .map_err(|_| anyhow::anyhow!("offline queue mutex is poisoned"))?;
         let mut statement = connection.prepare(
             "SELECT id, path, payload_json FROM pending_events
-             WHERE next_attempt_at <= unixepoch() ORDER BY id LIMIT ?1"
+             WHERE next_attempt_at <= unixepoch() ORDER BY id LIMIT ?1",
         )?;
         let rows = statement.query_map([limit.min(100) as i64], |row| {
             let id: i64 = row.get(0)?;
@@ -70,7 +77,11 @@ impl OfflineQueue {
         let mut result = Vec::new();
         for row in rows {
             let (id, path, payload) = row?;
-            result.push(QueueRecord { id, path, payload: serde_json::from_str(&payload)? });
+            result.push(QueueRecord {
+                id,
+                path,
+                payload: serde_json::from_str(&payload)?,
+            });
         }
         Ok(result)
     }
@@ -84,14 +95,17 @@ impl OfflineQueue {
     }
 
     pub fn retry_later(&self, id: i64) -> Result<()> {
-        let connection = self.connection
+        let connection = self
+            .connection
             .lock()
             .map_err(|_| anyhow::anyhow!("offline queue mutex is poisoned"))?;
-        let attempts: Option<i64> = connection.query_row(
-            "SELECT attempts FROM pending_events WHERE id = ?1",
-            [id],
-            |row| row.get(0),
-        ).optional()?;
+        let attempts: Option<i64> = connection
+            .query_row(
+                "SELECT attempts FROM pending_events WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
         if let Some(attempts) = attempts {
             let delay = 2_i64.saturating_pow((attempts as u32).min(8)).min(300);
             connection.execute(
@@ -103,7 +117,8 @@ impl OfflineQueue {
     }
 
     pub fn pending_count(&self) -> Result<i64> {
-        Ok(self.connection
+        Ok(self
+            .connection
             .lock()
             .map_err(|_| anyhow::anyhow!("offline queue mutex is poisoned"))?
             .query_row("SELECT COUNT(*) FROM pending_events", [], |row| row.get(0))?)
@@ -117,7 +132,13 @@ mod tests {
     #[test]
     fn durable_queue_retries_then_acknowledges_items() {
         let queue = OfflineQueue::open(":memory:").expect("queue should open");
-        queue.enqueue("/api/v1/edge/events", &serde_json::json!({"id":"event-1"}), Some(&[1, 2, 3])).unwrap();
+        queue
+            .enqueue(
+                "/api/v1/edge/events",
+                &serde_json::json!({"id":"event-1"}),
+                Some(&[1, 2, 3]),
+            )
+            .unwrap();
         assert_eq!(queue.pending_count().unwrap(), 1);
         let batch = queue.due_batch(5).unwrap();
         assert_eq!(batch.len(), 1);
@@ -129,6 +150,10 @@ mod tests {
     #[test]
     fn queue_rejects_unversioned_paths() {
         let queue = OfflineQueue::open(":memory:").unwrap();
-        assert!(queue.enqueue("/admin/delete", &serde_json::json!({}), None).is_err());
+        assert!(
+            queue
+                .enqueue("/admin/delete", &serde_json::json!({}), None)
+                .is_err()
+        );
     }
 }

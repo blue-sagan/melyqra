@@ -7,7 +7,9 @@ use tracing::info;
 async fn main() -> Result<()> {
     dotenvy::dotenv().ok();
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
         .init();
 
     let database_url = env::var("DATABASE_URL").context("DATABASE_URL is required")?;
@@ -27,6 +29,8 @@ async fn main() -> Result<()> {
         .context("API_BIND must be a socket address")?;
     let listener = tokio::net::TcpListener::bind(address).await?;
     info!(%address, "SmartPremises API listening");
-    axum::serve(listener, app).await.context("HTTP server failed")?;
+    axum::serve(listener, app)
+        .await
+        .context("HTTP server failed")?;
     Ok(())
 }
