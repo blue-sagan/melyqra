@@ -9,8 +9,8 @@ use config::EdgeSettings;
 use inference::InferenceClient;
 use queue::OfflineQueue;
 use std::sync::Arc;
-use tokio::sync::mpsc;
-use tracing::info;
+use tokio::{sync::{mpsc, watch}, time::{sleep, Duration}};
+use tracing::{info, warn};
 
 
 #[tokio::main]
@@ -27,7 +27,15 @@ async fn main() -> Result<()> {
         .pool_max_idle_per_host(8)
         .build()?;
 
-    let edge_config = config::fetch_edge_config(&api, &settings).await?;
+    let edge_config = loop {
+        match config::fetch_edge_config(&api, &settings).await {
+            Ok(config) => break config,
+            Err(error) => {
+                warn!(%error, "initial edge configuration request failed; retrying");
+                sleep(Duration::from_secs(settings.reconnect_min_seconds.max(1))).await;
+            }
+        }
+    };
     if edge_config.cameras.is_empty() {
         anyhow::bail!("No enabled cameras are assigned to this edge site");
     }
@@ -63,17 +71,45 @@ async fn main() -> Result<()> {
 
     let tenant_id = edge_config.tenant_id;
     let site_id = edge_config.site_id;
-    let site_closed = edge_config.site_closed;
-    pipeline::process_frames(
-        frame_rx,
-        tenant_id,
-        site_id,
-        site_closed,
-        inference,
-        queue,
-    )
-    .await
-    .context("edge frame pipeline stopped")?;
+    let initial_config = serde_json::to_value(&edge_config)?;
+    let (config_changed_tx, mut config_changed_rx) = watch::channel(false);
+    let monitor_api = api.clone();
+    let monitor_settings = settings.clone();
+    let poll_interval = Duration::from_secs(settings.config_poll_seconds.max(5));
+    tokio::spawn(async move {
+        loop {
+            sleep(poll_interval).await;
+            match config::fetch_edge_config(&monitor_api, &monitor_settings).await {
+                Ok(current) => match serde_json::to_value(&current) {
+                    Ok(snapshot) if snapshot == initial_config => {}
+                    Ok(_) => {
+                        info!("edge configuration changed; restarting to reconcile camera processes");
+                        let _ = config_changed_tx.send(true);
+                        return;
+                    }
+                    Err(error) => warn!(%error, "could not compare edge configuration"),
+                },
+                Err(error) => warn!(%error, "edge configuration refresh failed; will retry"),
+            }
+        }
+    });
+
+    tokio::select! {
+        result = pipeline::process_frames(
+            frame_rx,
+            tenant_id,
+            site_id,
+            edge_config.site_closed,
+            inference,
+            queue,
+        ) => {
+            result.context("edge frame pipeline stopped")?;
+        }
+        changed = config_changed_rx.changed() => {
+            changed.context("edge configuration monitor stopped")?;
+            anyhow::bail!("edge configuration changed; restart the edge service to load updated cameras and zones");
+        }
+    }
 
     Ok(())
 }
