@@ -28,10 +28,8 @@ async fn main() -> Result<()> {
         .timeout(Duration::from_secs(130))
         .pool_max_idle_per_host(8)
         .build()?;
-    let webhook = env::var("VOIP_RING_WEBHOOK_URL")
-        .ok()
-        .filter(|value| !value.trim().is_empty());
-    let webhook_token = env::var("VOIP_RING_WEBHOOK_TOKEN").ok();
+    // This deployment uses the SmartPremises mobile app as its alert channel.
+    // No third-party voice/SMS provider is configured or called.
     let poll_seconds = env::var("ESCALATOR_POLL_SECONDS")
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
@@ -40,18 +38,10 @@ async fn main() -> Result<()> {
 
     info!(
         poll_seconds,
-        webhook_configured = webhook.is_some(),
-        "SmartPremises escalation worker started"
+        "SmartPremises mobile incident dispatcher started"
     );
     loop {
-        if let Err(error) = rust_escalator::process_batch(
-            &pool,
-            &client,
-            webhook.as_deref(),
-            webhook_token.as_deref(),
-        )
-        .await
-        {
+        if let Err(error) = rust_escalator::process_batch(&pool, &client, None, None).await {
             error!(%error, "escalation batch failed");
         }
         tokio::time::sleep(Duration::from_secs(poll_seconds)).await;

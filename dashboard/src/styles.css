@@ -1,4 +1,4 @@
-:root {
+﻿:root {
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #eaf1fa;
   background: #0b1522;
@@ -261,3 +261,29 @@ input[type="file"] { padding: 8px; }
 .site-armed-control b{font-size:11px;color:#dff8ef}
 .site-armed-control small{color:#89b8ac;font-size:9px;margin-top:4px;max-width:280px;line-height:1.5}
 @media(max-width:480px){.site-armed-control{align-items:stretch;flex-direction:column}}
+
+.device-controls{display:flex;align-items:center;gap:7px}
+.device-control{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid #31485d;border-radius:7px;background:#142538;color:#a9bfd1;padding:7px 9px;font-size:9px;font-weight:700;white-space:nowrap}
+.device-control.enabled{border-color:#28685d;background:#12352f;color:#8ce2c8}
+.device-control.install-control{border-color:#347b70;color:#8ce2c8}
+.installed-label{display:inline-flex;align-items:center;gap:5px;color:#8ce2c8;font-size:9px;white-space:nowrap}
+.permission-hint{color:#f1b18c;font-size:8px;white-space:nowrap}
+@media(max-width:760px){.topbar-right{gap:7px}.device-control{padding:7px}.device-control span{display:none}.installed-label{display:none}.device-controls{gap:5px}}
+@media(max-width:420px){.live-pill{display:none}.device-controls{margin-left:auto}}
+
+
+.mobile-setup-steps{display:grid;gap:15px;padding:5px 0}
+.mobile-setup-steps>div{display:flex;gap:12px;align-items:flex-start}
+.mobile-setup-steps>div>span{display:grid;place-items:center;flex:0 0 28px;height:28px;border:1px solid #34786c;border-radius:50%;background:#153a34;color:#9af0d7;font-size:11px;font-weight:800}
+.mobile-setup-steps section{min-width:0}
+.mobile-setup-steps b,.mobile-setup-steps p{display:block;margin:0}
+.mobile-setup-steps b{font-size:11px;color:#dce9f2}
+.mobile-setup-steps p{font-size:10px;color:#8399ad;line-height:1.55;margin-top:5px}
+.device-status-row{display:flex;align-items:center;gap:10px;padding:13px 0;border-bottom:1px solid #263b4e}
+.device-status-row>div{flex:1;min-width:0}
+.device-status-row b,.device-status-row small{display:block}
+.device-status-row b{font-size:11px;color:#dce9f2}
+.device-status-row small{font-size:9px;color:#8298ad;line-height:1.5;margin-top:4px}
+.device-status-row .status-dot{flex:0 0 8px}
+.device-status-row.pending .status-dot{background:#d9a45e;box-shadow:0 0 0 3px #d9a45e22}
+.device-status-row+.notice{margin-top:15px}

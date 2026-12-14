@@ -1,6 +1,6 @@
 # SmartPremises AI — CCTV Analytics and Security Operations
 
-SmartPremises AI turns existing RTSP cameras and NVRs into a multi-site security operations system. It provides polygon intrusion zones, tripwire crossings, durable edge event delivery, incident evidence, voice escalation, and consent-managed staff attendance.
+SmartPremises AI turns existing RTSP cameras and NVRs into a multi-site security operations system. It provides polygon intrusion zones, tripwire crossings, durable edge event delivery, incident evidence, an installable mobile operations app, and consent-managed staff attendance.
 
 The codebase is a Rust-first platform with a separate Python ONNX inference service and React PWA dashboard. Model weights are not included: every detector, face, and liveness model must be supplied by the operator with commercial-use rights for the intended deployment.
 
@@ -10,10 +10,10 @@ The codebase is a Rust-first platform with a separate Python ONNX inference serv
 |---|---|
 | `crates/rust-api` | Axum API, tenant API keys, encrypted RTSP secrets, configuration, incident ingestion, staff, attendance, and escalation settings |
 | `crates/rust-vision-edge` | FFmpeg RTSP ingestion, reconnect/backoff, frame sampling, geometry, camera tracking, and durable SQLite outbox |
-| `crates/rust-escalator` | Event-outbox worker, severity/quiet-hours policy, atomic per-camera voice cooldown, sequential contact calling through the configured voice webhook |
+| `crates/rust-escalator` | Mobile incident dispatcher; completes outbox work without third-party calls and leaves incidents open for operator response in the app |
 | `crates/smart-common` | Shared request/response types and tested geometry functions |
 | `inference` | FastAPI and ONNX Runtime service for object detection, face embeddings, and optional liveness |
-| `dashboard` | React PWA for sites, cameras/zones, incidents, staff enrolment, attendance reports, and escalation configuration |
+| `dashboard` | Installable React PWA for mobile and desktop security operations, device notifications, sites, cameras/zones, incidents, staff enrolment, and attendance reports |
 | `supabase/migrations` | Production migration notes plus a complete fresh/dev schema snapshot |
 | `db/schema.sql` | Development schema reference; do not replay it over an already migrated project |
 
@@ -24,7 +24,7 @@ The codebase is a Rust-first platform with a separate Python ONNX inference serv
 3. The inference service runs operator-supplied ONNX models. Rust tracks detections and applies polygon/tripwire geometry and cooldowns.
 4. Events are persisted locally in SQLite before delivery. Payloads (including biometric vectors) and JPEG snapshots are encrypted with AES-256-GCM using the edge-only `EDGE_QUEUE_ENCRYPTION_KEY`; successful API delivery acknowledges the queue item, while network failures leave it encrypted and queued for retry. Existing plaintext queue records are encrypted in place on first startup without discarding pending events.
 5. The API writes tenant-scoped incidents and evidence to Supabase PostgreSQL. Incident creation writes an outbox event for the escalation worker.
-6. The escalation worker checks site enablement, severity, quiet hours, and contact sequence before calling the configured webhook. A PostgreSQL upsert enforces the configured per-camera voice cooldown atomically, including when multiple incidents are processed concurrently.
+6. The event dispatcher completes its outbox work without making external calls. The incident remains open and is available through the authenticated mobile app incident feed. The mobile app polls that feed every 15 seconds while open and raises device notifications for newly observed incidents.
 7. Attendance matching uses consented 512-dimensional embeddings and a configurable similarity threshold. Missing/weak liveness results do not produce verified attendance.
 
 ## Local development
@@ -102,12 +102,22 @@ All tenant API routes require a tenant-scoped bearer API key. Bootstrap uses a s
 | `GET /api/v1/attendance`, `GET /api/v1/attendance.csv` | Attendance reports and CSV export |
 | `GET /api/v1/incidents`, `PATCH /api/v1/incidents/{id}` | Incident review and status updates |
 | `GET /api/v1/incidents/{id}/evidence` | Authenticated snapshot retrieval |
-| `GET/PUT /api/v1/escalation/settings`, `GET/POST /api/v1/escalation/contacts` | Voice policy and contact configuration |
+| `GET/PUT /api/v1/escalation/settings`, `GET/POST /api/v1/escalation/contacts` | Legacy response-policy and contact configuration; not used for mobile-app notification delivery |
 | `GET /api/v1/edge/config` | Edge-only camera configuration with decrypted RTSP URLs |
 | `POST /api/v1/edge/events` | Edge incident ingestion and outbox creation |
 | `POST /api/v1/edge/attendance/match` | Edge-to-API attendance matching |
 
 The inference service exposes authenticated internal endpoints `POST /v1/analyze` and `POST /v1/face-embedding`.
+
+## Mobile app installation
+
+The dashboard is an installable Progressive Web App served from the same origin as the API. Use HTTPS in production.
+
+- Android: open the dashboard in Chrome, choose **Install app** when offered, then allow notifications.
+- iPhone: open the dashboard in Safari, tap **Share**, then **Add to Home Screen**. Allow notifications if prompted by the installed app.
+- Desktop: use the browser install control where available.
+
+The **Mobile alerts** section explains device setup. In-app notification polling currently runs every 15 seconds while the app is open and authenticated. Background delivery while the app is closed is not available yet.
 
 ## Security and privacy controls
 
@@ -144,6 +154,6 @@ GitHub Actions runs Rust format/lint/tests, Python inference tests, dashboard te
 
 - Real model packs are not stored in this repository. Object detection, face enrollment, and verified biometric attendance remain unavailable until the correct ONNX files and license manifests are supplied.
 - The face detector, embedding model, and liveness adapter follow the explicit tensor contract above; the operator must verify that supplied model preprocessing/output matches this contract before deployment.
-- The escalation worker currently supports a synchronous authenticated voice webhook. Africa's Talking credentials are reserved in the environment template, but automatic call placement and callback-based answered/failed state handling are not yet implemented.
+- Mobile notifications currently use authenticated incident-feed polling every 15 seconds while the PWA is open. The service worker is installable and prepared to display Web Push events, but background delivery while the app is closed is not enabled because a server-side push sender and per-device push-subscription endpoints have not yet been implemented. No third-party voice or SMS provider is configured or called by the dispatcher.
 - No live RTSP cameras have been connected or performance-tested from this workspace.
 - Deployment to a production host and DNS/TLS setup have not been completed by this repository build pass.

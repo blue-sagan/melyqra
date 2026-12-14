@@ -34,6 +34,10 @@ pub fn voice_is_allowed(severity: Severity, local_time: NaiveTime, window: Voice
             || !is_quiet_hours(local_time, window.quiet_start, window.quiet_end))
 }
 
+fn voice_webhook_enabled(url: Option<&str>) -> bool {
+    url.is_some_and(|value| !value.trim().is_empty())
+}
+
 fn parse_severity(value: &str) -> Option<Severity> {
     match value {
         "low" => Some(Severity::Low),
@@ -262,6 +266,21 @@ async fn process_item(
         return Ok(());
     }
 
+    // The SmartPremises mobile app reads the authenticated incident feed directly.
+    // Without an explicitly configured voice webhook, do not retry a provider call
+    // forever or make an external call; keep the incident open for in-app response.
+    if !voice_webhook_enabled(webhook_url) {
+        finish_item(
+            pool,
+            item,
+            "completed",
+            Some("mobile app is the primary alert channel; no voice provider configured"),
+        )
+        .await?;
+        info!(incident_id = %item.incident_id, "incident left open for SmartPremises mobile app response");
+        return Ok(());
+    }
+
     let settings = load_settings(pool, item.tenant_id, site_id).await?;
     if !settings.enabled {
         finish_item(pool, item, "completed", None).await?;
@@ -298,16 +317,7 @@ async fn process_item(
         .await?;
         return Ok(());
     }
-    let Some(url) = webhook_url else {
-        finish_item(
-            pool,
-            item,
-            "failed",
-            Some("VOIP_RING_WEBHOOK_URL is not configured"),
-        )
-        .await?;
-        return Ok(());
-    };
+    let url = webhook_url.expect("voice webhook presence was checked before processing");
 
     if !claim_camera_cooldown(
         pool,
@@ -455,6 +465,15 @@ mod tests {
 
     fn time(value: &str) -> NaiveTime {
         NaiveTime::parse_from_str(value, "%H:%M").unwrap()
+    }
+
+    #[test]
+    fn mobile_app_is_the_default_delivery_when_no_voice_webhook_is_configured() {
+        assert!(!voice_webhook_enabled(None));
+        assert!(!voice_webhook_enabled(Some("  ")));
+        assert!(voice_webhook_enabled(Some(
+            "https://alerts.example.test/ring"
+        )));
     }
 
     #[test]

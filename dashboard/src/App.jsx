@@ -1,11 +1,12 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, AlertTriangle, ArrowDownToLine, Bell, Camera, Check, ChevronDown,
+  Activity, AlertTriangle, ArrowDownToLine, Bell, BellRing, Camera, Check, ChevronDown, Download, Smartphone,
   ChevronRight, CircleUserRound, Clock3, DoorOpen, LayoutDashboard, LoaderCircle,
   LogOut, MapPin, Menu, Plus, RadioTower, RefreshCw, ShieldCheck, Shield,
   Users, Video, X, CalendarDays
 } from "lucide-react";
 import { api, apiBlob, clearApiKey, downloadAttendanceCsv, getApiKey, setApiKey } from "./api.js";
+import { findNewIncidents, formatIncidentNotification } from "./device-alerts.js";
 
 const navigation = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
@@ -14,7 +15,7 @@ const navigation = [
   { id: "staff", label: "Staff & enrollment", icon: Users },
   { id: "attendance", label: "Attendance", icon: Clock3 },
   { id: "sites", label: "Sites & shifts", icon: MapPin },
-  { id: "escalation", label: "Voice escalation", icon: RadioTower }
+  { id: "escalation", label: "Mobile alerts", icon: Smartphone }
 ];
 
 function errorMessage(error) {
@@ -64,6 +65,113 @@ function Login({ onLogin }) {
   );
 }
 
+function MobileDeviceControls() {
+  const [permission, setPermission] = useState(() => ("Notification" in window ? Notification.permission : "unsupported"));
+  const [alertsEnabled, setAlertsEnabled] = useState(() => localStorage.getItem("smartpremises.deviceAlerts") === "enabled" && permission === "granted");
+  const [installPrompt, setInstallPrompt] = useState(null);
+  const [standalone, setStandalone] = useState(() => window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true);
+  const seenIds = useRef(new Set());
+  const primed = useRef(false);
+
+  useEffect(() => {
+    const onInstall = (event) => { event.preventDefault(); setInstallPrompt(event); };
+    const onInstalled = () => { setStandalone(true); setInstallPrompt(null); };
+    window.addEventListener("beforeinstallprompt", onInstall);
+    window.addEventListener("appinstalled", onInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onInstall);
+      window.removeEventListener("appinstalled", onInstalled);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!alertsEnabled || permission !== "granted") return undefined;
+    let active = true;
+    const poll = async () => {
+      try {
+        const incidents = await api("/api/v1/incidents?status=open&limit=50");
+        if (!active) return;
+        if (!primed.current) {
+          incidents.forEach((incident) => seenIds.current.add(incident.id));
+          primed.current = true;
+          return;
+        }
+        const fresh = findNewIncidents(incidents, seenIds.current);
+        fresh.forEach((incident) => seenIds.current.add(incident.id));
+        if (!fresh.length) return;
+        const registration = await navigator.serviceWorker?.getRegistration();
+        for (const incident of fresh) {
+          const notification = formatIncidentNotification(incident);
+          const options = {
+            body: notification.body,
+            icon: "/icons/192.png",
+            badge: "/icons/192.png",
+            tag: notification.tag,
+            renotify: true,
+            data: { url: "/?page=incidents" },
+            requireInteraction: incident.severity === "critical"
+          };
+          if (registration) await registration.showNotification(notification.title, options);
+          else if ("Notification" in window) new Notification(notification.title, options);
+        }
+      } catch (error) {
+        console.warn("SmartPremises device alert polling failed", error);
+      }
+    };
+    poll();
+    const timer = window.setInterval(poll, 15000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [alertsEnabled, permission]);
+
+  async function enableAlerts() {
+    if (!("Notification" in window)) return;
+    const result = await Notification.requestPermission();
+    setPermission(result);
+    if (result === "granted") {
+      localStorage.setItem("smartpremises.deviceAlerts", "enabled");
+      setAlertsEnabled(true);
+    }
+  }
+
+  async function installApp() {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    await installPrompt.userChoice;
+    setInstallPrompt(null);
+  }
+
+  return <div className="device-controls">
+    <button className={alertsEnabled ? "device-control enabled" : "device-control"} onClick={enableAlerts} title={alertsEnabled ? "Device alerts enabled" : "Enable device alerts"} aria-label={alertsEnabled ? "Device alerts enabled" : "Enable device alerts"}>
+      {alertsEnabled ? <BellRing size={16}/> : <Bell size={16}/>}<span>{alertsEnabled ? "Alerts on" : "Enable alerts"}</span>
+    </button>
+    {installPrompt && !standalone && <button className="device-control install-control" onClick={installApp} title="Install SmartPremises mobile app"><Download size={15}/><span>Install app</span></button>}
+    {standalone && <span className="installed-label"><Smartphone size={14}/> App installed</span>}
+    {permission === "denied" && <span className="permission-hint" title="Allow notifications in your browser settings">Notifications blocked</span>}
+  </div>;
+}
+
+function MobileAlertsPage() {
+  return <>
+    <PageHeading eyebrow="SMARTPREMISES MOBILE" title="Mobile alerts & response" description="Install SmartPremises on your phone and receive security incident notifications on the device."/>
+    <div className="content-grid">
+      <section className="panel">
+        <div className="panel-head"><div><h2>Set up this device</h2><p>Use the controls in the top bar to enable alerts and install the app.</p></div><Smartphone size={20}/></div>
+        <div className="mobile-setup-steps">
+          <div><span>1</span><section><b>Install SmartPremises</b><p>On supported Android browsers, choose Install app. On iPhone, use Share then Add to Home Screen.</p></section></div>
+          <div><span>2</span><section><b>Allow notifications</b><p>Tap Enable alerts and grant notification permission when your browser asks.</p></section></div>
+          <div><span>3</span><section><b>Keep the app active for live monitoring</b><p>While signed in and running, SmartPremises checks the incident feed every 15 seconds and raises a device notification for new open incidents.</p></section></div>
+        </div>
+      </section>
+      <section className="panel">
+        <div className="panel-head"><div><h2>Alert delivery status</h2><p>Current mobile delivery capabilities</p></div><BellRing size={20}/></div>
+        <div className="device-status-row"><span className="status-dot"/><div><b>In-app device notifications</b><small>Available while this app is open and connected.</small></div><Status value="available"/></div>
+        <div className="device-status-row pending"><span className="status-dot"/><div><b>Background push while app is closed</b><small>Requires a server-side Web Push sender and registered device subscriptions; not yet enabled.</small></div><Status value="not configured"/></div>
+        <div className="notice compact"><ShieldCheck size={17}/><span>Incidents remain open until an authorized operator acknowledges or resolves them. A notification is not proof that a person has received or acted on an alert.</span></div>
+      </section>
+    </div>
+  </>;
+}
+
 function Shell({ page, setPage, onLogout, children }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   return (
@@ -94,7 +202,7 @@ function Shell({ page, setPage, onLogout, children }) {
         <header className="topbar">
           <button className="icon-button mobile-menu" onClick={() => setMobileOpen(true)} aria-label="Open menu"><Menu size={20}/></button>
           <div className="breadcrumb">SmartPremises <ChevronRight size={14}/> <strong>{navigation.find((n) => n.id === page)?.label}</strong></div>
-          <div className="topbar-right"><span className="live-pill"><span className="status-dot"/> LIVE SYSTEM</span><div className="avatar"><CircleUserRound size={19}/></div></div>
+          <div className="topbar-right"><span className="live-pill"><span className="status-dot"/> LIVE SYSTEM</span><MobileDeviceControls/><div className="avatar"><CircleUserRound size={19}/></div></div>
         </header>
         <div className="page-content">{children}</div>
       </main>
@@ -400,43 +508,6 @@ function SitesPage() {
   </>;
 }
 
-function EscalationPage() {
-  const [sites,setSites]=useState([]);const [selected,setSelected]=useState("");const [settings,setSettings]=useState(null);const [contacts,setContacts]=useState([]);const [busy,setBusy]=useState(false);const [error,setError]=useState("");const [message,setMessage]=useState("");
-  const [contact,setContact]=useState({display_name:"",role_name:"Supervisor",phone_e164:"",email:"",voip_target:"",sequence_order:1});
-  async function refresh(){const locations=await api("/api/v1/sites");setSites(locations);const site=selected||locations[0]?.id;if(site){setSelected(site);const [rule,people]=await Promise.all([api(`/api/v1/escalation/settings?site_id=${site}`),api(`/api/v1/escalation/contacts?site_id=${site}`)]);setSettings({...rule,quiet_start:rule.quiet_start.slice(0,5),quiet_end:rule.quiet_end.slice(0,5)});setContacts(people);}}
-  useEffect(()=>{refresh().catch(e=>setError(errorMessage(e)));},[]);
-  useEffect(()=>{if(selected)refresh().catch(e=>setError(errorMessage(e)));},[selected]);
-  async function saveSettings(e){e.preventDefault();setBusy(true);setError("");setMessage("");try{await api("/api/v1/escalation/settings",{method:"PUT",body:JSON.stringify({...settings,site_id:selected,quiet_start:settings.quiet_start+":00",quiet_end:settings.quiet_end+":00",voice_timeout_seconds:Number(settings.voice_timeout_seconds),camera_cooldown_seconds:Number(settings.camera_cooldown_seconds)})});setMessage("Escalation policy saved.");}catch(e){setError(errorMessage(e));}finally{setBusy(false);}}
-  async function addContact(e){e.preventDefault();setBusy(true);setError("");try{await api("/api/v1/escalation/contacts",{method:"POST",body:JSON.stringify({...contact,site_id:selected,sequence_order:Number(contact.sequence_order),phone_e164:contact.phone_e164||null,voip_target:contact.voip_target||null,email:contact.email||null})});setContact({display_name:"",role_name:"Supervisor",phone_e164:"",email:"",voip_target:"",sequence_order:contacts.length+2});await refresh();setMessage("Escalation contact added.");}catch(e){setError(errorMessage(e));}finally{setBusy(false);}}
-  return <>
-    <PageHeading eyebrow="HYBRID RESPONSE" title="Voice escalation" description="Configure quiet hours, per-camera cooldowns and the supervisor → manager → owner call chain."/>
-    <ErrorBox error={error}/>{message&&<div className="alert success"><Check size={16}/>{message}</div>}
-    <section className="panel"><div className="filter-bar"><label>Site<select value={selected} onChange={e=>setSelected(e.target.value)}>{sites.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}</select></label></div></section>
-    {settings&&<div className="content-grid">
-      <section className="panel"><div className="panel-head"><div><h2>Escalation policy</h2><p>Voice calls are reserved for high-priority armed incidents.</p></div><RadioTower size={20}/></div>
-        <form className="stack-form" onSubmit={saveSettings}>
-          <label>Minimum severity for voice calls<select value={settings.minimum_voice_severity} onChange={e=>setSettings({...settings,minimum_voice_severity:e.target.value})}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="critical">Critical</option></select></label>
-          <div className="form-row"><label>Quiet hours start<input type="time" value={settings.quiet_start} onChange={e=>setSettings({...settings,quiet_start:e.target.value})}/></label><label>Quiet hours end<input type="time" value={settings.quiet_end} onChange={e=>setSettings({...settings,quiet_end:e.target.value})}/></label></div>
-          <label>VoIP ring timeout (seconds)<input type="number" min="5" max="120" value={settings.voice_timeout_seconds} onChange={e=>setSettings({...settings,voice_timeout_seconds:e.target.value})}/></label>
-          <label>Per-camera cooldown (seconds)<input type="number" min="30" max="86400" value={settings.camera_cooldown_seconds} onChange={e=>setSettings({...settings,camera_cooldown_seconds:e.target.value})}/></label>
-          <label className="checkbox-line"><input type="checkbox" checked={settings.enabled} onChange={e=>setSettings({...settings,enabled:e.target.checked})}/> Enable voice escalation for this site</label>
-          <button className="btn primary" disabled={busy}>Save policy</button>
-        </form>
-        <div className="notice compact"><Bell size={17}/><span>Hybrid sequence: attempt free WebRTC/Telegram bridge first, wait for acknowledgement, then initiate Africa's Talking GSM call for that contact before moving to the next contact.</span></div>
-      </section>
-      <section className="panel"><div className="panel-head"><div><h2>Escalation chain</h2><p>Contacts are called by sequence order.</p></div></div>
-        {contacts.length?<div className="contact-list">{contacts.map(c=><div className="contact-row" key={c.id}><span className="sequence">{c.sequence_order}</span><div><b>{c.display_name}</b><small>{c.role_name} · {c.phone_e164||"No GSM number"}</small></div><Status value={c.enabled?"enabled":"disabled"}/></div>)}</div>:<Empty icon={RadioTower} title="No contacts configured" text="Add the primary supervisor first, then manager and owner."/>}
-        <form className="stack-form divider-top" onSubmit={addContact}><h3>Add contact</h3><div className="form-row"><label>Contact name<input value={contact.display_name} onChange={e=>setContact({...contact,display_name:e.target.value})} required/></label><label>Role<input value={contact.role_name} onChange={e=>setContact({...contact,role_name:e.target.value})} required/></label></div>
-          <label>Cellular number (E.164)<input value={contact.phone_e164} onChange={e=>setContact({...contact,phone_e164:e.target.value})} placeholder="+2547XXXXXXXX"/></label>
-          <label>Free VoIP destination<input value={contact.voip_target} onChange={e=>setContact({...contact,voip_target:e.target.value})} placeholder="webrtc:user-id or telegram:user-id"/></label>
-          <label>Sequence order<input type="number" min="1" max="20" value={contact.sequence_order} onChange={e=>setContact({...contact,sequence_order:e.target.value})}/></label>
-          <button className="btn secondary" disabled={busy||!selected}><Plus size={14}/> Add to chain</button>
-        </form>
-      </section>
-    </div>}
-  </>;
-}
-
 function Modal({title,onClose,children}) {
   return <div className="modal-backdrop" onClick={onClose}><div className="modal" onClick={e=>e.stopPropagation()}><div className="modal-head"><h2>{title}</h2><button className="icon-button" onClick={onClose}><X size={18}/></button></div>{children}</div></div>;
 }
@@ -453,7 +524,7 @@ export default function App() {
     case "staff": content=<StaffPage/>;break;
     case "attendance": content=<AttendancePage/>;break;
     case "sites": content=<SitesPage/>;break;
-    case "escalation": content=<EscalationPage/>;break;
+    case "escalation": content=<MobileAlertsPage/>;break;
     default: content=<Overview goTo={setPage}/>;
   }
   return <Shell page={page} setPage={setPage} onLogout={logout}>{content}</Shell>;
