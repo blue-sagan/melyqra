@@ -63,10 +63,12 @@ async fn main() -> Result<()> {
 
     let tenant_id = edge_config.tenant_id;
     let site_id = edge_config.site_id;
+    let site_closed = edge_config.site_closed;
     pipeline::process_frames(
         frame_rx,
         tenant_id,
         site_id,
+        site_closed,
         inference,
         queue,
     )
