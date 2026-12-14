@@ -10,7 +10,7 @@ The codebase is a Rust-first platform with a separate Python ONNX inference serv
 |---|---|
 | `crates/rust-api` | Axum API, tenant API keys, encrypted RTSP secrets, configuration, incident ingestion, staff, attendance, and escalation settings |
 | `crates/rust-vision-edge` | FFmpeg RTSP ingestion, reconnect/backoff, frame sampling, geometry, camera tracking, and durable SQLite outbox |
-| `crates/rust-escalator` | Event-outbox worker, severity/quiet-hours policy, sequential contact calling through the configured voice webhook |
+| `crates/rust-escalator` | Event-outbox worker, severity/quiet-hours policy, atomic per-camera voice cooldown, sequential contact calling through the configured voice webhook |
 | `crates/smart-common` | Shared request/response types and tested geometry functions |
 | `inference` | FastAPI and ONNX Runtime service for object detection, face embeddings, and optional liveness |
 | `dashboard` | React PWA for sites, cameras/zones, incidents, staff enrolment, attendance reports, and escalation configuration |
@@ -24,7 +24,7 @@ The codebase is a Rust-first platform with a separate Python ONNX inference serv
 3. The inference service runs operator-supplied ONNX models. Rust tracks detections and applies polygon/tripwire geometry and cooldowns.
 4. Events are persisted locally in SQLite before delivery. Successful API delivery acknowledges the queue item; network failures leave it queued for retry.
 5. The API writes tenant-scoped incidents and evidence to Supabase PostgreSQL. Incident creation writes an outbox event for the escalation worker.
-6. The escalation worker checks site enablement, severity, quiet hours, and contact sequence before calling the configured webhook.
+6. The escalation worker checks site enablement, severity, quiet hours, and contact sequence before calling the configured webhook. A PostgreSQL upsert enforces the configured per-camera voice cooldown atomically, including when multiple incidents are processed concurrently.
 7. Attendance matching uses consented 512-dimensional embeddings and a configurable similarity threshold. Missing/weak liveness results do not produce verified attendance.
 
 ## Local development

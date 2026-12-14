@@ -78,7 +78,10 @@ fn prune_inactive_tracks(
     });
 }
 
-fn payload_with_snapshot(mut payload: serde_json::Value, snapshot: Option<&[u8]>) -> serde_json::Value {
+fn payload_with_snapshot(
+    mut payload: serde_json::Value,
+    snapshot: Option<&[u8]>,
+) -> serde_json::Value {
     if let (Some(snapshot), Some(object)) = (snapshot, payload.as_object_mut()) {
         object.insert(
             "snapshot_base64".to_owned(),
@@ -324,10 +327,7 @@ mod tests {
     fn queued_snapshot_is_attached_to_the_payload_only_when_flushing() {
         let payload = json!({"event_type": "intrusion", "snapshot_base64": null});
         let enriched = payload_with_snapshot(payload, Some(&[1, 2, 3]));
-        assert_eq!(
-            enriched["snapshot_base64"],
-            STANDARD.encode([1, 2, 3])
-        );
+        assert_eq!(enriched["snapshot_base64"], STANDARD.encode([1, 2, 3]));
     }
 
     #[test]

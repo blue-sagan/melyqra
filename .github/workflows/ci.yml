@@ -111,6 +111,8 @@ jobs:
                 AND indexdef ILIKE '%USING hnsw%'
             ) THEN 1 ELSE 0 END;
           "
+          docker exec -i smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
+            < db/test_camera_voice_cooldown.sql
           docker exec smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
             -c "CREATE TABLE public.ci_rls_probe(id integer);"
           docker exec smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
@@ -206,7 +208,7 @@ jobs:
 
       - name: Install dependencies
         working-directory: dashboard
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Test and build
         working-directory: dashboard

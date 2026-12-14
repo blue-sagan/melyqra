@@ -1,4 +1,4 @@
-use chrono::NaiveTime;
+use chrono::{DateTime, Duration as ChronoDuration, NaiveTime, Utc};
 use chrono_tz::Tz;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -51,6 +51,10 @@ fn parse_time(value: &str, fallback: &str) -> NaiveTime {
         .unwrap_or(NaiveTime::MIN)
 }
 
+fn cooldown_cutoff(now: DateTime<Utc>, seconds: i32) -> DateTime<Utc> {
+    now - ChronoDuration::seconds(i64::from(seconds.clamp(30, 86_400)))
+}
+
 #[derive(Debug, Clone)]
 struct OutboxItem {
     id: i64,
@@ -83,6 +87,7 @@ struct RingRequest<'a> {
 struct EscalationSettings {
     window: VoiceWindow,
     timeout_seconds: i32,
+    camera_cooldown_seconds: i32,
     timezone: Tz,
     enabled: bool,
 }
@@ -130,6 +135,7 @@ async fn load_settings(
                 COALESCE(p.quiet_start::text, '21:00:00') AS quiet_start, \
                 COALESCE(p.quiet_end::text, '06:00:00') AS quiet_end, \
                 COALESCE(p.voice_timeout_seconds, 20) AS voice_timeout_seconds, \
+                COALESCE(p.camera_cooldown_seconds, 300) AS camera_cooldown_seconds, \
                 COALESCE(p.enabled, true) AS escalation_enabled \
          FROM public.sites s \
          LEFT JOIN public.alert_policies p ON p.tenant_id = s.tenant_id AND p.site_id = s.id \
@@ -156,6 +162,7 @@ async fn load_settings(
             quiet_end: parse_time(&quiet_end, "06:00"),
         },
         timeout_seconds: row.try_get("voice_timeout_seconds")?,
+        camera_cooldown_seconds: row.try_get("camera_cooldown_seconds")?,
         timezone,
         enabled: row.try_get("escalation_enabled")?,
     })
@@ -189,6 +196,41 @@ async fn finish_item(
     Ok(())
 }
 
+/// Atomically reserve a camera's voice-alert window. The upsert serializes
+/// concurrent incidents from the same camera, so only one worker can dispatch
+/// a call during the configured cooldown interval.
+async fn claim_camera_cooldown(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    camera_id: Uuid,
+    incident_id: Uuid,
+    cooldown_seconds: i32,
+) -> anyhow::Result<bool> {
+    let now = Utc::now();
+    let cutoff = cooldown_cutoff(now, cooldown_seconds);
+    let cooldown_seconds = cooldown_seconds.clamp(30, 86_400);
+    let claimed = sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO public.camera_voice_cooldowns AS cooldown \
+         (tenant_id, camera_id, last_triggered_at, cooldown_seconds, last_incident_id) \
+         VALUES ($1, $2, $3, $4, $5) \
+         ON CONFLICT (tenant_id, camera_id) DO UPDATE SET \
+           last_triggered_at = EXCLUDED.last_triggered_at, \
+           cooldown_seconds = EXCLUDED.cooldown_seconds, \
+           last_incident_id = EXCLUDED.last_incident_id \
+         WHERE cooldown.last_triggered_at <= $6 \
+         RETURNING camera_id",
+    )
+    .bind(tenant_id)
+    .bind(camera_id)
+    .bind(now)
+    .bind(cooldown_seconds)
+    .bind(incident_id)
+    .bind(cutoff)
+    .fetch_optional(pool)
+    .await?;
+    Ok(claimed.is_some())
+}
+
 async fn process_item(
     pool: &PgPool,
     client: &Client,
@@ -197,7 +239,7 @@ async fn process_item(
     item: &OutboxItem,
 ) -> anyhow::Result<()> {
     let incident = sqlx::query(
-        "SELECT id, site_id, severity::text AS severity, status::text AS status, description \
+        "SELECT id, site_id, camera_id, severity::text AS severity, status::text AS status, description \
          FROM public.incidents WHERE tenant_id = $1 AND id = $2",
     )
     .bind(item.tenant_id)
@@ -210,6 +252,7 @@ async fn process_item(
         return Ok(());
     };
     let site_id: Uuid = incident.try_get("site_id")?;
+    let camera_id: Uuid = incident.try_get("camera_id")?;
     let severity: String = incident.try_get("severity")?;
     let incident_status: String = incident.try_get("status")?;
     let description: String = incident.try_get("description")?;
@@ -265,6 +308,25 @@ async fn process_item(
         .await?;
         return Ok(());
     };
+
+    if !claim_camera_cooldown(
+        pool,
+        item.tenant_id,
+        camera_id,
+        item.incident_id,
+        settings.camera_cooldown_seconds,
+    )
+    .await?
+    {
+        finish_item(pool, item, "completed", None).await?;
+        info!(
+            incident_id = %item.incident_id,
+            camera_id = %camera_id,
+            cooldown_seconds = settings.camera_cooldown_seconds,
+            "voice escalation suppressed by camera cooldown"
+        );
+        return Ok(());
+    }
 
     let mut last_error: Option<String> = None;
     for (index, contact) in contacts.iter().enumerate() {
@@ -393,6 +455,20 @@ mod tests {
 
     fn time(value: &str) -> NaiveTime {
         NaiveTime::parse_from_str(value, "%H:%M").unwrap()
+    }
+
+    #[test]
+    fn camera_cooldown_cutoff_respects_the_policy_window_and_database_limits() {
+        let now = DateTime::<Utc>::from_timestamp(1_800_000_000, 0).unwrap();
+        assert_eq!(
+            cooldown_cutoff(now, 300),
+            now - ChronoDuration::seconds(300)
+        );
+        assert_eq!(cooldown_cutoff(now, 10), now - ChronoDuration::seconds(30));
+        assert_eq!(
+            cooldown_cutoff(now, 90_000),
+            now - ChronoDuration::seconds(86_400)
+        );
     }
 
     #[test]
