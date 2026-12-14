@@ -130,3 +130,19 @@ pub async fn fetch_edge_config(
     }
     Ok(config)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn queue_encryption_key_requires_exactly_32_hex_bytes() {
+        assert_eq!(
+            parse_queue_encryption_key(&"ab".repeat(32)).unwrap(),
+            [0xab; 32]
+        );
+        assert!(parse_queue_encryption_key("not-hex").is_err());
+        assert!(parse_queue_encryption_key(&"ab".repeat(31)).is_err());
+        assert!(parse_queue_encryption_key(&"ab".repeat(33)).is_err());
+    }
+}

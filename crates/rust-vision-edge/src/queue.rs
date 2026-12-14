@@ -26,7 +26,7 @@ pub struct OfflineQueue {
 }
 
 impl OfflineQueue {
-    pub fn open(path: &str, key: [u8; 32]) -> Result<Self> {
+    pub fn open(path: &str, key: &[u8; 32]) -> Result<Self> {
         if let Some(parent) = std::path::Path::new(path)
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -35,8 +35,15 @@ impl OfflineQueue {
                 .with_context(|| format!("cannot create queue directory {}", parent.display()))?;
         }
         let mut connection = Connection::open(path).context("cannot open SQLite offline queue")?;
+        #[cfg(unix)]
+        if path != ":memory:" {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+                .context("cannot restrict offline queue file permissions")?;
+        }
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "synchronous", "FULL")?;
+        connection.pragma_update(None, "secure_delete", "ON")?;
         connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS pending_events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
