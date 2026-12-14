@@ -56,13 +56,7 @@ impl EdgeSettings {
 
         let queue_key_hex = env::var("EDGE_QUEUE_ENCRYPTION_KEY")
             .context("EDGE_QUEUE_ENCRYPTION_KEY is required to protect the local offline queue")?;
-        let decoded_queue_key = hex::decode(queue_key_hex.trim())
-            .context("EDGE_QUEUE_ENCRYPTION_KEY must be hexadecimal")?;
-        let queue_encryption_key: [u8; 32] = decoded_queue_key.try_into().map_err(|_| {
-            anyhow::anyhow!(
-                "EDGE_QUEUE_ENCRYPTION_KEY must encode exactly 32 bytes (64 hex characters)"
-            )
-        })?;
+        let queue_encryption_key = parse_queue_encryption_key(&queue_key_hex)?;
 
         Ok(Self {
             api_url: env::var("EDGE_API_URL").unwrap_or_else(|_| "http://api:8080".into()),

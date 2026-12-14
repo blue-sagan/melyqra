@@ -34,7 +34,7 @@ impl OfflineQueue {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("cannot create queue directory {}", parent.display()))?;
         }
-        let mut connection = Connection::open(path).context("cannot open SQLite offline queue")?;
+        let connection = Connection::open(path).context("cannot open SQLite offline queue")?;
         #[cfg(unix)]
         if path != ":memory:" {
             use std::os::unix::fs::PermissionsExt;
@@ -281,7 +281,7 @@ mod tests {
 
     #[test]
     fn durable_queue_retries_then_acknowledges_items() {
-        let queue = OfflineQueue::open(":memory:", test_key()).expect("queue should open");
+        let queue = OfflineQueue::open(":memory:", &test_key()).expect("queue should open");
         queue
             .enqueue(
                 "/api/v1/edge/events",
@@ -300,7 +300,7 @@ mod tests {
 
     #[test]
     fn queue_rejects_unversioned_paths() {
-        let queue = OfflineQueue::open(":memory:", test_key()).unwrap();
+        let queue = OfflineQueue::open(":memory:", &test_key()).unwrap();
         assert!(
             queue
                 .enqueue("/admin/delete", &serde_json::json!({}), None)
