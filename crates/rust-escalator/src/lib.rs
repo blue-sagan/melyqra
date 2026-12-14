@@ -84,6 +84,7 @@ struct EscalationSettings {
     window: VoiceWindow,
     timeout_seconds: i32,
     timezone: Tz,
+    enabled: bool,
 }
 
 async fn claim_batch(pool: &PgPool, limit: i64) -> anyhow::Result<Vec<OutboxItem>> {
@@ -128,9 +129,10 @@ async fn load_settings(
                 COALESCE(p.minimum_voice_severity::text, 'high') AS minimum_voice_severity, \
                 COALESCE(p.quiet_start::text, '21:00:00') AS quiet_start, \
                 COALESCE(p.quiet_end::text, '06:00:00') AS quiet_end, \
-                COALESCE(p.voice_timeout_seconds, 20) AS voice_timeout_seconds \
+                COALESCE(p.voice_timeout_seconds, 20) AS voice_timeout_seconds, \
+                COALESCE(p.enabled, true) AS escalation_enabled \
          FROM public.sites s \
-         LEFT JOIN public.alert_policies p ON p.tenant_id = s.tenant_id AND p.site_id = s.id AND p.enabled = true \
+         LEFT JOIN public.alert_policies p ON p.tenant_id = s.tenant_id AND p.site_id = s.id \
          WHERE s.tenant_id = $1 AND s.id = $2"
     )
     .bind(tenant_id)
@@ -155,6 +157,7 @@ async fn load_settings(
         },
         timeout_seconds: row.try_get("voice_timeout_seconds")?,
         timezone,
+        enabled: row.try_get("escalation_enabled")?,
     })
 }
 
@@ -212,6 +215,11 @@ async fn process_item(
     }
 
     let settings = load_settings(pool, item.tenant_id, site_id).await?;
+    if !settings.enabled {
+        finish_item(pool, item, "completed", None).await?;
+        info!(incident_id = %item.incident_id, "voice escalation disabled for this site");
+        return Ok(());
+    }
     let local_time = chrono::Utc::now()
         .with_timezone(&settings.timezone)
         .time();
