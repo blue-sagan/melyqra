@@ -2,7 +2,7 @@ use chrono::NaiveTime;
 use chrono_tz::Tz;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use sqlx::{Row, postgres::PgPool};
 use std::{str::FromStr, time::Duration};
 use tracing::{info, warn};
