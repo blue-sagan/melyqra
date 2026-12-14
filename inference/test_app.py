@@ -61,3 +61,51 @@ def test_health_returns_readiness_details_when_object_model_is_loaded(monkeypatc
     result = asyncio.run(health())
 
     assert result == expected
+
+
+def test_health_is_live_when_model_pack_is_not_installed(monkeypatch):
+    expected = {
+        "ok": True,
+        "service": "smartpremises-inference",
+        "object_model_loaded": False,
+        "licensed_face_model_loaded": False,
+        "liveness_model_loaded": False,
+        "providers": ["CPUExecutionProvider"],
+    }
+    monkeypatch.setattr(app.state, "engine", FakeEngine(expected), raising=False)
+
+    result = asyncio.run(health())
+
+    assert result == expected
+
+
+def test_ready_is_unavailable_when_required_object_model_is_missing(monkeypatch):
+    from inference.app import ready
+
+    monkeypatch.setattr(
+        app.state,
+        "engine",
+        FakeEngine({"ok": False, "object_model_loaded": False}),
+        raising=False,
+    )
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(ready())
+
+    assert error.value.status_code == 503
+
+
+def test_ready_returns_details_when_required_model_is_loaded(monkeypatch):
+    from inference.app import ready
+
+    expected = {
+        "ok": True,
+        "service": "smartpremises-inference",
+        "object_model_loaded": True,
+        "licensed_face_model_loaded": False,
+        "liveness_model_loaded": False,
+        "providers": ["CPUExecutionProvider"],
+    }
+    monkeypatch.setattr(app.state, "engine", FakeEngine(expected), raising=False)
+
+    assert asyncio.run(ready()) == expected
