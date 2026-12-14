@@ -2,10 +2,10 @@
 FROM rust:1.89-bookworm AS builder
 WORKDIR /workspace
 
-COPY Cargo.toml ./
+COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 
-RUN cargo build --release --workspace
+RUN cargo build --locked --release --workspace
 
 FROM debian:bookworm-slim AS runtime
 ENV RUST_LOG=info
