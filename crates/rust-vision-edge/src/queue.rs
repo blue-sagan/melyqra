@@ -16,7 +16,7 @@ pub struct OfflineQueue {
 
 impl OfflineQueue {
     pub fn open(path: &str) -> Result<Self> {
-        if let Some(parent) = std::path::Path::new(path).parent() {
+        if let Some(parent) = std::path::Path::new(path).parent().filter(|parent| !parent.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent).with_context(|| format!("cannot create queue directory {}", parent.display()))?;
         }
         let connection = Connection::open(path).context("cannot open SQLite offline queue")?;
