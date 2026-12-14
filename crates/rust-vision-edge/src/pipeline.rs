@@ -275,6 +275,15 @@ pub async fn flush_loop(client: reqwest::Client, settings: EdgeSettings, queue: 
                 }
             }
         }
+        let queue_clone = Arc::clone(&queue);
+        match tokio::task::spawn_blocking(move || queue_clone.pending_count()).await {
+            Ok(Ok(pending)) if pending > 0 => {
+                debug!(pending_events = pending, "offline event queue depth");
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => warn!(%error, "could not inspect offline queue depth"),
+            Err(error) => warn!(%error, "offline queue depth worker failed"),
+        }
         sleep(interval).await;
     }
 }
