@@ -1775,12 +1775,14 @@ dependencies = [
 name = "rust-vision-edge"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "anyhow",
  "base64 0.22.1",
  "bytes",
  "chrono",
  "dashmap",
  "dotenvy",
+ "hex",
  "reqwest",
  "rusqlite",
  "serde",
