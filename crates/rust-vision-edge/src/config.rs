@@ -35,6 +35,8 @@ pub struct EdgeCamera {
 pub struct EdgeConfig {
     pub tenant_id: Uuid,
     pub site_id: Uuid,
+    #[serde(default)]
+    pub site_closed: bool,
     pub cameras: Vec<EdgeCamera>,
 }
 
