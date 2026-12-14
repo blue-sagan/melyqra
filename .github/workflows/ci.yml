@@ -95,6 +95,16 @@ jobs:
               AND NOT has_function_privilege('authenticated', 'public.rls_auto_enable()', 'EXECUTE')
               AND EXISTS (SELECT 1 FROM pg_event_trigger WHERE evtname = 'ensure_rls')
               THEN 1 ELSE 0 END;
+            SELECT 1 / CASE WHEN
+              has_function_privilege('anon', 'public.app_current_tenant_id()', 'EXECUTE')
+              AND has_function_privilege('authenticated', 'public.app_current_tenant_id()', 'EXECUTE')
+              AND has_function_privilege('anon', 'public.assert_active_biometric_consent()', 'EXECUTE')
+              AND has_function_privilege('authenticated', 'public.purge_embeddings_on_consent_withdrawal()', 'EXECUTE')
+              THEN 1 ELSE 0 END;
+            SELECT 1 / CASE WHEN
+              has_table_privilege('service_role', 'public.api_keys', 'TRUNCATE')
+              AND NOT has_table_privilege('service_role', 'public.api_keys', 'SELECT')
+              THEN 1 ELSE 0 END;
             SELECT 1 / CASE WHEN EXISTS (
               SELECT 1 FROM pg_indexes
               WHERE schemaname = 'public' AND indexname = 'employee_face_embeddings_cosine_idx'
