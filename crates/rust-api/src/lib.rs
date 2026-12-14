@@ -440,7 +440,7 @@ async fn ingest_event(
 
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
-    sqlx::query(
+    let inserted = sqlx::query(
         "INSERT INTO public.incidents( \
             id, tenant_id, site_id, camera_id, zone_id, severity, event_type, description, \
             confidence, metadata, detected_at \
@@ -462,10 +462,28 @@ async fn ingest_event(
     .await
     .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "event references an unknown tenant site, camera or zone"))?;
 
+    if inserted.rows_affected() > 0 {
+        sqlx::query(
+            "INSERT INTO public.event_outbox(tenant_id, incident_id, event_type, payload) \
+             VALUES ($1, $2, 'incident.created', jsonb_build_object( \
+               'incident_id', $2::text, 'site_id', $3::text, 'severity', $4, 'event_type', $5 \
+             ))"
+        )
+        .bind(auth.tenant_id)
+        .bind(event.id)
+        .bind(event.site_id)
+        .bind(event.severity.as_db_value())
+        .bind(&event.event_type)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal())?;
+    }
+
     if let Some(bytes) = snapshot {
         sqlx::query(
             "INSERT INTO public.incident_evidence(tenant_id, incident_id, snapshot_bytes, mime_type) \
-             VALUES ($1, $2, $3, 'image/jpeg') ON CONFLICT DO NOTHING"
+             SELECT $1, $2, $3, 'image/jpeg' \
+             WHERE NOT EXISTS (SELECT 1 FROM public.incident_evidence WHERE tenant_id = $1 AND incident_id = $2)"
         )
         .bind(auth.tenant_id)
         .bind(event.id)
