@@ -96,6 +96,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/staff/{id}/face", post(enroll_staff_face))
         .route("/api/v1/edge/attendance/match", post(match_attendance))
         .route("/api/v1/attendance", get(list_attendance))
+        .route("/api/v1/attendance/{id}", patch(review_attendance))
         .route("/api/v1/attendance.csv", get(attendance_csv))
         .route("/api/v1/incidents", get(list_incidents))
         .route("/api/v1/incidents/{id}", patch(update_incident))
@@ -992,6 +993,65 @@ async fn attendance_csv(
         csv.push('\n');
     }
     Ok(([(header::CONTENT_TYPE, "text/csv; charset=utf-8"), (header::CONTENT_DISPOSITION, "attachment; filename=\"smartpremises-attendance.csv\"")], csv).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+struct AttendanceReviewInput {
+    verification_status: String,
+    review_note: String,
+}
+
+async fn review_attendance(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(input): Json<AttendanceReviewInput>,
+) -> Result<StatusCode, ApiError> {
+    let auth = authenticate(&headers, &state).await?;
+    require_role(&auth, &["admin"])?;
+    if !matches!(input.verification_status.as_str(), "manual_override" | "rejected")
+        || input.review_note.trim().is_empty()
+        || input.review_note.len() > 1000
+    {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "review decision must be manual_override or rejected and include a reason",
+        ));
+    }
+
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    set_tenant_context(&mut tx, auth.tenant_id).await?;
+    let updated = sqlx::query(
+        "UPDATE public.attendance_logs SET verification_status = $3, review_note = $4, source = 'manager' \
+         WHERE tenant_id = $1 AND id = $2 AND verification_status = 'needs_review' \
+         RETURNING employee_id, site_id"
+    )
+    .bind(auth.tenant_id)
+    .bind(id)
+    .bind(&input.verification_status)
+    .bind(input.review_note.trim())
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?
+    .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "attendance review item not found or already decided"))?;
+
+    sqlx::query(
+        "INSERT INTO public.audit_log(tenant_id, actor, action, resource_type, resource_id, metadata) \
+         VALUES ($1, 'tenant-admin', $2, 'attendance_log', $3, jsonb_build_object( \
+           'employee_id', $4::text, 'site_id', $5::text, 'review_note', $6 \
+         ))"
+    )
+    .bind(auth.tenant_id)
+    .bind(format!("attendance.{}", input.verification_status))
+    .bind(id)
+    .bind(updated.try_get::<Uuid, _>("employee_id").map_err(|_| ApiError::internal())?)
+    .bind(updated.try_get::<Uuid, _>("site_id").map_err(|_| ApiError::internal())?)
+    .bind(input.review_note.trim())
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Deserialize)]
