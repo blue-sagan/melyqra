@@ -15,11 +15,11 @@ export function clearApiKey() {
 export async function api(path, options = {}) {
   const token = getApiKey();
   const headers = new Headers(options.headers || {});
-  if (token) headers.set("Authorization", \`Bearer \${token}\`);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
   if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(\`\${API_BASE}\${path}\`, { ...options, headers });
+  const response = await fetch(`${API_BASE}${path}`, { ...options, headers });
   if (response.status === 204) return null;
   const type = response.headers.get("content-type") || "";
   const payload = type.includes("application/json")
@@ -30,7 +30,7 @@ export async function api(path, options = {}) {
       ? payload.error
       : typeof payload === "object" && payload?.detail
         ? payload.detail
-        : \`Request failed (\${response.status})\`;
+        : `Request failed (${response.status})`;
     throw new Error(message);
   }
   return payload;
@@ -40,8 +40,8 @@ export async function downloadAttendanceCsv(filters = {}) {
   const token = getApiKey();
   const query = new URLSearchParams();
   Object.entries(filters).forEach(([key, value]) => value && query.set(key, value));
-  const response = await fetch(\`\${API_BASE}/api/v1/attendance.csv?\${query}\`, {
-    headers: { Authorization: \`Bearer \${token}\` }
+  const response = await fetch(`${API_BASE}/api/v1/attendance.csv?${query}`, {
+    headers: { Authorization: `Bearer ${token}` }
   });
   if (!response.ok) throw new Error("Attendance export failed");
   return response.blob();
