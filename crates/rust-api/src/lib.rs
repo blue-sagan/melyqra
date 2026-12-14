@@ -1393,18 +1393,9 @@ async fn match_attendance(
     }
 
     let settings = attendance_settings();
-    if settings.require_liveness
-        && input.liveness_score.is_none_or(|score| score < settings.liveness_threshold)
-    {
-        return Ok(Json(smart_common::AttendanceMatchResponse {
-            status: "needs_review".to_owned(),
-            employee_id: None,
-            employee_name: None,
-            similarity: None,
-            attendance_type: None,
-            review_reason: Some("liveness check is missing or below the configured threshold".to_owned()),
-        }));
-    }
+    let liveness_failed = settings.require_liveness
+        && input.liveness_score.is_none_or(|score| score < settings.liveness_threshold);
+    let liveness_review_reason = "liveness check is missing or below the configured threshold";
 
     let vector_literal = format!(
         "[{}]",
@@ -1526,6 +1517,48 @@ async fn match_attendance(
     });
     let has_clock_out = logs.iter().any(|row| row.try_get::<String, _>("attendance_type").ok().as_deref() == Some("clock_out"));
 
+    if has_clock_out {
+        tx.commit().await.map_err(|_| ApiError::internal())?;
+        return Ok(Json(smart_common::AttendanceMatchResponse {
+            status: "already_recorded".to_owned(),
+            employee_id: Some(employee_id),
+            employee_name: Some(employee_name),
+            similarity: Some(similarity),
+            attendance_type: Some("clock_out".to_owned()),
+            review_reason: Some("clock-out has already been recorded for this work date".to_owned()),
+        }));
+    }
+
+    let suggested_type = if first_clock_in.is_some() { "clock_out" } else { "clock_in" };
+    if liveness_failed {
+        sqlx::query(
+            "INSERT INTO public.attendance_logs(tenant_id, site_id, employee_id, camera_id, attendance_type, observed_at, local_work_date, similarity, liveness_score, verification_status, source, review_note) \
+             VALUES ($1, $2, $3, $4, $5::public.attendance_type, $6, $7, $8, $9, 'needs_review', 'biometric', $10)"
+        )
+        .bind(auth.tenant_id)
+        .bind(site_id)
+        .bind(employee_id)
+        .bind(input.camera_id)
+        .bind(suggested_type)
+        .bind(input.occurred_at)
+        .bind(local_date)
+        .bind(similarity)
+        .bind(input.liveness_score)
+        .bind(liveness_review_reason)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal())?;
+        tx.commit().await.map_err(|_| ApiError::internal())?;
+        return Ok(Json(smart_common::AttendanceMatchResponse {
+            status: "needs_review".to_owned(),
+            employee_id: Some(employee_id),
+            employee_name: Some(employee_name),
+            similarity: Some(similarity),
+            attendance_type: Some(suggested_type.to_owned()),
+            review_reason: Some(liveness_review_reason.to_owned()),
+        }));
+    }
+
     let attendance_type = if first_clock_in.is_none() {
         if !time_in_window(local_time, clock_in_start, clock_in_end) {
             tx.commit().await.map_err(|_| ApiError::internal())?;
@@ -1540,17 +1573,6 @@ async fn match_attendance(
         }
         "clock_in"
     } else {
-        if has_clock_out {
-            tx.commit().await.map_err(|_| ApiError::internal())?;
-            return Ok(Json(smart_common::AttendanceMatchResponse {
-                status: "already_recorded".to_owned(),
-                employee_id: Some(employee_id),
-                employee_name: Some(employee_name),
-                similarity: Some(similarity),
-                attendance_type: Some("clock_out".to_owned()),
-                review_reason: Some("clock-out has already been recorded for this work date".to_owned()),
-            }));
-        }
         let clock_in = first_clock_in.expect("checked above");
         if !time_in_window(local_time, clock_out_start, chrono::NaiveTime::MAX) {
             tx.commit().await.map_err(|_| ApiError::internal())?;
