@@ -931,18 +931,22 @@ async fn attendance_csv(
     let rows = attendance_rows(&state, &auth, &query).await?;
     let mut csv = String::from("employee_name,employee_code,local_work_date,attendance_type,observed_at,similarity,liveness_score,verification_status,late_minutes\n");
     for row in rows {
-        let values = [
-            row["full_name"].as_str().unwrap_or(""),
-            row["employee_code"].as_str().unwrap_or(""),
-            row["local_work_date"].as_str().unwrap_or(""),
-            row["attendance_type"].as_str().unwrap_or(""),
-            row["observed_at"].as_str().unwrap_or(""),
-            row["similarity"].to_string().as_str(),
-            row["liveness_score"].to_string().as_str(),
-            row["verification_status"].as_str().unwrap_or(""),
-            row["late_minutes"].to_string().as_str(),
+        let values = vec![
+            row["full_name"].as_str().unwrap_or("").to_owned(),
+            row["employee_code"].as_str().unwrap_or("").to_owned(),
+            row["local_work_date"].as_str().unwrap_or("").to_owned(),
+            row["attendance_type"].as_str().unwrap_or("").to_owned(),
+            row["observed_at"].as_str().unwrap_or("").to_owned(),
+            row["similarity"].to_string(),
+            if row["liveness_score"].is_null() { String::new() } else { row["liveness_score"].to_string() },
+            row["verification_status"].as_str().unwrap_or("").to_owned(),
+            row["late_minutes"].to_string(),
         ];
-        csv.push_str(&values.iter().map(|value| format!("\"{}\"", value.replace('"', "\"\""))).collect::<Vec<_>>().join(","));
+        let escaped = values.iter()
+            .map(|value| format!("\"{}\"", value.replace('"', "\"\"")))
+            .collect::<Vec<_>>()
+            .join(",");
+        csv.push_str(&escaped);
         csv.push('\n');
     }
     Ok(([(header::CONTENT_TYPE, "text/csv; charset=utf-8"), (header::CONTENT_DISPOSITION, "attachment; filename=\"smartpremises-attendance.csv\"")], csv).into_response())
