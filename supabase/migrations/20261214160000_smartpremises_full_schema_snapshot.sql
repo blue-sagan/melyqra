@@ -217,7 +217,7 @@ AFTER UPDATE OF withdrawn_at ON biometric_consents
 FOR EACH ROW EXECUTE FUNCTION purge_embeddings_on_consent_withdrawal();
 
 CREATE INDEX IF NOT EXISTS employee_face_embeddings_cosine_idx
-ON employee_face_embeddings USING hnsw (embedding vector_cosine_ops);
+ON employee_face_embeddings USING hnsw (embedding extensions.vector_cosine_ops);
 
 CREATE TABLE IF NOT EXISTS attendance_logs (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
