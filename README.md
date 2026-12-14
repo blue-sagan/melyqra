@@ -22,7 +22,7 @@ The codebase is a Rust-first platform with a separate Python ONNX inference serv
 1. The edge node pulls its site camera and zone configuration from the authenticated API.
 2. FFmpeg reads each RTSP stream over TCP, samples frames, and restarts failed streams using capped exponential backoff.
 3. The inference service runs operator-supplied ONNX models. Rust tracks detections and applies polygon/tripwire geometry and cooldowns.
-4. Events are persisted locally in SQLite before delivery. Successful API delivery acknowledges the queue item; network failures leave it queued for retry.
+4. Events are persisted locally in SQLite before delivery. Payloads (including biometric vectors) and JPEG snapshots are encrypted with AES-256-GCM using the edge-only `EDGE_QUEUE_ENCRYPTION_KEY`; successful API delivery acknowledges the queue item, while network failures leave it encrypted and queued for retry. Existing plaintext queue records are encrypted in place on first startup without discarding pending events.
 5. The API writes tenant-scoped incidents and evidence to Supabase PostgreSQL. Incident creation writes an outbox event for the escalation worker.
 6. The escalation worker checks site enablement, severity, quiet hours, and contact sequence before calling the configured webhook. A PostgreSQL upsert enforces the configured per-camera voice cooldown atomically, including when multiple incidents are processed concurrently.
 7. Attendance matching uses consented 512-dimensional embeddings and a configurable similarity threshold. Missing/weak liveness results do not produce verified attendance.
@@ -38,6 +38,7 @@ Requirements: Docker Engine with Compose v2, Git, and a supported x86-64 or ARM6
    - `BOOTSTRAP_TOKEN`: at least 32 random bytes.
    - `FIELD_ENCRYPTION_KEY`: exactly 32 random bytes encoded as 64 hexadecimal characters.
    - `INFERENCE_API_TOKEN`: at least 32 random bytes.
+   - `EDGE_QUEUE_ENCRYPTION_KEY`: a unique 32-byte key encoded as 64 hexadecimal characters for each edge node (generate with `openssl rand -hex 32`). Keep it backed up securely: queued offline data cannot be recovered without the key, and do not rotate it while the queue contains pending records.
 5. Install operator-licensed ONNX model files and their hash-bound `MODEL.LICENSE` manifests as described in [MODEL-PACK.md](MODEL-PACK.md). Keep the `models/` directory out of Git.
 6. Build and start the dashboard, API, inference service, and escalation worker:
 

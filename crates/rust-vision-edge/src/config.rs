@@ -10,6 +10,7 @@ pub struct EdgeSettings {
     pub api_key: String,
     pub site_id: Uuid,
     pub database_path: String,
+    pub queue_encryption_key: [u8; 32],
     pub ffmpeg_path: String,
     pub inference_url: String,
     pub inference_token: String,
@@ -53,12 +54,23 @@ impl EdgeSettings {
             anyhow::bail!("EDGE_API_KEY must be a long, randomly generated tenant key");
         }
 
+        let queue_key_hex = env::var("EDGE_QUEUE_ENCRYPTION_KEY")
+            .context("EDGE_QUEUE_ENCRYPTION_KEY is required to protect the local offline queue")?;
+        let decoded_queue_key = hex::decode(queue_key_hex.trim())
+            .context("EDGE_QUEUE_ENCRYPTION_KEY must be hexadecimal")?;
+        let queue_encryption_key: [u8; 32] = decoded_queue_key.try_into().map_err(|_| {
+            anyhow::anyhow!(
+                "EDGE_QUEUE_ENCRYPTION_KEY must encode exactly 32 bytes (64 hex characters)"
+            )
+        })?;
+
         Ok(Self {
             api_url: env::var("EDGE_API_URL").unwrap_or_else(|_| "http://api:8080".into()),
             api_key,
             site_id,
             database_path: env::var("EDGE_DATABASE_PATH")
                 .unwrap_or_else(|_| "/var/lib/smartpremises/edge.sqlite3".into()),
+            queue_encryption_key,
             ffmpeg_path: env::var("EDGE_FFMPEG_PATH").unwrap_or_else(|_| "ffmpeg".into()),
             inference_url: env::var("EDGE_INFERENCE_URL")
                 .unwrap_or_else(|_| "http://inference:8090".into()),
@@ -70,6 +82,16 @@ impl EdgeSettings {
             config_poll_seconds: parse_u64("EDGE_CONFIG_POLL_SECONDS", 30)?,
         })
     }
+}
+
+fn parse_queue_encryption_key(value: &str) -> Result<[u8; 32]> {
+    let decoded =
+        hex::decode(value.trim()).context("EDGE_QUEUE_ENCRYPTION_KEY must be hexadecimal")?;
+    decoded.try_into().map_err(|_| {
+        anyhow::anyhow!(
+            "EDGE_QUEUE_ENCRYPTION_KEY must encode exactly 32 bytes (64 hex characters)"
+        )
+    })
 }
 
 fn parse_u64(key: &str, default: u64) -> Result<u64> {

@@ -47,7 +47,10 @@ async fn main() -> Result<()> {
     let site_id = edge_config.site_id;
     let site_closed = edge_config.site_closed;
 
-    let queue = Arc::new(OfflineQueue::open(&settings.database_path)?);
+    let queue = Arc::new(OfflineQueue::open(
+        &settings.database_path,
+        &settings.queue_encryption_key,
+    )?);
     let flush_queue = Arc::clone(&queue);
     let flush_settings = settings.clone();
     let flush_client = api.clone();
