@@ -1,88 +1,148 @@
-# SmartPremises AI — CCTV Security, Voice Escalation & Biometric Attendance
+# SmartPremises AI — CCTV Analytics and Security Operations
 
-SmartPremises AI connects to existing RTSP IP cameras and NVRs to provide zone and tripwire security analytics, resilient edge processing, an incident dashboard, hybrid voice escalation, and consent-managed staff attendance.
+SmartPremises AI turns existing RTSP cameras and NVRs into a multi-site security operations system. It provides polygon intrusion zones, tripwire crossings, durable edge event delivery, incident evidence, voice escalation, and consent-managed staff attendance.
 
-The project is a Rust-first workspace with a separate Python ONNX inference service and a React PWA dashboard. Rust owns stream orchestration, durable offline queueing, geometry/cooldowns, tenant API routing and escalation workflow. Python owns GPU/CPU model execution.
+The codebase is a Rust-first platform with a separate Python ONNX inference service and React PWA dashboard. Model weights are not included: every detector, face, and liveness model must be supplied by the operator with commercial-use rights for the intended deployment.
 
-## Workspace
+## Current workspace
 
-- \`crates/rust-vision-edge\`: concurrent RTSP ingestion through FFmpeg, reconnect/backoff, frame sampling, inference calls, zone/tripwire evaluation and SQLite outbox.
-- \`crates/rust-escalator\`: severity/quiet-hours policy, per-camera cooldowns, sequential contacts, free-first VoIP webhook and Africa's Talking cellular fallback.
-- \`crates/rust-api\`: tenant-scoped REST API, Postgres persistence, staff enrollment, attendance matching/CSV, incident review and configuration.
-- \`crates/smart-common\`: shared types and tested polygon/segment geometry.
-- \`inference\`: FastAPI + ONNX Runtime adapter for object detection, face embedding and optional liveness model.
-- \`dashboard\`: React PWA for zones, incidents, enrollment, attendance exports and escalation contacts.
-- \`db/schema.sql\`: PostgreSQL schema and pgvector indexes/RLS.
-- \`docker-compose.yml\`: local deployment profile.
+| Component | Responsibility |
+|---|---|
+| `crates/rust-api` | Axum API, tenant API keys, encrypted RTSP secrets, configuration, incident ingestion, staff, attendance, and escalation settings |
+| `crates/rust-vision-edge` | FFmpeg RTSP ingestion, reconnect/backoff, frame sampling, geometry, camera tracking, and durable SQLite outbox |
+| `crates/rust-escalator` | Event-outbox worker, severity/quiet-hours policy, sequential contact calling through the configured voice webhook |
+| `crates/smart-common` | Shared request/response types and tested geometry functions |
+| `inference` | FastAPI and ONNX Runtime service for object detection, face embeddings, and optional liveness |
+| `dashboard` | React PWA for sites, cameras/zones, incidents, staff enrolment, attendance reports, and escalation configuration |
+| `supabase/migrations` | Supabase migration history maintained with the project |
+| `db/schema.sql` | Development schema reference; do not replay it over an already migrated project |
 
-## Local start
+## Architecture
 
-1. Install Docker Engine + Compose, Rust stable (edition 2024), Python 3.12, and Node 22.
-2. Copy \`.env.example\` to \`.env\`; generate a random bootstrap token, API keys and a 32-byte hex encryption key. Do not use example values in production.
-3. Put operator-licensed ONNX model files in the model directories described by the environment variables. The inference service deliberately does not download pretrained weights.
-4. Run \`docker compose up --build\`.
-5. Create a tenant and two scoped API keys:
+1. The edge node pulls its site camera and zone configuration from the authenticated API.
+2. FFmpeg reads each RTSP stream over TCP, samples frames, and restarts failed streams using capped exponential backoff.
+3. The inference service runs operator-supplied ONNX models. Rust tracks detections and applies polygon/tripwire geometry and cooldowns.
+4. Events are persisted locally in SQLite before delivery. Successful API delivery acknowledges the queue item; network failures leave it queued for retry.
+5. The API writes tenant-scoped incidents and evidence to Supabase PostgreSQL. Incident creation writes an outbox event for the escalation worker.
+6. The escalation worker checks site enablement, severity, quiet hours, and contact sequence before calling the configured webhook.
+7. Attendance matching uses consented 512-dimensional embeddings and a configurable similarity threshold. Missing/weak liveness results do not produce verified attendance.
 
-\`\`\`bash
-curl -X POST http://localhost:8080/api/v1/bootstrap/tenants \\
-  -H "Authorization: Bearer $BOOTSTRAP_TOKEN" \\
-  -H "Content-Type: application/json" \\
+## Local development
+
+Requirements: Docker Engine with Compose v2, Git, and a supported x86-64 or ARM64 environment. For native builds, use Rust 1.85 or newer, Python 3.12, and Node.js 22.12 or newer.
+
+1. Clone the repository and check out `feat/smart-premises-cctv-platform`.
+2. Copy `.env.example` to `.env`.
+3. Set the Supabase PostgreSQL connection string in `DATABASE_URL` and `ESCALATOR_DATABASE_URL`. The configured database role must be able to authenticate API keys and access the tenant tables.
+4. Generate new secrets; never keep the example values:
+   - `BOOTSTRAP_TOKEN`: at least 32 random bytes.
+   - `FIELD_ENCRYPTION_KEY`: exactly 32 random bytes encoded as 64 hexadecimal characters.
+   - `INFERENCE_API_TOKEN`: at least 32 random bytes.
+5. Install operator-licensed ONNX model files and their hash-bound `MODEL.LICENSE` manifests as described in [MODEL-PACK.md](MODEL-PACK.md). Keep the `models/` directory out of Git.
+6. Build and start the dashboard, API, inference service, and escalation worker:
+
+```bash
+docker compose up --build
+```
+
+Open the dashboard at `http://localhost:8081` and the API health endpoint at `http://localhost:8080/health`. The inference endpoint is internal to the Compose network; its health endpoint is `http://inference:8090/health` from other services.
+
+The stack expects the Supabase project to be already migrated. It does not create a local PostgreSQL service or alter Supabase schema during startup.
+
+### Create the first tenant
+
+After the API is healthy, create a tenant and initial site using the one-time bootstrap token:
+
+```bash
+curl -X POST http://localhost:8080/api/v1/bootstrap/tenants \
+  -H "Authorization: Bearer $BOOTSTRAP_TOKEN" \
+  -H "Content-Type: application/json" \
   -d '{"name":"Demo Site Group","slug":"demo-site-group","site_name":"Main Site","timezone":"Africa/Nairobi"}'
-\`\`\`
+```
 
-The response returns an admin key and an edge key once. Store them securely. Enter the admin key in the dashboard, then configure cameras and zones. Configure the edge node with the edge key and site ID. The edge service encrypts no RTSP credentials itself; the API encrypts camera URLs at rest before returning them only to an authorized edge key.
+The response contains an administrator API key and an edge API key. They are returned once. Store them securely. Paste only the administrator key into the dashboard. Set the edge key and returned site UUID in `.env` before enabling an edge node.
 
-## Important production gates
+### Start an edge node
 
-- **Biometric model license:** InsightFace's code is MIT, but public pretrained weights such as \`buffalo_l\` are restricted to non-commercial research unless separately licensed. Supply a model pack with explicit commercial rights and its license manifest; do not use public research weights in a paid customer deployment. See the [InsightFace license notice](https://github.com/deepinsight/insightface#license).
-- **Kenya privacy:** biometric data is sensitive personal data. Configure a lawful basis, give an accessible privacy notice, record freely given informed consent where consent is relied on, support withdrawal/deletion, complete the required DPIA before high-risk deployment, and confirm ODPC registration/obligations. The software consent flag is a technical record, not legal advice or proof that the processing is lawful.
-- **Attendance is advisory:** face matching is not the sole basis for disciplinary or payroll action. Low-confidence, absent-liveness, disputed and failed matches go to manager review; provide a non-biometric alternative and correction process.
-- **Calling costs:** the VoIP webhook is the free-first integration boundary (connect a self-hosted WebRTC/PWA or approved Telegram calling bridge). Africa's Talking cellular calls are paid outside sandbox. Set timeouts and per-site budgets.
-- **Security:** terminate TLS at a trusted reverse proxy, rotate tenant keys, restrict database access, keep camera/AI ports private, encrypt backups, configure retention/deletion, and never expose RTSP credentials or inference tokens in the browser.
+The edge service is opt-in because it requires a real site ID, edge API key, accessible RTSP cameras, and persistent storage:
 
-## Build and test
+```bash
+docker compose --profile edge up --build edge
+```
 
-\`\`\`bash
+The edge node exits safely if the site has no enabled cameras. Add camera records and zones in the dashboard first. Use a dedicated read-only camera/NVR account and private LAN/VPN connectivity.
+
+## ONNX model pack contract
+
+The service deliberately does not download models automatically. The required input/output formats, license manifest fields, SHA-256 verification, and model setup steps are documented in [MODEL-PACK.md](MODEL-PACK.md).
+
+- Object model: YOLOv8-style raw ONNX predictions, `xywh + class scores`, output `[1, 4 + classes, candidates]` or `[1, candidates, 4 + classes]`.
+- Face detector: one output tensor of `[N, 5]` rows, each `x1,y1,x2,y2,confidence`, in 640-by-640 letterboxed model coordinates.
+- Face embedding model: one 512-value output for a 112-by-112 RGB crop normalized to [-1, 1].
+- Optional liveness model: one probability in [0, 1] for the same 112-by-112 normalized crop.
+
+A face model must pass the hash-bound commercial license manifest checks and have `FACE_MODEL_LICENSE_ACCEPTED=true`. The object model independently requires `OBJECT_MODEL_LICENSE_ACCEPTED=true`. Liveness is fail-closed by default: with `BIOMETRIC_REQUIRE_LIVENESS=true`, attendance is not marked verified when the liveness model is absent or returns a score below `LIVENESS_THRESHOLD`.
+
+## API routes
+
+All tenant API routes require a tenant-scoped bearer API key. Bootstrap uses a separate one-time bootstrap token.
+
+| Route | Purpose |
+|---|---|
+| `GET /health` | API and database readiness |
+| `POST /api/v1/bootstrap/tenants` | Create tenant/site and issue one-time API keys |
+| `GET /api/v1/sites`, `POST /api/v1/sites`, `PATCH /api/v1/sites/{id}` | Site management |
+| `GET/POST /api/v1/cameras` | Camera management |
+| `GET/POST /api/v1/zones` | Restricted polygons and tripwires |
+| `GET/POST /api/v1/shifts` | Shift configuration |
+| `GET/POST /api/v1/staff` | Employee roster and consent record |
+| `POST /api/v1/staff/{id}/face` | Consent- and license-gated face enrollment |
+| `POST /api/v1/staff/{id}/exit` | Employee exit and database-triggered face-template purge |
+| `GET /api/v1/attendance`, `GET /api/v1/attendance.csv` | Attendance reports and CSV export |
+| `GET /api/v1/incidents`, `PATCH /api/v1/incidents/{id}` | Incident review and status updates |
+| `GET /api/v1/incidents/{id}/evidence` | Authenticated snapshot retrieval |
+| `GET/PUT /api/v1/escalation/settings`, `GET/POST /api/v1/escalation/contacts` | Voice policy and contact configuration |
+| `GET /api/v1/edge/config` | Edge-only camera configuration with decrypted RTSP URLs |
+| `POST /api/v1/edge/events` | Edge incident ingestion and outbox creation |
+| `POST /api/v1/edge/attendance/match` | Edge-to-API attendance matching |
+
+The inference service exposes authenticated internal endpoints `POST /v1/analyze` and `POST /v1/face-embedding`.
+
+## Security and privacy controls
+
+- Tenant-scoped API keys are stored as SHA-256 hashes. Raw keys are only returned at bootstrap.
+- RTSP URLs are encrypted at rest using AES-256-GCM and are never returned by the dashboard camera-list API.
+- Supabase RLS remains enabled for tenant-owned tables. API and worker database credentials must be kept server-side.
+- Staff face enrollment requires an active employee and an active, unwithdrawn biometric consent record. Employee exit triggers deletion of stored face templates and withdrawal of active consent records.
+- Face embeddings are not retained as raw image files by the enrollment endpoint. The camera frames are processed in memory by the inference service.
+- Attendance is advisory. Face similarity or liveness failures must go to human review; do not use this system as the sole basis for payroll or disciplinary decisions.
+- Complete the required privacy impact assessment, lawful-basis review, notices, retention design, and ODPC obligations before any real staff biometric deployment in Kenya. Technical consent flags are not legal advice or proof of lawful processing.
+- Keep camera, database, inference and edge ports private. Terminate TLS at a trusted reverse proxy for any deployment outside localhost.
+
+## Verification
+
+Run the repository checks after installing the appropriate dependencies:
+
+```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+
 python -m pip install -r inference/requirements.txt
-python -m pytest inference
-cd dashboard && npm ci && npm test -- --run && npm run build
-\`\`\`
+python -m pytest inference -q
 
-## Camera setup
+cd dashboard
+npm install
+npm test -- --run
+npm run build
+```
 
-The edge node pulls encrypted camera stream URLs and zone policy from the API. Use a dedicated read-only camera/NVR account, prefer RTSP over a private LAN/VPN, and use the lowest-resolution substream that meets the detection requirement. Sampling defaults to 2 FPS and is configurable per camera (1–5 FPS). FFmpeg must be installed in the edge image.
+GitHub Actions runs Rust format/lint/tests, Python inference tests, and dashboard tests/build on pushes and pull requests to `main` and this feature branch.
 
-## Edge reliability
+## Current limitations and production gates
 
-Each event and JPEG snapshot is first committed to the edge SQLite outbox. Successful API delivery acknowledges the row; failures retain it for retry with bounded exponential backoff. The edge database should live on persistent local storage, not an ephemeral container layer.
-
-## API overview
-
-- \`GET /health\`
-- \`POST /api/v1/bootstrap/tenants\`
-- \`GET /api/v1/edge/config\`
-- \`POST /api/v1/edge/events\`
-- \`POST /api/v1/edge/attendance/match\`
-- \`GET/POST /api/v1/cameras\`
-- \`GET/POST /api/v1/zones\`
-- \`GET/POST /api/v1/staff\`
-- \`POST /api/v1/staff/{id}/face\`
-- \`GET /api/v1/attendance\` and \`GET /api/v1/attendance.csv\`
-- \`GET /api/v1/incidents\`, \`PATCH /api/v1/incidents/{id}\`
-- \`GET/PUT /api/v1/escalation/settings\`, \`GET/POST /api/v1/escalation/contacts\`
-
-All tenant APIs require a tenant-scoped bearer key. Bootstrap is separately protected. Routes are versioned under \`/api/v1\`.
-
-## Licensing
-
-Application code is MIT. Model weights are not bundled. Each detector, face-recognition model, liveness model, and optional telephony/WebRTC adapter must be reviewed and licensed for the intended deployment. NVIDIA LocateAnything-3B is not a default runtime dependency.
-
-
-## Supabase database
-
-This deployment uses the user's Supabase project `eoxwfqzildmtqfnkchwl` (PostgreSQL 17, `eu-central-1`), not a separate local Postgres service. The core schema is applied as migration `smartpremises_cctv_attendance_core`; a second migration hardens function search paths and adds tenant foreign-key indexes. pgvector 0.8.2 is installed in the `extensions` schema and the 512-dimensional face vector index is present.
-
-Set `DATABASE_URL` and `ESCALATOR_DATABASE_URL` in your private `.env` using the password from the Supabase project Connect panel. The checked-in `.env.example` contains only the project host and a password placeholder. Keep all database credentials and the server-only service-role key out of Git and out of browser bundles. All tenant-scoped SQL requests must run inside a transaction that sets `app.tenant_id` before accessing tenant tables; the database enforces tenant isolation with RLS.
+- Real model packs are not stored in this repository. Object detection, face enrollment, and verified biometric attendance remain unavailable until the correct ONNX files and license manifests are supplied.
+- The face detector, embedding model, and liveness adapter follow the explicit tensor contract above; the operator must verify that supplied model preprocessing/output matches this contract before deployment.
+- The escalation worker currently supports a synchronous authenticated voice webhook. Africa's Talking credentials are reserved in the environment template, but automatic call placement and callback-based answered/failed state handling are not yet implemented.
+- No live RTSP cameras have been connected or performance-tested from this workspace.
+- Deployment to a production host and DNS/TLS setup have not been completed by this repository build pass.
