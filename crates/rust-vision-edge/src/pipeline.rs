@@ -6,7 +6,6 @@ use crate::{
 };
 use anyhow::Result;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use chrono::Utc;
 use dashmap::DashMap;
 use serde_json::json;
 use smart_common::{
@@ -93,7 +92,6 @@ pub async fn process_frames(
     mut receiver: mpsc::Receiver<Frame>,
     tenant_id: Uuid,
     site_id: Uuid,
-    api: reqwest::Client,
     inference: Arc<InferenceClient>,
     queue: Arc<OfflineQueue>,
 ) -> Result<()> {
