@@ -51,3 +51,19 @@ impl InferenceClient {
         Ok(result)
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::include_faces_form_value;
+
+    #[test]
+    fn regular_camera_disables_face_inference() {
+        assert_eq!(include_faces_form_value(false), "false");
+    }
+
+    #[test]
+    fn attendance_camera_enables_face_inference() {
+        assert_eq!(include_faces_form_value(true), "true");
+    }
+}
