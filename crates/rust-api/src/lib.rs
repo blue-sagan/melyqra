@@ -924,7 +924,7 @@ async fn attendance_rows(
     set_tenant_context(&mut tx, auth.tenant_id).await?;
     let rows = sqlx::query(
         "SELECT a.id, a.employee_id, a.site_id, a.camera_id, a.attendance_type::text AS attendance_type, \
-                a.observed_at, a.local_work_date, a.similarity, a.liveness_score, a.verification_status, \
+                a.observed_at, a.local_work_date, a.similarity, a.liveness_score, a.verification_status, a.review_note, \
                 e.full_name, e.employee_code, \
                 CASE WHEN a.attendance_type = 'clock_in'::public.attendance_type AND sh.id IS NOT NULL THEN \
                   GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (((a.observed_at AT TIME ZONE s.timezone)::time - sh.start_time) - (sh.grace_minutes * interval '1 minute'))) / 60))::int \
@@ -948,6 +948,7 @@ async fn attendance_rows(
         "similarity": row.try_get::<f32, _>("similarity").map_err(|_| ApiError::internal())?,
         "liveness_score": row.try_get::<Option<f32>, _>("liveness_score").map_err(|_| ApiError::internal())?,
         "verification_status": row.try_get::<String, _>("verification_status").map_err(|_| ApiError::internal())?,
+        "review_note": row.try_get::<Option<String>, _>("review_note").map_err(|_| ApiError::internal())?,
         "full_name": row.try_get::<String, _>("full_name").map_err(|_| ApiError::internal())?,
         "employee_code": row.try_get::<String, _>("employee_code").map_err(|_| ApiError::internal())?,
         "late_minutes": row.try_get::<i32, _>("late_minutes").unwrap_or(0)
