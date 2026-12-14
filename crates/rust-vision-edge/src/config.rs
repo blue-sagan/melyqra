@@ -16,6 +16,7 @@ pub struct EdgeSettings {
     pub reconnect_min_seconds: u64,
     pub reconnect_max_seconds: u64,
     pub flush_interval_seconds: u64,
+    pub config_poll_seconds: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,7 +32,7 @@ pub struct EdgeCamera {
     pub zones: Vec<Zone>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EdgeConfig {
     pub tenant_id: Uuid,
     pub site_id: Uuid,
@@ -66,6 +67,7 @@ impl EdgeSettings {
             reconnect_min_seconds: parse_u64("EDGE_RECONNECT_MIN_SECONDS", 1)?,
             reconnect_max_seconds: parse_u64("EDGE_RECONNECT_MAX_SECONDS", 30)?,
             flush_interval_seconds: parse_u64("EDGE_FLUSH_INTERVAL_SECONDS", 3)?,
+            config_poll_seconds: parse_u64("EDGE_CONFIG_POLL_SECONDS", 30)?,
         })
     }
 }
