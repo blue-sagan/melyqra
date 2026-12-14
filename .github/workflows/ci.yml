@@ -65,7 +65,6 @@ jobs:
   dashboard:
     name: Dashboard checks
     runs-on: ubuntu-latest
-    if: ${{ hashFiles('dashboard/package.json') != '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
