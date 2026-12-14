@@ -24,13 +24,16 @@ pub struct AppState {
     pool: PgPool,
     bootstrap_token: Arc<String>,
     field_cipher: Arc<Aes256Gcm>,
+    inference_client: reqwest::Client,
+    inference_url: String,
+    inference_token: String,
 }
 
 impl AppState {
     pub fn from_env(pool: PgPool) -> anyhow::Result<Self> {
         let bootstrap_token = env::var("BOOTSTRAP_TOKEN")
             .map_err(|_| anyhow::anyhow!("BOOTSTRAP_TOKEN is required"))?;
-        if bootstrap_token.as_bytes().len() < 32 {
+        if bootstrap_token.len() < 32 {
             anyhow::bail!("BOOTSTRAP_TOKEN must contain at least 32 bytes");
         }
         let key_hex = env::var("FIELD_ENCRYPTION_KEY")
@@ -41,10 +44,27 @@ impl AppState {
         }
         let field_cipher = Aes256Gcm::new_from_slice(&key)
             .map_err(|_| anyhow::anyhow!("FIELD_ENCRYPTION_KEY is invalid"))?;
+        let inference_url = env::var("INFERENCE_URL")
+            .unwrap_or_else(|_| "http://inference:8090".to_owned())
+            .trim_end_matches('/')
+            .to_owned();
+        let inference_token = env::var("INFERENCE_API_TOKEN")
+            .map_err(|_| anyhow::anyhow!("INFERENCE_API_TOKEN is required by the API"))?;
+        if inference_token.len() < 32 {
+            anyhow::bail!("INFERENCE_API_TOKEN must contain at least 32 bytes");
+        }
+        let inference_client = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(5))
+            .timeout(std::time::Duration::from_secs(45))
+            .pool_max_idle_per_host(8)
+            .build()?;
         Ok(Self {
             pool,
             bootstrap_token: Arc::new(bootstrap_token),
             field_cipher: Arc::new(field_cipher),
+            inference_client,
+            inference_url,
+            inference_token,
         })
     }
 }
@@ -73,6 +93,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/zones", get(list_zones).post(create_zone))
         .route("/api/v1/staff", get(list_staff).post(create_staff))
         .route("/api/v1/staff/{id}/exit", post(exit_staff))
+        .route("/api/v1/staff/{id}/face", post(enroll_staff_face))
+        .route("/api/v1/edge/attendance/match", post(match_attendance))
         .route("/api/v1/attendance", get(list_attendance))
         .route("/api/v1/attendance.csv", get(attendance_csv))
         .route("/api/v1/incidents", get(list_incidents))
