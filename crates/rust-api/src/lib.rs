@@ -539,7 +539,7 @@ async fn list_cameras(
         }))
     }).collect();
     tx.commit().await.map_err(|_| ApiError::internal())?;
-    Ok(Json(json!({ "cameras": items? })))
+    Ok(Json(json!(items?)))
 }
 
 async fn create_camera(
