@@ -314,11 +314,20 @@ function AttendancePage() {
   async function refresh(){setLoading(true);setError("");try{const query=new URLSearchParams();if(start)query.set("start_date",start);if(end)query.set("end_date",end);setRows(await api(\`/api/v1/attendance?\${query}\`));}catch(e){setError(errorMessage(e));}finally{setLoading(false);}}
   useEffect(()=>{refresh();},[]);
   async function exportCsv(){try{const blob=await downloadAttendanceCsv({start_date:start,end_date:end});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="smartpremises-attendance.csv";a.click();URL.revokeObjectURL(url);}catch(e){setError(errorMessage(e));}}
+  async function reviewAttendance(row, decision){
+    const fallback=decision==="manual_override"?"Identity verified through the approved non-biometric review process.":"";
+    const note=window.prompt("Record the manager review reason:",fallback);
+    if(!note||!note.trim())return;
+    try{
+      await api(\`/api/v1/attendance/\${row.id}\`,{method:"PATCH",body:JSON.stringify({verification_status:decision,review_note:note.trim()})});
+      await refresh();
+    }catch(e){setError(errorMessage(e));}
+  }
   return <>
     <PageHeading eyebrow="WORKFORCE TIMEKEEPING" title="Attendance & payroll export" description="Review shift clock-in/out events, manager verification and late-arrival minutes." action={<button className="btn primary" onClick={exportCsv}><ArrowDownToLine size={15}/> Export CSV</button>}/>
     <ErrorBox error={error}/>
     <section className="panel"><div className="filter-bar"><label>From<input type="date" value={start} onChange={e=>setStart(e.target.value)}/></label><label>To<input type="date" value={end} onChange={e=>setEnd(e.target.value)}/></label><button className="btn secondary" onClick={refresh}><RefreshCw size={15}/> Apply filters</button></div>
-    {loading?<Loading/>:rows.length?<div className="table-wrap"><table><thead><tr><th>Employee</th><th>Work date</th><th>Event</th><th>Similarity</th><th>Liveness</th><th>Verification</th><th>Late</th></tr></thead><tbody>{rows.map(row=><tr key={row.id}><td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td><td>{row.local_work_date}</td><td><span className={\`attendance-pill \${row.attendance_type}\`}>{row.attendance_type.replace("_"," ")}</span><small>{new Date(row.observed_at).toLocaleTimeString()}</small></td><td>{Number(row.similarity).toFixed(3)}</td><td>{row.liveness_score==null?"Not scored":Number(row.liveness_score).toFixed(3)}</td><td><Status value={row.verification_status}/>{row.review_note&&<small>{row.review_note}</small>}</td><td>{row.late_minutes} min</td></tr>)}</tbody></table></div>:<Empty icon={Clock3} title="No attendance records for this period" text="Verified and manager-review attendance events will appear here."/>}
+    {loading?<Loading/>:rows.length?<div className="table-wrap"><table><thead><tr><th>Employee</th><th>Work date</th><th>Event</th><th>Similarity</th><th>Liveness</th><th>Verification</th><th>Late</th></tr></thead><tbody>{rows.map(row=><tr key={row.id}><td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td><td>{row.local_work_date}</td><td><span className={\`attendance-pill \${row.attendance_type}\`}>{row.attendance_type.replace("_"," ")}</span><small>{new Date(row.observed_at).toLocaleTimeString()}</small></td><td>{Number(row.similarity).toFixed(3)}</td><td>{row.liveness_score==null?"Not scored":Number(row.liveness_score).toFixed(3)}</td><td><Status value={row.verification_status}/>{row.review_note&&<small>{row.review_note}</small>}{row.verification_status==="needs_review"&&<div className="attendance-review-actions"><button className="text-button" onClick={()=>reviewAttendance(row,"manual_override")}>Manual approve</button><button className="text-button danger-text" onClick={()=>reviewAttendance(row,"rejected")}>Reject</button></div>}</td><td>{row.late_minutes} min</td></tr>)}</tbody></table></div>:<Empty icon={Clock3} title="No attendance records for this period" text="Verified and manager-review attendance events will appear here."/>}
     </section>
   </>;
 }
