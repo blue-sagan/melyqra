@@ -141,6 +141,19 @@ impl OfflineQueue {
             let needs_snapshot_migration = snapshot
                 .as_ref()
                 .is_some_and(|bytes| !bytes.starts_with(b"SPQ1"));
+
+            // Validate every already-encrypted record before allowing the edge process
+            // to append anything. A wrong/missing key must fail startup, not silently
+            // strand old events while accepting new records under another key.
+            if !needs_payload_migration {
+                let plaintext = self.decrypt_payload(&payload)?;
+                let _: Value = serde_json::from_str(&plaintext)
+                    .context("encrypted offline queue payload is invalid JSON")?;
+            }
+            if let Some(bytes) = snapshot.as_ref().filter(|bytes| bytes.starts_with(b"SPQ1")) {
+                self.decrypt_bytes(&bytes[4..])?;
+            }
+
             if !needs_payload_migration && !needs_snapshot_migration {
                 continue;
             }
@@ -382,10 +395,13 @@ mod tests {
             )
             .unwrap();
         drop(queue);
-        let reopened = OfflineQueue::open(path.to_str().unwrap(), &[8_u8; 32]).unwrap();
-        assert!(reopened.due_batch(1).is_err());
-        assert_eq!(reopened.pending_count().unwrap(), 1);
-        drop(reopened);
+        assert!(OfflineQueue::open(path.to_str().unwrap(), &[8_u8; 32]).is_err());
+        let raw = Connection::open(&path).unwrap();
+        let pending: i64 = raw
+            .query_row("SELECT COUNT(*) FROM pending_events", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(pending, 1);
+        drop(raw);
         let _ = std::fs::remove_file(&path);
     }
 }
