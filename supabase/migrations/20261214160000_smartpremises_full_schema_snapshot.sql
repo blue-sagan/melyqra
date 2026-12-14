@@ -269,6 +269,37 @@ CREATE TABLE IF NOT EXISTS incidents (
 CREATE INDEX IF NOT EXISTS incidents_tenant_created_idx ON incidents(tenant_id, site_id, detected_at DESC);
 CREATE INDEX IF NOT EXISTS incidents_open_idx ON incidents(tenant_id, site_id, severity) WHERE status = 'open';
 
+CREATE TABLE IF NOT EXISTS incident_evidence (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  incident_id uuid NOT NULL,
+  snapshot_bytes bytea,
+  clip_bytes bytea,
+  mime_type text NOT NULL DEFAULT 'image/jpeg',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  FOREIGN KEY (tenant_id, incident_id) REFERENCES incidents(tenant_id, id) ON DELETE CASCADE,
+  UNIQUE (tenant_id, incident_id)
+);
+CREATE INDEX IF NOT EXISTS incident_evidence_tenant_incident_idx
+  ON incident_evidence(tenant_id, incident_id);
+
+CREATE TABLE IF NOT EXISTS camera_voice_cooldowns (
+  tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  camera_id uuid NOT NULL,
+  last_triggered_at timestamptz NOT NULL DEFAULT now(),
+  cooldown_seconds integer NOT NULL DEFAULT 300
+    CHECK (cooldown_seconds BETWEEN 30 AND 86400),
+  last_incident_id uuid,
+  PRIMARY KEY (tenant_id, camera_id),
+  FOREIGN KEY (tenant_id, camera_id) REFERENCES cameras(tenant_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (tenant_id, last_incident_id)
+    REFERENCES incidents(tenant_id, id) ON DELETE RESTRICT
+);
+CREATE INDEX IF NOT EXISTS camera_voice_cooldowns_last_triggered_idx
+  ON camera_voice_cooldowns(last_triggered_at);
+CREATE INDEX IF NOT EXISTS camera_voice_cooldowns_tenant_incident_idx
+  ON camera_voice_cooldowns(tenant_id, last_incident_id);
+
 CREATE TABLE IF NOT EXISTS escalation_contacts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
@@ -359,6 +390,8 @@ CREATE TABLE IF NOT EXISTS schema_metadata (
   applied_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO schema_metadata(version) VALUES (1) ON CONFLICT DO NOTHING;
+ALTER TABLE tenants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE schema_metadata ENABLE ROW LEVEL SECURITY;
 
 -- Tenant isolation. API transactions set app.tenant_id before accessing tenant-owned tables.
 CREATE OR REPLACE FUNCTION app_current_tenant_id()
@@ -372,7 +405,8 @@ BEGIN
   FOREACH t IN ARRAY ARRAY[
     'api_keys','sites','shifts','cameras','zones','alert_policies','employees',
     'biometric_consents','employee_face_embeddings','attendance_logs',
-    'incidents','escalation_contacts','escalation_attempts','event_outbox',
+    'incidents','incident_evidence','camera_voice_cooldowns',
+    'escalation_contacts','escalation_attempts','event_outbox',
     'edge_nodes','push_subscriptions','audit_log'
   ] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
