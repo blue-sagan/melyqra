@@ -1561,8 +1561,15 @@ async fn match_attendance(
             )
         };
 
+    let attendance_lock_key = format!("{}:{}:{}", auth.tenant_id, employee_id, local_date);
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(attendance_lock_key)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal())?;
+
     let logs = sqlx::query(
-        "SELECT attendance_type::text AS attendance_type, observed_at \
+        "SELECT attendance_type::text AS attendance_type, observed_at, verification_status \
          FROM public.attendance_logs WHERE tenant_id = $1 AND employee_id = $2 AND local_work_date = $3 \
          ORDER BY observed_at ASC"
     )
@@ -1572,11 +1579,37 @@ async fn match_attendance(
     .fetch_all(&mut *tx)
     .await
     .map_err(|_| ApiError::internal())?;
+    let pending_review = logs.iter().find(|row| {
+        row.try_get::<String, _>("verification_status").ok().as_deref() == Some("needs_review")
+    });
+    if let Some(pending) = pending_review {
+        let pending_type = pending.try_get::<String, _>("attendance_type")
+            .unwrap_or_else(|_| "attendance".to_owned());
+        tx.commit().await.map_err(|_| ApiError::internal())?;
+        return Ok(Json(smart_common::AttendanceMatchResponse {
+            status: "needs_review".to_owned(),
+            employee_id: Some(employee_id),
+            employee_name: Some(employee_name),
+            similarity: Some(similarity),
+            attendance_type: Some(pending_type),
+            review_reason: Some("an earlier attendance event is awaiting manager review".to_owned()),
+        }));
+    }
+
     let first_clock_in = logs.iter().find_map(|row| {
         let event_type = row.try_get::<String, _>("attendance_type").ok()?;
-        if event_type == "clock_in" { row.try_get::<chrono::DateTime<chrono::Utc>, _>("observed_at").ok() } else { None }
+        let status = row.try_get::<String, _>("verification_status").ok()?;
+        if event_type == "clock_in" && matches!(status.as_str(), "verified" | "manual_override") {
+            row.try_get::<chrono::DateTime<chrono::Utc>, _>("observed_at").ok()
+        } else {
+            None
+        }
     });
-    let has_clock_out = logs.iter().any(|row| row.try_get::<String, _>("attendance_type").ok().as_deref() == Some("clock_out"));
+    let has_clock_out = logs.iter().any(|row| {
+        row.try_get::<String, _>("attendance_type").ok().as_deref() == Some("clock_out")
+            && row.try_get::<String, _>("verification_status").ok()
+                .is_some_and(|status| matches!(status.as_str(), "verified" | "manual_override"))
+    });
 
     if has_clock_out {
         tx.commit().await.map_err(|_| ApiError::internal())?;
