@@ -2,6 +2,10 @@ use anyhow::{Context, Result};
 use reqwest::multipart;
 use smart_common::InferenceResult;
 
+fn include_faces_form_value(include_faces: bool) -> &'static str {
+    if include_faces { "true" } else { "false" }
+}
+
 #[derive(Clone)]
 pub struct InferenceClient {
     client: reqwest::Client,
@@ -19,13 +23,13 @@ impl InferenceClient {
         Ok(Self { client, base_url: base_url.trim_end_matches('/').to_string(), token })
     }
 
-    pub async fn analyze(&self, jpeg: &[u8]) -> Result<InferenceResult> {
+    pub async fn analyze(&self, jpeg: &[u8], include_faces: bool) -> Result<InferenceResult> {
         let file = multipart::Part::bytes(jpeg.to_vec())
             .file_name("frame.jpg")
             .mime_str("image/jpeg")?;
         let form = multipart::Form::new()
             .part("frame", file)
-            .text("include_faces", "true");
+            .text("include_faces", include_faces_form_value(include_faces));
 
         let result = self.client
             .post(format!("{}/v1/analyze", self.base_url))
