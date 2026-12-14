@@ -68,7 +68,7 @@ function Shell({ page, setPage, onLogout, children }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   return (
     <div className="app-shell">
-      <aside className={\`sidebar \${mobileOpen ? "open" : ""}\`}>
+      <aside className={`sidebar ${mobileOpen ? "open" : ""}`}>
         <div className="brand">
           <div className="brand-mark"><ShieldCheck size={22} /></div>
           <div><strong>SmartPremises</strong><span>AI CONTROL ROOM</span></div>
@@ -78,7 +78,7 @@ function Shell({ page, setPage, onLogout, children }) {
         <nav>
           {navigation.map((item) => {
             const Icon = item.icon;
-            return <button key={item.id} className={\`nav-item \${page === item.id ? "active" : ""}\`} onClick={() => {setPage(item.id); setMobileOpen(false);}}>
+            return <button key={item.id} className={`nav-item ${page === item.id ? "active" : ""}`} onClick={() => {setPage(item.id); setMobileOpen(false);}}>
               <Icon size={17}/><span>{item.label}</span>{page === item.id && <span className="nav-indicator"/>}
             </button>;
           })}
@@ -115,7 +115,7 @@ function ErrorBox({ error }) {
 }
 
 function Metric({ label, value, hint, icon: Icon, tone = "blue" }) {
-  return <div className="metric-card"><div className={\`metric-icon \${tone}\`}><Icon size={19}/></div><div className="metric-label">{label}</div><div className="metric-value">{value}</div><div className="metric-hint">{hint}</div></div>;
+  return <div className="metric-card"><div className={`metric-icon ${tone}`}><Icon size={19}/></div><div className="metric-label">{label}</div><div className="metric-value">{value}</div><div className="metric-hint">{hint}</div></div>;
 }
 
 function Overview({ goTo }) {
@@ -143,7 +143,7 @@ function Overview({ goTo }) {
     {loading ? <Loading/> : <>
       <div className="metric-grid">
         <Metric label="Monitored sites" value={data.sites.length} hint="Active tenant locations" icon={MapPin}/>
-        <Metric label="Configured cameras" value={data.cameras.length} hint={\`\${data.cameras.filter(c=>c.enabled).length} enabled\`} icon={Video} tone="cyan"/>
+        <Metric label="Configured cameras" value={data.cameras.length} hint={`${data.cameras.filter(c=>c.enabled).length} enabled`} icon={Video} tone="cyan"/>
         <Metric label="Open incidents" value={openIncidents.length} hint="Awaiting review" icon={AlertTriangle} tone={openIncidents.length ? "red" : "green"}/>
         <Metric label="Staff enrolled" value={data.staff.length} hint="Employee records" icon={Users} tone="purple"/>
       </div>
@@ -172,11 +172,11 @@ function Overview({ goTo }) {
 }
 
 function Severity({value}) {
-  return <span className={\`severity \${(value||"low").toLowerCase()}\`}>{value}</span>;
+  return <span className={`severity ${(value||"low").toLowerCase()}`}>{value}</span>;
 }
 function Status({value}) {
   const v = (value||"").toLowerCase();
-  return <span className={\`status-tag \${v}\`}>{value?.replaceAll("_"," ")}</span>;
+  return <span className={`status-tag ${v}`}>{value?.replaceAll("_"," ")}</span>;
 }
 function Empty({icon:Icon,title,text,action}) {
   return <div className="empty"><div className="empty-icon"><Icon size={22}/></div><strong>{title}</strong><p>{text}</p>{action}</div>;
@@ -204,7 +204,7 @@ function CameraPage() {
     <ErrorBox error={error}/>
     {loading?<Loading/>:<div className="camera-layout">
       <section className="panel camera-list"><div className="panel-head"><div><h2>Camera inventory</h2><p>{cameras.length} configured streams</p></div><button className="icon-button" onClick={refresh} aria-label="Refresh"><RefreshCw size={16}/></button></div>
-        {cameras.map(camera=><button key={camera.id} className={\`camera-row \${selected===camera.id?"selected":""}\`} onClick={()=>setSelected(camera.id)}>
+        {cameras.map(camera=><button key={camera.id} className={`camera-row ${selected===camera.id?"selected":""}`} onClick={()=>setSelected(camera.id)}>
           <span className="camera-thumb"><Video size={18}/></span><span className="camera-row-info"><b>{camera.name}</b><small>{camera.location_label||"No location"} · {camera.sample_fps} FPS</small></span><Status value={camera.enabled?"enabled":"disabled"}/><ChevronRight size={15}/>
         </button>)}
         {!cameras.length&&<Empty icon={Camera} title="No cameras yet" text="Add an RTSP URL for your existing IP camera or NVR."/>}
@@ -256,7 +256,7 @@ function ZoneDrawer({camera,onClose,onSaved}) {
       {form.kind==="attendance_entry"||form.kind==="attendance_exit"?<div className="notice compact"><Clock3 size={17}/><span>Attendance zones define a doorway marker. Face matching and shift rules are configured in Staff & Attendance.</span></div>:<><div className="field-title">Draw {isTripwire?"a 2-point tripwire":"a polygon"} <span>{points.length} point{points.length===1?"":"s"}</span></div>
         <div className="zone-canvas"><svg viewBox="0 0 100 100" preserveAspectRatio="none" onClick={addPoint} role="button" aria-label="Click to place zone points">
           <defs><pattern id="zonegrid" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M 10 0 L 0 0 0 10" fill="none" stroke="rgba(160,190,220,.16)" strokeWidth=".35"/></pattern></defs><rect width="100" height="100" fill="url(#zonegrid)"/>
-          {points.length>1&&<polyline points={points.map(p=>\`\${p.x*100},\${p.y*100}\`).join(" ")} fill={isTripwire?"none":"rgba(55,190,164,.16)"} stroke="#51d6b4" strokeWidth="1.2" strokeDasharray={isTripwire?"3 2":"none"}/>}
+          {points.length>1&&<polyline points={points.map(p=>`${p.x*100},${p.y*100}`).join(" ")} fill={isTripwire?"none":"rgba(55,190,164,.16)"} stroke="#51d6b4" strokeWidth="1.2" strokeDasharray={isTripwire?"3 2":"none"}/>}
           {points.map((p,i)=><g key={i}><circle cx={p.x*100} cy={p.y*100} r="1.8" fill="#51d6b4"/><text x={p.x*100+2.5} y={p.y*100-2.5} fill="#e7fff8" fontSize="4">{i+1}</text></g>)}
         </svg><div className="canvas-hint">Click to place normalized points · {isTripwire?"2 points required":"3 or more points required"}</div></div>
         <div className="inline-actions"><button type="button" className="text-button" onClick={()=>setPoints([])}>Clear points</button><span>{ready?"Geometry ready":"Add more points to continue"}</span></div></>}
@@ -274,9 +274,9 @@ function StaffPage() {
   const [selected,setSelected]=useState("");const [image,setImage]=useState(null);const [busy,setBusy]=useState(false);const [error,setError]=useState("");const [message,setMessage]=useState("");
   async function refresh(){const [people,locations]=await Promise.all([api("/api/v1/staff"),api("/api/v1/sites")]);setStaff(people);setSites(locations);if(!form.site_id&&locations[0])setForm(v=>({...v,site_id:locations[0].id}));}
   useEffect(()=>{refresh().catch(e=>setError(errorMessage(e)));},[]);
-  useEffect(()=>{if(form.site_id)api(\`/api/v1/shifts?site_id=\${form.site_id}\`).then(setShifts).catch(()=>setShifts([]));},[form.site_id]);
+  useEffect(()=>{if(form.site_id)api(`/api/v1/shifts?site_id=${form.site_id}`).then(setShifts).catch(()=>setShifts([]));},[form.site_id]);
   async function addStaff(e){e.preventDefault();setBusy(true);setError("");setMessage("");try{const person=await api("/api/v1/staff",{method:"POST",body:JSON.stringify({...form,shift_id:form.shift_id||null})});setSelected(person.id);setMessage("Employee created. Face enrollment is available only when biometric consent is recorded.");await refresh();}catch(err){setError(errorMessage(err));}finally{setBusy(false);}}
-  async function enroll(e){e.preventDefault();if(!image||!selected)return;setBusy(true);setError("");setMessage("");try{const imageBase64=await fileToBase64(image);await api(\`/api/v1/staff/\${selected}/face\`,{method:"POST",body:JSON.stringify({image_base64:imageBase64,model_id:"licensed-custom-512d"})});setMessage("Face template enrolled. The vector is stored in pgvector; the image is not retained by this enrollment endpoint.");setImage(null);}catch(err){setError(errorMessage(err));}finally{setBusy(false);}}
+  async function enroll(e){e.preventDefault();if(!image||!selected)return;setBusy(true);setError("");setMessage("");try{const imageBase64=await fileToBase64(image);await api(`/api/v1/staff/${selected}/face`,{method:"POST",body:JSON.stringify({image_base64:imageBase64,model_id:"licensed-custom-512d"})});setMessage("Face template enrolled. The vector is stored in pgvector; the image is not retained by this enrollment endpoint.");setImage(null);}catch(err){setError(errorMessage(err));}finally{setBusy(false);}}
   return <>
     <PageHeading eyebrow="PEOPLE OPERATIONS" title="Staff & biometric enrollment" description="Manage employee records, consent status and secure 512-dimensional face templates."/>
     <ErrorBox error={error}/>{message&&<div className="alert success"><Check size={16}/>{message}</div>}
@@ -302,7 +302,7 @@ function StaffPage() {
       </section>
     </div>
     <section className="panel"><div className="panel-head"><div><h2>Employee directory</h2><p>{staff.length} employee records</p></div></div>
-      {staff.length?<div className="table-wrap"><table><thead><tr><th>Employee</th><th>Code</th><th>Department</th><th>Consent</th><th>Face template</th><th>Status</th><th>Actions</th></tr></thead><tbody>{staff.map(p=><tr key={p.id}><td><strong>{p.full_name}</strong><small>{p.email||p.phone||"No contact details"}</small></td><td>{p.employee_code}</td><td>{p.department||"—"}</td><td><Status value={p.consent_granted?"recorded":"not recorded"}/></td><td><Status value={p.has_face_template?"enrolled":"not enrolled"}/></td><td><Status value={p.active?"active":"exited"}/></td><td><button className="text-button" onClick={async()=>{if(!window.confirm(\`Mark \${p.full_name} as exited and purge face templates?\`))return;try{await api(\`/api/v1/staff/\${p.id}/exit\`,{method:"POST"});await refresh();}catch(e){setError(errorMessage(e));}}}>Exit staff</button></td></tr>)}</tbody></table></div>:<Empty icon={Users} title="No employees" text="Add staff members to begin managing attendance."/>}
+      {staff.length?<div className="table-wrap"><table><thead><tr><th>Employee</th><th>Code</th><th>Department</th><th>Consent</th><th>Face template</th><th>Status</th><th>Actions</th></tr></thead><tbody>{staff.map(p=><tr key={p.id}><td><strong>{p.full_name}</strong><small>{p.email||p.phone||"No contact details"}</small></td><td>{p.employee_code}</td><td>{p.department||"—"}</td><td><Status value={p.consent_granted?"recorded":"not recorded"}/></td><td><Status value={p.has_face_template?"enrolled":"not enrolled"}/></td><td><Status value={p.active?"active":"exited"}/></td><td><button className="text-button" onClick={async()=>{if(!window.confirm(`Mark ${p.full_name} as exited and purge face templates?`))return;try{await api(`/api/v1/staff/${p.id}/exit`,{method:"POST"});await refresh();}catch(e){setError(errorMessage(e));}}}>Exit staff</button></td></tr>)}</tbody></table></div>:<Empty icon={Users} title="No employees" text="Add staff members to begin managing attendance."/>}
     </section>
   </>;
 }
@@ -311,7 +311,7 @@ function fileToBase64(file){return new Promise((resolve,reject)=>{const reader=n
 
 function AttendancePage() {
   const [rows,setRows]=useState([]);const [loading,setLoading]=useState(true);const [error,setError]=useState("");const [start,setStart]=useState(new Date().toISOString().slice(0,10));const [end,setEnd]=useState(new Date().toISOString().slice(0,10));
-  async function refresh(){setLoading(true);setError("");try{const query=new URLSearchParams();if(start)query.set("start_date",start);if(end)query.set("end_date",end);setRows(await api(\`/api/v1/attendance?\${query}\`));}catch(e){setError(errorMessage(e));}finally{setLoading(false);}}
+  async function refresh(){setLoading(true);setError("");try{const query=new URLSearchParams();if(start)query.set("start_date",start);if(end)query.set("end_date",end);setRows(await api(`/api/v1/attendance?${query}`));}catch(e){setError(errorMessage(e));}finally{setLoading(false);}}
   useEffect(()=>{refresh();},[]);
   async function exportCsv(){try{const blob=await downloadAttendanceCsv({start_date:start,end_date:end});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="smartpremises-attendance.csv";a.click();URL.revokeObjectURL(url);}catch(e){setError(errorMessage(e));}}
   async function reviewAttendance(row, decision){
@@ -319,7 +319,7 @@ function AttendancePage() {
     const note=window.prompt("Record the manager review reason:",fallback);
     if(!note||!note.trim())return;
     try{
-      await api(\`/api/v1/attendance/\${row.id}\`,{method:"PATCH",body:JSON.stringify({verification_status:decision,review_note:note.trim()})});
+      await api(`/api/v1/attendance/${row.id}`,{method:"PATCH",body:JSON.stringify({verification_status:decision,review_note:note.trim()})});
       await refresh();
     }catch(e){setError(errorMessage(e));}
   }
@@ -327,19 +327,19 @@ function AttendancePage() {
     <PageHeading eyebrow="WORKFORCE TIMEKEEPING" title="Attendance & payroll export" description="Review shift clock-in/out events, manager verification and late-arrival minutes." action={<button className="btn primary" onClick={exportCsv}><ArrowDownToLine size={15}/> Export CSV</button>}/>
     <ErrorBox error={error}/>
     <section className="panel"><div className="filter-bar"><label>From<input type="date" value={start} onChange={e=>setStart(e.target.value)}/></label><label>To<input type="date" value={end} onChange={e=>setEnd(e.target.value)}/></label><button className="btn secondary" onClick={refresh}><RefreshCw size={15}/> Apply filters</button></div>
-    {loading?<Loading/>:rows.length?<div className="table-wrap"><table><thead><tr><th>Employee</th><th>Work date</th><th>Event</th><th>Similarity</th><th>Liveness</th><th>Verification</th><th>Late</th></tr></thead><tbody>{rows.map(row=><tr key={row.id}><td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td><td>{row.local_work_date}</td><td><span className={\`attendance-pill \${row.attendance_type}\`}>{row.attendance_type.replace("_"," ")}</span><small>{new Date(row.observed_at).toLocaleTimeString()}</small></td><td>{Number(row.similarity).toFixed(3)}</td><td>{row.liveness_score==null?"Not scored":Number(row.liveness_score).toFixed(3)}</td><td><Status value={row.verification_status}/>{row.review_note&&<small>{row.review_note}</small>}{row.verification_status==="needs_review"&&<div className="attendance-review-actions"><button className="text-button" onClick={()=>reviewAttendance(row,"manual_override")}>Manual approve</button><button className="text-button danger-text" onClick={()=>reviewAttendance(row,"rejected")}>Reject</button></div>}</td><td>{row.late_minutes} min</td></tr>)}</tbody></table></div>:<Empty icon={Clock3} title="No attendance records for this period" text="Verified and manager-review attendance events will appear here."/>}
+    {loading?<Loading/>:rows.length?<div className="table-wrap"><table><thead><tr><th>Employee</th><th>Work date</th><th>Event</th><th>Similarity</th><th>Liveness</th><th>Verification</th><th>Late</th></tr></thead><tbody>{rows.map(row=><tr key={row.id}><td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td><td>{row.local_work_date}</td><td><span className={`attendance-pill ${row.attendance_type}`}>{row.attendance_type.replace("_"," ")}</span><small>{new Date(row.observed_at).toLocaleTimeString()}</small></td><td>{Number(row.similarity).toFixed(3)}</td><td>{row.liveness_score==null?"Not scored":Number(row.liveness_score).toFixed(3)}</td><td><Status value={row.verification_status}/>{row.review_note&&<small>{row.review_note}</small>}{row.verification_status==="needs_review"&&<div className="attendance-review-actions"><button className="text-button" onClick={()=>reviewAttendance(row,"manual_override")}>Manual approve</button><button className="text-button danger-text" onClick={()=>reviewAttendance(row,"rejected")}>Reject</button></div>}</td><td>{row.late_minutes} min</td></tr>)}</tbody></table></div>:<Empty icon={Clock3} title="No attendance records for this period" text="Verified and manager-review attendance events will appear here."/>}
     </section>
   </>;
 }
 
 function IncidentsPage() {
   const [incidents,setIncidents]=useState([]);const [status,setStatus]=useState("open");const [loading,setLoading]=useState(true);const [error,setError]=useState("");const [evidenceUrl,setEvidenceUrl]=useState("");const [evidenceType,setEvidenceType]=useState("snapshot");
-  async function refresh(){setLoading(true);setError("");try{setIncidents(await api(\`/api/v1/incidents?status=\${status}&limit=200\`));}catch(e){setError(errorMessage(e));}finally{setLoading(false);}}
+  async function refresh(){setLoading(true);setError("");try{setIncidents(await api(`/api/v1/incidents?status=${status}&limit=200`));}catch(e){setError(errorMessage(e));}finally{setLoading(false);}}
   useEffect(()=>{refresh();},[status]);
-  async function update(id,newStatus){const note=window.prompt("Review note (optional):","");try{await api(\`/api/v1/incidents/\${id}\`,{method:"PATCH",body:JSON.stringify({status:newStatus,review_note:note||null})});refresh();}catch(e){setError(errorMessage(e));}}
+  async function update(id,newStatus){const note=window.prompt("Review note (optional):","");try{await api(`/api/v1/incidents/${id}`,{method:"PATCH",body:JSON.stringify({status:newStatus,review_note:note||null})});refresh();}catch(e){setError(errorMessage(e));}}
   async function viewEvidence(id){
     try{
-      const blob=await apiBlob(\`/api/v1/incidents/\${id}/evidence\`);
+      const blob=await apiBlob(`/api/v1/incidents/${id}/evidence`);
       setEvidenceType("snapshot");
       setEvidenceUrl(URL.createObjectURL(blob));
     }catch(e){setError(errorMessage(e));}
@@ -361,9 +361,9 @@ function SitesPage() {
   const [sites,setSites]=useState([]);const [shifts,setShifts]=useState([]);const [selected,setSelected]=useState("");const [error,setError]=useState("");const [busy,setBusy]=useState(false);
   const [siteForm,setSiteForm]=useState({name:"",timezone:"Africa/Nairobi"});
   const [shiftForm,setShiftForm]=useState({name:"Day shift",start_time:"08:00:00",end_time:"17:00:00",clock_in_start:"06:00:00",clock_in_end:"11:00:00",clock_out_start:"15:00:00",grace_minutes:10,minimum_gap_minutes:240});
-  async function refresh(){const locations=await api("/api/v1/sites");setSites(locations);if(!selected&&locations[0])setSelected(locations[0].id);if(selected){setShifts(await api(\`/api/v1/shifts?site_id=\${selected}\`));} }
+  async function refresh(){const locations=await api("/api/v1/sites");setSites(locations);if(!selected&&locations[0])setSelected(locations[0].id);if(selected){setShifts(await api(`/api/v1/shifts?site_id=${selected}`));} }
   useEffect(()=>{refresh().catch(e=>setError(errorMessage(e)));},[]);
-  useEffect(()=>{if(selected)api(\`/api/v1/shifts?site_id=\${selected}\`).then(setShifts).catch(e=>setError(errorMessage(e)));},[selected]);
+  useEffect(()=>{if(selected)api(`/api/v1/shifts?site_id=${selected}`).then(setShifts).catch(e=>setError(errorMessage(e)));},[selected]);
   async function addSite(e){e.preventDefault();setBusy(true);try{const site=await api("/api/v1/sites",{method:"POST",body:JSON.stringify(siteForm)});setSiteForm({name:"",timezone:"Africa/Nairobi"});await refresh();setSelected(site.id);}catch(e){setError(errorMessage(e));}finally{setBusy(false);}}
   async function addShift(e){e.preventDefault();if(!selected)return;setBusy(true);try{await api("/api/v1/shifts",{method:"POST",body:JSON.stringify({...shiftForm,site_id:selected,grace_minutes:Number(shiftForm.grace_minutes),minimum_gap_minutes:Number(shiftForm.minimum_gap_minutes)})});await refresh();}catch(e){setError(errorMessage(e));}finally{setBusy(false);}}
 
@@ -383,7 +383,7 @@ function SitesPage() {
       <section className="panel"><div className="panel-head"><div><h2>Premises</h2><p>Tenant locations and timezone settings</p></div></div>
         
         {currentSite&&<div className="site-armed-control"><div><b>{currentSite.is_closed?"Premises marked closed":"Premises open"}</b><small>{currentSite.is_closed?"Closed state arms all armed-only zones.":"Quiet hours arm zones automatically; mark closed to arm immediately."}</small></div><button className="btn primary" onClick={toggleClosed} disabled={busy}>{currentSite.is_closed?"Reopen site":"Mark site closed"}</button></div>}
-<div className="site-select-list">{sites.map(s=><button className={\`site-select \${selected===s.id?"selected":""}\`} key={s.id} onClick={()=>setSelected(s.id)}><MapPin size={17}/><span><b>{s.name}</b><small>{s.timezone}</small></span><Status value={s.is_closed?"closed":"open"}/></button>)}</div>
+<div className="site-select-list">{sites.map(s=><button className={`site-select ${selected===s.id?"selected":""}`} key={s.id} onClick={()=>setSelected(s.id)}><MapPin size={17}/><span><b>{s.name}</b><small>{s.timezone}</small></span><Status value={s.is_closed?"closed":"open"}/></button>)}</div>
         <form className="stack-form divider-top" onSubmit={addSite}><h3>Add a site</h3><label>Site name<input value={siteForm.name} onChange={e=>setSiteForm({...siteForm,name:e.target.value})} required/></label><label>Timezone<input value={siteForm.timezone} onChange={e=>setSiteForm({...siteForm,timezone:e.target.value})} required/></label><button className="btn secondary" disabled={busy}><Plus size={14}/> Add location</button></form>
       </section>
       <section className="panel"><div className="panel-head"><div><h2>Shift schedules</h2><p>Clock-in/out windows and debounce rules</p></div></div>
@@ -403,7 +403,7 @@ function SitesPage() {
 function EscalationPage() {
   const [sites,setSites]=useState([]);const [selected,setSelected]=useState("");const [settings,setSettings]=useState(null);const [contacts,setContacts]=useState([]);const [busy,setBusy]=useState(false);const [error,setError]=useState("");const [message,setMessage]=useState("");
   const [contact,setContact]=useState({display_name:"",role_name:"Supervisor",phone_e164:"",email:"",voip_target:"",sequence_order:1});
-  async function refresh(){const locations=await api("/api/v1/sites");setSites(locations);const site=selected||locations[0]?.id;if(site){setSelected(site);const [rule,people]=await Promise.all([api(\`/api/v1/escalation/settings?site_id=\${site}\`),api(\`/api/v1/escalation/contacts?site_id=\${site}\`)]);setSettings({...rule,quiet_start:rule.quiet_start.slice(0,5),quiet_end:rule.quiet_end.slice(0,5)});setContacts(people);}}
+  async function refresh(){const locations=await api("/api/v1/sites");setSites(locations);const site=selected||locations[0]?.id;if(site){setSelected(site);const [rule,people]=await Promise.all([api(`/api/v1/escalation/settings?site_id=${site}`),api(`/api/v1/escalation/contacts?site_id=${site}`)]);setSettings({...rule,quiet_start:rule.quiet_start.slice(0,5),quiet_end:rule.quiet_end.slice(0,5)});setContacts(people);}}
   useEffect(()=>{refresh().catch(e=>setError(errorMessage(e)));},[]);
   useEffect(()=>{if(selected)refresh().catch(e=>setError(errorMessage(e)));},[selected]);
   async function saveSettings(e){e.preventDefault();setBusy(true);setError("");setMessage("");try{await api("/api/v1/escalation/settings",{method:"PUT",body:JSON.stringify({...settings,site_id:selected,quiet_start:settings.quiet_start+":00",quiet_end:settings.quiet_end+":00",voice_timeout_seconds:Number(settings.voice_timeout_seconds),camera_cooldown_seconds:Number(settings.camera_cooldown_seconds)})});setMessage("Escalation policy saved.");}catch(e){setError(errorMessage(e));}finally{setBusy(false);}}
