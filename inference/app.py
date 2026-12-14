@@ -72,6 +72,23 @@ def get_engine() -> InferenceEngine:
 
 @app.get("/health")
 async def health() -> dict:
+    """Liveness probe: the process is alive even before optional models are installed."""
+    engine = getattr(app.state, "engine", None)
+    readiness = engine.health() if engine is not None else {}
+    return {
+        "ok": True,
+        "service": "smartpremises-inference",
+        "engine_initialized": engine is not None,
+        "object_model_loaded": bool(readiness.get("object_model_loaded", False)),
+        "licensed_face_model_loaded": bool(readiness.get("licensed_face_model_loaded", False)),
+        "liveness_model_loaded": bool(readiness.get("liveness_model_loaded", False)),
+        "providers": readiness.get("providers", []),
+    }
+
+
+@app.get("/ready")
+async def ready() -> dict:
+    """Readiness probe: required licensed object model must be available."""
     engine = getattr(app.state, "engine", None)
     if engine is None:
         raise HTTPException(
