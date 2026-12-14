@@ -150,12 +150,12 @@ def parse_yolo_output(
         prediction = prediction[0]
     if prediction.ndim != 2:
         raise ValueError("object model output must be a rank-2 prediction tensor")
-    if prediction.shape[0] < 6 and prediction.shape[1] >= 6:
+    if prediction.shape[0] >= 6 and (
+        prediction.shape[1] < 6 or prediction.shape[0] < prediction.shape[1]
+    ):
+        # YOLOv8's common export is [channels, candidates], including
+        # the small-candidate case where the second dimension is < 6.
         prediction = prediction.T
-    elif prediction.shape[0] >= 6 and prediction.shape[1] >= 6:
-        # YOLOv8's common export is [channels, candidates].
-        if prediction.shape[0] < prediction.shape[1]:
-            prediction = prediction.T
     if prediction.shape[1] < 5:
         raise ValueError("object model output must include box coordinates and class scores")
 
@@ -163,7 +163,7 @@ def parse_yolo_output(
     class_scores = prediction[:, 4:]
     class_ids = np.argmax(class_scores, axis=1)
     scores = class_scores[np.arange(class_scores.shape[0]), class_ids]
-    valid = np.isfinite(scores) & (scores >= confidence_threshold)
+    valid = np.isfinite(scores) & np.isfinite(xywh).all(axis=1) & (scores >= confidence_threshold)
     xywh = xywh[valid]
     scores = scores[valid]
     class_ids = class_ids[valid]
@@ -264,7 +264,7 @@ class FaceEngine:
             output = output[0]
         if output.ndim != 2:
             raise ValueError("face detector output must be a rank-2 Nx5 tensor")
-        if output.shape[0] == 5 and output.shape[1] != 5:
+        if output.shape[1] != 5 and output.shape[0] == 5:
             output = output.T
         if output.shape[1] != 5:
             raise ValueError("face detector output contract is Nx5: x1,y1,x2,y2,confidence")
