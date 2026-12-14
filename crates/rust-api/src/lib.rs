@@ -8,7 +8,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, patch, post, put},
+    routing::{get, patch, post},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
@@ -1736,6 +1736,11 @@ fn attendance_settings() -> AttendanceSettings {
     }
 }
 
+fn end_of_day() -> chrono::NaiveTime {
+    chrono::NaiveTime::from_hms_nano_opt(23, 59, 59, 999_999_999)
+        .expect("23:59:59.999999999 is a valid time")
+}
+
 fn time_in_window(
     now: chrono::NaiveTime,
     start: chrono::NaiveTime,
@@ -2047,7 +2052,7 @@ async fn match_attendance(
         "clock_in"
     } else {
         let clock_in = first_clock_in.expect("checked above");
-        if !time_in_window(local_time, clock_out_start, chrono::NaiveTime::MAX) {
+        if !time_in_window(local_time, clock_out_start, end_of_day()) {
             tx.commit().await.map_err(|_| ApiError::internal())?;
             return Ok(Json(smart_common::AttendanceMatchResponse {
                 status: "needs_review".to_owned(),
@@ -2106,6 +2111,20 @@ async fn match_attendance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn end_of_day_includes_the_final_nanosecond() {
+        assert_eq!(
+            end_of_day(),
+            chrono::NaiveTime::from_hms_nano_opt(23, 59, 59, 999_999_999).unwrap()
+        );
+    }
+
+    #[test]
+    fn clock_out_window_accepts_times_through_end_of_day() {
+        let start = chrono::NaiveTime::from_hms_opt(15, 0, 0).unwrap();
+        assert!(time_in_window(end_of_day(), start, end_of_day()));
+    }
 
     #[test]
     fn api_key_hash_is_fixed_length_and_never_the_plaintext() {
