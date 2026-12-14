@@ -37,7 +37,8 @@ ENV RUST_LOG=info
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tzdata ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --uid 10002 --create-home smartpremises
+    && useradd --system --uid 10002 --create-home smartpremises \
+    && install -d -o smartpremises -g smartpremises -m 0700 /var/lib/smartpremises
 USER smartpremises
 WORKDIR /app
 COPY --from=builder /workspace/target/release/rust-vision-edge /usr/local/bin/rust-vision-edge
