@@ -1202,6 +1202,391 @@ async fn create_escalation_contact(
     Ok((StatusCode::CREATED, Json(value)))
 }
 
+
+#[derive(Debug, Deserialize)]
+struct FaceEnrollmentInput {
+    image_base64: String,
+    model_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct FaceEmbeddingResponse {
+    embedding: Vec<f32>,
+    quality_score: f32,
+    model_id: String,
+    license_verified: bool,
+}
+
+async fn enroll_staff_face(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(employee_id): Path<Uuid>,
+    Json(input): Json<FaceEnrollmentInput>,
+) -> Result<Json<Value>, ApiError> {
+    let auth = authenticate(&headers, &state).await?;
+    require_role(&auth, &["admin"])?;
+    if input.model_id.trim().is_empty() || input.model_id.len() > 120 {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "a valid licensed model ID is required"));
+    }
+
+    let image = STANDARD.decode(&input.image_base64)
+        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "enrollment image must be valid base64"))?;
+    if image.is_empty() || image.len() > 4 * 1024 * 1024 {
+        return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "enrollment image must be between 1 byte and 4 MiB"));
+    }
+    if !image.starts_with(&[0xff, 0xd8, 0xff]) && !image.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "enrollment image must be JPEG or PNG"));
+    }
+
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    set_tenant_context(&mut tx, auth.tenant_id).await?;
+    let consent_id: Uuid = sqlx::query_scalar(
+        "SELECT c.id FROM public.employees e \
+         JOIN public.biometric_consents c ON c.tenant_id = e.tenant_id AND c.employee_id = e.id \
+         WHERE e.tenant_id = $1 AND e.id = $2 AND e.active = true AND e.exited_at IS NULL \
+           AND c.consent_granted = true AND c.withdrawn_at IS NULL \
+         ORDER BY c.consented_at DESC NULLS LAST, c.created_at DESC LIMIT 1"
+    )
+    .bind(auth.tenant_id)
+    .bind(employee_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?
+    .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "active employee and recorded biometric consent are required"))?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+
+    let image_part = reqwest::multipart::Part::bytes(image)
+        .file_name("enrollment.jpg")
+        .mime_str(if input.image_base64.starts_with("/9j/") { "image/jpeg" } else { "image/png" })
+        .map_err(|_| ApiError::internal())?;
+    let form = reqwest::multipart::Form::new()
+        .part("frame", image_part)
+        .text("model_id", input.model_id.clone());
+    let response = state.inference_client
+        .post(format!("{}/v1/face-embedding", state.inference_url))
+        .bearer_auth(&state.inference_token)
+        .multipart(form)
+        .send()
+        .await
+        .map_err(|_| ApiError::new(StatusCode::BAD_GATEWAY, "face inference service is unavailable"))?;
+    if !response.status().is_success() {
+        return Err(ApiError::new(StatusCode::BAD_GATEWAY, "face inference service rejected the enrollment image"));
+    }
+    let output = response.json::<FaceEmbeddingResponse>().await
+        .map_err(|_| ApiError::new(StatusCode::BAD_GATEWAY, "face inference service returned an invalid response"))?;
+    if output.embedding.len() != smart_common::EMBEDDING_DIMENSIONS
+        || output.embedding.iter().any(|value| !value.is_finite())
+        || !output.quality_score.is_finite()
+        || !(0.0..=1.0).contains(&output.quality_score)
+        || !output.license_verified
+        || output.model_id != input.model_id
+    {
+        return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "face model output or commercial license verification is invalid"));
+    }
+    let vector_literal = format!(
+        "[{}]",
+        output.embedding.iter().map(|value| value.to_string()).collect::<Vec<_>>().join(",")
+    );
+
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    set_tenant_context(&mut tx, auth.tenant_id).await?;
+    let stored = sqlx::query(
+        "INSERT INTO public.employee_face_embeddings(tenant_id, employee_id, consent_id, model_id, embedding, quality_score) \
+         SELECT $1, e.id, c.id, $4, $5::extensions.vector, $6 \
+         FROM public.employees e \
+         JOIN public.biometric_consents c ON c.tenant_id = e.tenant_id AND c.employee_id = e.id \
+         WHERE e.tenant_id = $1 AND e.id = $2 AND e.active = true AND e.exited_at IS NULL \
+           AND c.id = $3 AND c.consent_granted = true AND c.withdrawn_at IS NULL \
+         ON CONFLICT (tenant_id, employee_id, model_id) DO UPDATE SET \
+           consent_id = EXCLUDED.consent_id, embedding = EXCLUDED.embedding, \
+           quality_score = EXCLUDED.quality_score, created_at = now()"
+    )
+    .bind(auth.tenant_id)
+    .bind(employee_id)
+    .bind(consent_id)
+    .bind(&output.model_id)
+    .bind(vector_literal)
+    .bind(output.quality_score)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    if stored.rows_affected() == 0 {
+        return Err(ApiError::new(StatusCode::CONFLICT, "employee consent was withdrawn during enrollment"));
+    }
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    Ok(Json(json!({
+        "employee_id": employee_id,
+        "model_id": output.model_id,
+        "quality_score": output.quality_score,
+        "stored": true
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+struct AttendanceSettings {
+    require_liveness: bool,
+    liveness_threshold: f32,
+    match_threshold: f32,
+}
+
+fn attendance_settings() -> AttendanceSettings {
+    let require_liveness = env::var("BIOMETRIC_REQUIRE_LIVENESS")
+        .map(|value| value.eq_ignore_ascii_case("true"))
+        .unwrap_or(true);
+    let liveness_threshold = env::var("LIVENESS_THRESHOLD")
+        .ok().and_then(|value| value.parse::<f32>().ok())
+        .filter(|value| value.is_finite() && (0.0..=1.0).contains(value))
+        .unwrap_or(0.90);
+    let match_threshold = env::var("FACE_MATCH_THRESHOLD")
+        .ok().and_then(|value| value.parse::<f32>().ok())
+        .filter(|value| value.is_finite() && (0.0..=1.0).contains(value))
+        .unwrap_or(0.50);
+    AttendanceSettings { require_liveness, liveness_threshold, match_threshold }
+}
+
+fn time_in_window(now: chrono::NaiveTime, start: chrono::NaiveTime, end: chrono::NaiveTime) -> bool {
+    if start <= end {
+        now >= start && now <= end
+    } else {
+        now >= start || now <= end
+    }
+}
+
+fn parse_db_time(value: &str, fallback: &str) -> chrono::NaiveTime {
+    chrono::NaiveTime::parse_from_str(value, "%H:%M:%S")
+        .or_else(|_| chrono::NaiveTime::parse_from_str(value, "%H:%M"))
+        .or_else(|_| chrono::NaiveTime::parse_from_str(fallback, "%H:%M"))
+        .unwrap_or(chrono::NaiveTime::MIN)
+}
+
+async fn match_attendance(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<smart_common::AttendanceMatchRequest>,
+) -> Result<Json<smart_common::AttendanceMatchResponse>, ApiError> {
+    let auth = authenticate(&headers, &state).await?;
+    require_role(&auth, &["edge", "admin"])?;
+    if input.embedding.len() != smart_common::EMBEDDING_DIMENSIONS
+        || input.embedding.iter().any(|value| !value.is_finite())
+        || input.liveness_score.is_some_and(|value| !value.is_finite() || !(0.0..=1.0).contains(&value))
+    {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "attendance embedding or liveness score is invalid"));
+    }
+
+    let settings = attendance_settings();
+    if settings.require_liveness
+        && input.liveness_score.is_none_or(|score| score < settings.liveness_threshold)
+    {
+        return Ok(Json(smart_common::AttendanceMatchResponse {
+            status: "needs_review".to_owned(),
+            employee_id: None,
+            employee_name: None,
+            similarity: None,
+            attendance_type: None,
+            review_reason: Some("liveness check is missing or below the configured threshold".to_owned()),
+        }));
+    }
+
+    let vector_literal = format!(
+        "[{}]",
+        input.embedding.iter().map(|value| value.to_string()).collect::<Vec<_>>().join(",")
+    );
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    set_tenant_context(&mut tx, auth.tenant_id).await?;
+
+    let camera = sqlx::query(
+        "SELECT c.site_id, c.attendance_camera, s.timezone \
+         FROM public.cameras c JOIN public.sites s ON s.tenant_id = c.tenant_id AND s.id = c.site_id \
+         WHERE c.tenant_id = $1 AND c.id = $2 AND c.enabled = true"
+    )
+    .bind(auth.tenant_id)
+    .bind(input.camera_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?
+    .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "attendance camera not found"))?;
+    if !camera.try_get::<bool, _>("attendance_camera").map_err(|_| ApiError::internal())? {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "camera is not enabled for staff attendance"));
+    }
+    let site_id: Uuid = camera.try_get("site_id").map_err(|_| ApiError::internal())?;
+    let timezone_name: String = camera.try_get("timezone").map_err(|_| ApiError::internal())?;
+    let timezone = chrono_tz::Tz::from_str(&timezone_name)
+        .map_err(|_| ApiError::internal())?;
+    let local_observed = input.occurred_at.with_timezone(&timezone);
+    let local_time = local_observed.time();
+    let local_date = local_observed.date_naive();
+
+    let vector_match = sqlx::query(
+        "SELECT e.id, e.full_name, e.shift_id, fe.embedding <=> $2::extensions.vector AS distance \
+         FROM public.employee_face_embeddings fe \
+         JOIN public.employees e ON e.tenant_id = fe.tenant_id AND e.id = fe.employee_id \
+         JOIN public.biometric_consents c ON c.tenant_id = fe.tenant_id AND c.id = fe.consent_id \
+         WHERE fe.tenant_id = $1 AND e.site_id = $3 AND e.active = true AND e.exited_at IS NULL \
+           AND c.consent_granted = true AND c.withdrawn_at IS NULL \
+         ORDER BY fe.embedding <=> $2::extensions.vector ASC LIMIT 1"
+    )
+    .bind(auth.tenant_id)
+    .bind(&vector_literal)
+    .bind(site_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    let Some(vector_match) = vector_match else {
+        tx.commit().await.map_err(|_| ApiError::internal())?;
+        return Ok(Json(smart_common::AttendanceMatchResponse {
+            status: "not_matched".to_owned(),
+            employee_id: None,
+            employee_name: None,
+            similarity: None,
+            attendance_type: None,
+            review_reason: Some("no active, consented employee face template matched".to_owned()),
+        }));
+    };
+    let employee_id: Uuid = vector_match.try_get("id").map_err(|_| ApiError::internal())?;
+    let employee_name: String = vector_match.try_get("full_name").map_err(|_| ApiError::internal())?;
+    let shift_id: Option<Uuid> = vector_match.try_get("shift_id").map_err(|_| ApiError::internal())?;
+    let distance: f64 = vector_match.try_get("distance").map_err(|_| ApiError::internal())?;
+    let similarity = (1.0 - distance) as f32;
+    if !similarity.is_finite() || similarity < settings.match_threshold {
+        tx.commit().await.map_err(|_| ApiError::internal())?;
+        return Ok(Json(smart_common::AttendanceMatchResponse {
+            status: "not_matched".to_owned(),
+            employee_id: None,
+            employee_name: None,
+            similarity: Some(similarity),
+            attendance_type: None,
+            review_reason: Some("face similarity is below the configured matching threshold".to_owned()),
+        }));
+    }
+
+    let shift = if let Some(shift_id) = shift_id {
+        sqlx::query(
+            "SELECT clock_in_start::text AS clock_in_start, clock_in_end::text AS clock_in_end, \
+                    clock_out_start::text AS clock_out_start, minimum_gap_minutes \
+             FROM public.shifts WHERE tenant_id = $1 AND id = $2 AND active = true"
+        )
+        .bind(auth.tenant_id)
+        .bind(shift_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal())?
+    } else {
+        None
+    };
+    let (clock_in_start, clock_in_end, clock_out_start, minimum_gap_minutes) =
+        if let Some(shift) = shift {
+            (
+                parse_db_time(&shift.try_get::<String, _>("clock_in_start").map_err(|_| ApiError::internal())?, "06:00"),
+                parse_db_time(&shift.try_get::<String, _>("clock_in_end").map_err(|_| ApiError::internal())?, "11:00"),
+                parse_db_time(&shift.try_get::<String, _>("clock_out_start").map_err(|_| ApiError::internal())?, "15:00"),
+                shift.try_get::<i32, _>("minimum_gap_minutes").map_err(|_| ApiError::internal())?,
+            )
+        } else {
+            (
+                parse_db_time("06:00", "06:00"),
+                parse_db_time("11:00", "11:00"),
+                parse_db_time("15:00", "15:00"),
+                240,
+            )
+        };
+
+    let logs = sqlx::query(
+        "SELECT attendance_type::text AS attendance_type, observed_at \
+         FROM public.attendance_logs WHERE tenant_id = $1 AND employee_id = $2 AND local_work_date = $3 \
+         ORDER BY observed_at ASC"
+    )
+    .bind(auth.tenant_id)
+    .bind(employee_id)
+    .bind(local_date)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    let first_clock_in = logs.iter().find_map(|row| {
+        let event_type = row.try_get::<String, _>("attendance_type").ok()?;
+        if event_type == "clock_in" { row.try_get::<chrono::DateTime<chrono::Utc>, _>("observed_at").ok() } else { None }
+    });
+    let has_clock_out = logs.iter().any(|row| row.try_get::<String, _>("attendance_type").ok().as_deref() == Some("clock_out"));
+
+    let attendance_type = if first_clock_in.is_none() {
+        if !time_in_window(local_time, clock_in_start, clock_in_end) {
+            tx.commit().await.map_err(|_| ApiError::internal())?;
+            return Ok(Json(smart_common::AttendanceMatchResponse {
+                status: "needs_review".to_owned(),
+                employee_id: Some(employee_id),
+                employee_name: Some(employee_name),
+                similarity: Some(similarity),
+                attendance_type: None,
+                review_reason: Some("outside the configured clock-in window".to_owned()),
+            }));
+        }
+        "clock_in"
+    } else {
+        if has_clock_out {
+            tx.commit().await.map_err(|_| ApiError::internal())?;
+            return Ok(Json(smart_common::AttendanceMatchResponse {
+                status: "already_recorded".to_owned(),
+                employee_id: Some(employee_id),
+                employee_name: Some(employee_name),
+                similarity: Some(similarity),
+                attendance_type: Some("clock_out".to_owned()),
+                review_reason: Some("clock-out has already been recorded for this work date".to_owned()),
+            }));
+        }
+        let clock_in = first_clock_in.expect("checked above");
+        if !time_in_window(local_time, clock_out_start, chrono::NaiveTime::MAX) {
+            tx.commit().await.map_err(|_| ApiError::internal())?;
+            return Ok(Json(smart_common::AttendanceMatchResponse {
+                status: "needs_review".to_owned(),
+                employee_id: Some(employee_id),
+                employee_name: Some(employee_name),
+                similarity: Some(similarity),
+                attendance_type: None,
+                review_reason: Some("outside the configured clock-out window".to_owned()),
+            }));
+        }
+        let elapsed = input.occurred_at.signed_duration_since(clock_in);
+        if elapsed < chrono::Duration::minutes(minimum_gap_minutes as i64) {
+            tx.commit().await.map_err(|_| ApiError::internal())?;
+            return Ok(Json(smart_common::AttendanceMatchResponse {
+                status: "needs_review".to_owned(),
+                employee_id: Some(employee_id),
+                employee_name: Some(employee_name),
+                similarity: Some(similarity),
+                attendance_type: None,
+                review_reason: Some("minimum shift gap has not elapsed; manager review is required".to_owned()),
+            }));
+        }
+        "clock_out"
+    };
+
+    sqlx::query(
+        "INSERT INTO public.attendance_logs(tenant_id, site_id, employee_id, camera_id, attendance_type, observed_at, local_work_date, similarity, liveness_score, verification_status, source) \
+         VALUES ($1, $2, $3, $4, $5::public.attendance_type, $6, $7, $8, $9, 'verified', 'biometric')"
+    )
+    .bind(auth.tenant_id)
+    .bind(site_id)
+    .bind(employee_id)
+    .bind(input.camera_id)
+    .bind(attendance_type)
+    .bind(input.occurred_at)
+    .bind(local_date)
+    .bind(similarity)
+    .bind(input.liveness_score)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+
+    Ok(Json(smart_common::AttendanceMatchResponse {
+        status: "verified".to_owned(),
+        employee_id: Some(employee_id),
+        employee_name: Some(employee_name),
+        similarity: Some(similarity),
+        attendance_type: Some(attendance_type.to_owned()),
+        review_reason: None,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
