@@ -125,7 +125,7 @@ pub async fn process_frames(
             let center = detection.bbox.center();
 
             for zone in &frame.camera.zones {
-                if !zone.enabled || (zone.armed_only && !site_closed)
+                if !zone.enabled || !zone_is_active(zone.armed_only, site_closed)
                     || matches!(zone.kind, ZoneKind::AttendanceEntry | ZoneKind::AttendanceExit)
                 {
                     continue;
