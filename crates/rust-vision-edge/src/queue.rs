@@ -143,6 +143,7 @@ mod tests {
         let batch = queue.due_batch(5).unwrap();
         assert_eq!(batch.len(), 1);
         assert_eq!(batch[0].payload["id"], "event-1");
+        assert_eq!(batch[0].snapshot.as_deref(), Some(&[1, 2, 3][..]));
         queue.acknowledge(batch[0].id).unwrap();
         assert_eq!(queue.pending_count().unwrap(), 0);
     }
