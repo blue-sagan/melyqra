@@ -948,7 +948,7 @@ async fn create_zone(
     let polygon = serde_json::to_value(&input.polygon).map_err(|_| ApiError::internal())?;
     let tripwire = input
         .tripwire
-        .map(|line| serde_json::to_value(line))
+        .map(serde_json::to_value)
         .transpose()
         .map_err(|_| ApiError::internal())?;
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
@@ -1266,16 +1266,16 @@ async fn list_incidents(
 ) -> Result<Json<Value>, ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
-    if let Some(status) = &query.status {
-        if !matches!(
+    if let Some(status) = &query.status
+        && !matches!(
             status.as_str(),
             "open" | "acknowledged" | "resolved" | "false_positive"
-        ) {
-            return Err(ApiError::new(
-                StatusCode::BAD_REQUEST,
-                "invalid incident status",
-            ));
-        }
+        )
+    {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid incident status",
+        ));
     }
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
@@ -2037,47 +2037,49 @@ async fn match_attendance(
         }));
     }
 
-    let attendance_type = if first_clock_in.is_none() {
-        if !time_in_window(local_time, clock_in_start, clock_in_end) {
-            tx.commit().await.map_err(|_| ApiError::internal())?;
-            return Ok(Json(smart_common::AttendanceMatchResponse {
-                status: "needs_review".to_owned(),
-                employee_id: Some(employee_id),
-                employee_name: Some(employee_name),
-                similarity: Some(similarity),
-                attendance_type: None,
-                review_reason: Some("outside the configured clock-in window".to_owned()),
-            }));
+    let attendance_type = match first_clock_in {
+        None => {
+            if !time_in_window(local_time, clock_in_start, clock_in_end) {
+                tx.commit().await.map_err(|_| ApiError::internal())?;
+                return Ok(Json(smart_common::AttendanceMatchResponse {
+                    status: "needs_review".to_owned(),
+                    employee_id: Some(employee_id),
+                    employee_name: Some(employee_name),
+                    similarity: Some(similarity),
+                    attendance_type: None,
+                    review_reason: Some("outside the configured clock-in window".to_owned()),
+                }));
+            }
+            "clock_in"
         }
-        "clock_in"
-    } else {
-        let clock_in = first_clock_in.expect("checked above");
-        if !time_in_window(local_time, clock_out_start, end_of_day()) {
-            tx.commit().await.map_err(|_| ApiError::internal())?;
-            return Ok(Json(smart_common::AttendanceMatchResponse {
-                status: "needs_review".to_owned(),
-                employee_id: Some(employee_id),
-                employee_name: Some(employee_name),
-                similarity: Some(similarity),
-                attendance_type: None,
-                review_reason: Some("outside the configured clock-out window".to_owned()),
-            }));
+        Some(clock_in) => {
+            if !time_in_window(local_time, clock_out_start, end_of_day()) {
+                tx.commit().await.map_err(|_| ApiError::internal())?;
+                return Ok(Json(smart_common::AttendanceMatchResponse {
+                    status: "needs_review".to_owned(),
+                    employee_id: Some(employee_id),
+                    employee_name: Some(employee_name),
+                    similarity: Some(similarity),
+                    attendance_type: None,
+                    review_reason: Some("outside the configured clock-out window".to_owned()),
+                }));
+            }
+            let elapsed = input.occurred_at.signed_duration_since(clock_in);
+            if elapsed < chrono::Duration::minutes(minimum_gap_minutes as i64) {
+                tx.commit().await.map_err(|_| ApiError::internal())?;
+                return Ok(Json(smart_common::AttendanceMatchResponse {
+                    status: "needs_review".to_owned(),
+                    employee_id: Some(employee_id),
+                    employee_name: Some(employee_name),
+                    similarity: Some(similarity),
+                    attendance_type: None,
+                    review_reason: Some(
+                        "minimum shift gap has not elapsed; manager review is required".to_owned(),
+                    ),
+                }));
+            }
+            "clock_out"
         }
-        let elapsed = input.occurred_at.signed_duration_since(clock_in);
-        if elapsed < chrono::Duration::minutes(minimum_gap_minutes as i64) {
-            tx.commit().await.map_err(|_| ApiError::internal())?;
-            return Ok(Json(smart_common::AttendanceMatchResponse {
-                status: "needs_review".to_owned(),
-                employee_id: Some(employee_id),
-                employee_name: Some(employee_name),
-                similarity: Some(similarity),
-                attendance_type: None,
-                review_reason: Some(
-                    "minimum shift gap has not elapsed; manager review is required".to_owned(),
-                ),
-            }));
-        }
-        "clock_out"
     };
 
     sqlx::query(
