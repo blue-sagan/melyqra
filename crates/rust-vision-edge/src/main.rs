@@ -40,6 +40,10 @@ async fn main() -> Result<()> {
         anyhow::bail!("No enabled cameras are assigned to this edge site");
     }
     info!(site_id = %edge_config.site_id, cameras = edge_config.cameras.len(), "edge config loaded");
+    let initial_config = serde_json::to_value(&edge_config)?;
+    let tenant_id = edge_config.tenant_id;
+    let site_id = edge_config.site_id;
+    let site_closed = edge_config.site_closed;
 
     let queue = Arc::new(OfflineQueue::open(&settings.database_path)?);
     let flush_queue = Arc::clone(&queue);
@@ -69,9 +73,6 @@ async fn main() -> Result<()> {
     }
     drop(frame_tx);
 
-    let tenant_id = edge_config.tenant_id;
-    let site_id = edge_config.site_id;
-    let initial_config = serde_json::to_value(&edge_config)?;
     let (config_changed_tx, mut config_changed_rx) = watch::channel(false);
     let monitor_api = api.clone();
     let monitor_settings = settings.clone();
@@ -99,7 +100,7 @@ async fn main() -> Result<()> {
             frame_rx,
             tenant_id,
             site_id,
-            edge_config.site_closed,
+            site_closed,
             inference,
             queue,
         ) => {
