@@ -68,6 +68,26 @@ fn distance(a: Point, b: Point) -> f64 {
     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
 }
 
+fn prune_inactive_tracks(
+    positions: &DashMap<(Uuid, Uuid, u64), Point>,
+    camera_id: Uuid,
+    active_tracks: &std::collections::HashSet<u64>,
+) {
+    positions.retain(|(camera, _, track_id), _| {
+        *camera != camera_id || active_tracks.contains(track_id)
+    });
+}
+
+fn payload_with_snapshot(mut payload: serde_json::Value, snapshot: Option<&[u8]>) -> serde_json::Value {
+    if let (Some(snapshot), Some(object)) = (snapshot, payload.as_object_mut()) {
+        object.insert(
+            "snapshot_base64".to_owned(),
+            serde_json::Value::String(STANDARD.encode(snapshot)),
+        );
+    }
+    payload
+}
+
 #[derive(Default)]
 struct Cooldowns {
     last: DashMap<(Uuid, Uuid), Instant>,
@@ -120,6 +140,11 @@ pub async fn process_frames(
 
         let mut detections = result.detections;
         tracker.assign(frame.camera.id, &mut detections);
+        let active_tracks = detections
+            .iter()
+            .filter(|detection| detection.confidence >= 0.35 && detection.bbox.is_valid())
+            .filter_map(|detection| detection.track_id)
+            .collect::<std::collections::HashSet<_>>();
         let mut zone_events = 0_u64;
 
         for detection in &detections {
@@ -180,7 +205,7 @@ pub async fn process_frames(
                     ),
                     confidence: detection.confidence,
                     detected_at: frame.captured_at,
-                    snapshot_base64: Some(STANDARD.encode(&frame.jpeg)),
+                    snapshot_base64: None,
                     metadata: json!({
                         "track_id": track_id,
                         "class_name": detection.class_name,
@@ -193,6 +218,8 @@ pub async fn process_frames(
                 zone_events += 1;
             }
         }
+
+        prune_inactive_tracks(&last_centers, frame.camera.id, &active_tracks);
 
         if zone_events > 0 {
             info!(camera_id = %frame.camera.id, emitted = zone_events, "zone events queued");
@@ -240,6 +267,7 @@ pub async fn flush_loop(client: reqwest::Client, settings: EdgeSettings, queue: 
         };
 
         for item in batch {
+            let payload = payload_with_snapshot(item.payload, item.snapshot.as_deref());
             let response = client
                 .post(format!(
                     "{}{}",
@@ -247,7 +275,7 @@ pub async fn flush_loop(client: reqwest::Client, settings: EdgeSettings, queue: 
                     item.path
                 ))
                 .bearer_auth(&settings.api_key)
-                .json(&item.payload)
+                .json(&payload)
                 .send()
                 .await;
             let queue_clone = Arc::clone(&queue);
