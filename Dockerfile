@@ -17,9 +17,11 @@ USER smartpremises
 WORKDIR /app
 
 FROM runtime AS api
+USER root
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
+USER smartpremises
 COPY --from=builder /workspace/target/release/rust-api /usr/local/bin/rust-api
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=4 \
