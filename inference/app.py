@@ -74,12 +74,25 @@ def get_engine() -> InferenceEngine:
 async def health() -> dict:
     engine = getattr(app.state, "engine", None)
     if engine is None:
-        return {
-            "ok": False,
-            "service": "smartpremises-inference",
-            "startup_error": getattr(app.state, "startup_error", "not_initialized"),
-        }
-    return engine.health()
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "ok": False,
+                "service": "smartpremises-inference",
+                "startup_error": getattr(app.state, "startup_error", "not_initialized"),
+            },
+        )
+
+    readiness = engine.health()
+    if not readiness.get("ok", False):
+        raise HTTPException(
+            status_code=503,
+            detail={
+                **readiness,
+                "detail": "required licensed object-detection model is unavailable",
+            },
+        )
+    return readiness
 
 
 @app.post("/v1/analyze")
