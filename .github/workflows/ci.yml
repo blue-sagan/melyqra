@@ -45,6 +45,28 @@ jobs:
       - name: Run Rust tests
         run: cargo test --locked --workspace
 
+  containers:
+    name: Container image builds
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build Rust API image
+        run: docker build --target api -t smartpremises-api:ci .
+
+      - name: Build escalation worker image
+        run: docker build --target escalator -t smartpremises-escalator:ci .
+
+      - name: Build camera edge image
+        run: docker build --target edge -t smartpremises-edge:ci .
+
+      - name: Build inference image
+        run: docker build -f inference/Dockerfile -t smartpremises-inference:ci .
+
+      - name: Build dashboard image
+        run: docker build -f dashboard/Dockerfile --build-arg VITE_API_BASE_URL=https://api.example.invalid -t smartpremises-dashboard:ci .
+
   inference:
     name: Python inference tests
     runs-on: ubuntu-latest
