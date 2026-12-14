@@ -338,17 +338,17 @@ async fn edge_config(
 
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
-    let site_exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM public.sites WHERE tenant_id = $1 AND id = $2 AND is_closed = false)"
+    let site_closed: Option<bool> = sqlx::query_scalar(
+        "SELECT is_closed FROM public.sites WHERE tenant_id = $1 AND id = $2"
     )
     .bind(auth.tenant_id)
     .bind(query.site_id)
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|_| ApiError::internal())?;
-    if !site_exists {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "site not found or closed"));
-    }
+    let Some(site_closed) = site_closed else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "site not found"));
+    };
 
     let cameras = sqlx::query(
         "SELECT id, name, rtsp_url_ciphertext, sample_fps, enabled, attendance_camera \
@@ -410,6 +410,7 @@ async fn edge_config(
     Ok(Json(json!({
         "tenant_id": auth.tenant_id,
         "site_id": query.site_id,
+        "site_closed": site_closed,
         "cameras": camera_values
     })))
 }
