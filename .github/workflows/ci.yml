@@ -75,66 +75,40 @@ jobs:
             -c "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;"
           docker exec -i smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
             < supabase/migrations/20261214160000_smartpremises_full_schema_snapshot.sql
-          docker exec -i smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 <<'SQL'
-          DO $
-          DECLARE
-            table_count integer;
-            rls_count integer;
-            forced_count integer;
-            policy_count integer;
-          BEGIN
-            SELECT count(*) INTO table_count
-              FROM information_schema.tables
-              WHERE table_schema = 'public' AND table_type = 'BASE TABLE';
-            SELECT count(*) INTO rls_count
-              FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-              WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relrowsecurity;
-            SELECT count(*) INTO forced_count
-              FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-              WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relforcerowsecurity;
-            SELECT count(*) INTO policy_count
-              FROM pg_policies WHERE schemaname = 'public';
-
-            IF table_count <> 21 THEN
-              RAISE EXCEPTION 'expected 21 public tables, found %', table_count;
-            END IF;
-            IF rls_count <> 21 OR forced_count <> 19 OR policy_count <> 19 THEN
-              RAISE EXCEPTION 'RLS mismatch: enabled %, forced %, policies %', rls_count, forced_count, policy_count;
-            END IF;
-            IF has_table_privilege('anon', 'public.api_keys', 'SELECT')
-              OR has_table_privilege('authenticated', 'public.api_keys', 'SELECT') THEN
-              RAISE EXCEPTION 'API roles unexpectedly have direct access to tenant tables';
-            END IF;
-            IF has_function_privilege('anon', 'public.rls_auto_enable()', 'EXECUTE')
-              OR has_function_privilege('authenticated', 'public.rls_auto_enable()', 'EXECUTE') THEN
-              RAISE EXCEPTION 'RLS auto-enable function is executable by API roles';
-            END IF;
-            IF NOT EXISTS (SELECT 1 FROM pg_event_trigger WHERE evtname = 'ensure_rls') THEN
-              RAISE EXCEPTION 'future-table RLS event trigger is missing';
-            END IF;
-            IF NOT EXISTS (
+          docker exec smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 -c "
+            SELECT 1 / CASE WHEN
+              (SELECT count(*) = 21 FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE')
+              THEN 1 ELSE 0 END;
+            SELECT 1 / CASE WHEN
+              (SELECT count(*) = 21 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+               WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relrowsecurity)
+              AND (SELECT count(*) = 19 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+               WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relforcerowsecurity)
+              AND (SELECT count(*) = 19 FROM pg_policies WHERE schemaname = 'public')
+              THEN 1 ELSE 0 END;
+            SELECT 1 / CASE WHEN
+              NOT has_table_privilege('anon', 'public.api_keys', 'SELECT')
+              AND NOT has_table_privilege('authenticated', 'public.api_keys', 'SELECT')
+              THEN 1 ELSE 0 END;
+            SELECT 1 / CASE WHEN
+              NOT has_function_privilege('anon', 'public.rls_auto_enable()', 'EXECUTE')
+              AND NOT has_function_privilege('authenticated', 'public.rls_auto_enable()', 'EXECUTE')
+              AND EXISTS (SELECT 1 FROM pg_event_trigger WHERE evtname = 'ensure_rls')
+              THEN 1 ELSE 0 END;
+            SELECT 1 / CASE WHEN EXISTS (
               SELECT 1 FROM pg_indexes
-              WHERE schemaname = 'public'
-                AND indexname = 'employee_face_embeddings_cosine_idx'
+              WHERE schemaname = 'public' AND indexname = 'employee_face_embeddings_cosine_idx'
                 AND indexdef ILIKE '%USING hnsw%'
-            ) THEN
-              RAISE EXCEPTION 'face embedding HNSW index is missing';
-            END IF;
-          END $;
-
-          CREATE TABLE public.ci_rls_probe(id integer);
-          DO $
-          BEGIN
-            IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.ci_rls_probe'::regclass) THEN
-              RAISE EXCEPTION 'future-table RLS event trigger did not enable RLS';
-            END IF;
-            IF has_table_privilege('anon', 'public.ci_rls_probe', 'SELECT')
-              OR has_table_privilege('authenticated', 'public.ci_rls_probe', 'SELECT') THEN
-              RAISE EXCEPTION 'future table grants expose data to API roles';
-            END IF;
-          END $;
-          DROP TABLE public.ci_rls_probe;
-          SQL
+            ) THEN 1 ELSE 0 END;
+          "
+          docker exec smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
+            -c "CREATE TABLE public.ci_rls_probe(id integer);"
+          docker exec smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
+            -c "SELECT 1 / CASE WHEN (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.ci_rls_probe'::regclass) THEN 1 ELSE 0 END;"
+          docker exec smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
+            -c "SELECT 1 / CASE WHEN NOT has_table_privilege('anon', 'public.ci_rls_probe', 'SELECT') AND NOT has_table_privilege('authenticated', 'public.ci_rls_probe', 'SELECT') THEN 1 ELSE 0 END;"
+          docker exec smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
+            -c "DROP TABLE public.ci_rls_probe;"
 
   containers:
     name: Container image builds
