@@ -54,12 +54,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: dashboard/package-lock.json
 
       - name: Install dependencies
         working-directory: dashboard
-        run: npm ci
+        run: npm install --no-audit --no-fund
 
       - name: Test and build
         working-directory: dashboard
