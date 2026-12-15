@@ -10,7 +10,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, patch, post},
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+use base64::{Engine as _, engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -27,6 +27,8 @@ pub struct AppState {
     inference_client: reqwest::Client,
     inference_url: String,
     inference_token: String,
+    push_public_key: Option<String>,
+    push_enabled: bool,
 }
 
 impl AppState {
@@ -60,6 +62,17 @@ impl AppState {
             .timeout(std::time::Duration::from_secs(45))
             .pool_max_idle_per_host(8)
             .build()?;
+        let push_public_key = env::var("VAPID_PUBLIC_KEY").ok().filter(|value| !value.trim().is_empty());
+        if let Some(public_key) = &push_public_key {
+            let decoded = URL_SAFE_NO_PAD.decode(public_key)
+                .map_err(|_| anyhow::anyhow!("VAPID_PUBLIC_KEY must be unpadded base64url"))?;
+            if decoded.len() != 65 || decoded.first() != Some(&4) {
+                anyhow::bail!("VAPID_PUBLIC_KEY must be an uncompressed P-256 public key");
+            }
+        }
+        let push_enabled = push_public_key.is_some()
+            && env::var("VAPID_PRIVATE_KEY").is_ok_and(|value| !value.trim().is_empty())
+            && env::var("VAPID_SUBJECT").is_ok_and(|value| !value.trim().is_empty());
         Ok(Self {
             pool,
             bootstrap_token: Arc::new(bootstrap_token),
@@ -67,6 +80,8 @@ impl AppState {
             inference_client,
             inference_url,
             inference_token,
+            push_public_key,
+            push_enabled,
         })
     }
 }
@@ -85,6 +100,7 @@ pub fn router(state: AppState) -> Router {
             Method::POST,
             Method::PATCH,
             Method::PUT,
+            Method::DELETE,
             Method::OPTIONS,
         ])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
@@ -109,6 +125,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/incidents", get(list_incidents))
         .route("/api/v1/incidents/{id}", patch(update_incident))
         .route("/api/v1/incidents/{id}/evidence", get(incident_evidence))
+        .route("/api/v1/push/config", get(push_config))
+        .route("/api/v1/push-subscriptions", post(register_push_subscription))
+        .route("/api/v1/push-subscriptions/{id}", axum::routing::delete(delete_push_subscription))
         .route(
             "/api/v1/escalation/settings",
             get(get_escalation_settings).put(save_escalation_settings),
@@ -219,6 +238,32 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
         == 0
 }
 
+
+fn valid_push_subscription(endpoint: &str, p256dh: &str, auth: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(endpoint) else { return false; };
+    let Some(host) = url.host_str().map(str::to_ascii_lowercase) else { return false; };
+    let trusted_push_host = host == "fcm.googleapis.com"
+        || host == "updates.push.services.mozilla.com"
+        || host == "push.services.mozilla.com"
+        || host.ends_with(".push.services.mozilla.com")
+        || host == "notify.windows.com"
+        || host.ends_with(".notify.windows.com")
+        || host == "web.push.apple.com"
+        || host == "push.apple.com"
+        || host.ends_with(".push.apple.com");
+    let valid_key = |value: &str, min: usize, max: usize| {
+        (min..=max).contains(&value.len())
+            && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    };
+    url.scheme() == "https"
+        && url.port_or_known_default() == Some(443)
+        && url.username().is_empty()
+        && url.password().is_none()
+        && trusted_push_host
+        && valid_key(p256dh, 80, 100)
+        && valid_key(auth, 16, 32)
+}
+
 fn new_api_key() -> String {
     format!(
         "sp_live_{}{}",
@@ -248,6 +293,77 @@ fn decrypt_field(cipher: &Aes256Gcm, ciphertext: &[u8]) -> Result<String, ApiErr
         .decrypt(Nonce::from_slice(nonce), encrypted)
         .map_err(|_| ApiError::internal())?;
     String::from_utf8(plaintext).map_err(|_| ApiError::internal())
+}
+
+
+async fn push_config(State(state): State<AppState>) -> Json<Value> {
+    Json(json!({
+        "enabled": state.push_enabled,
+        "public_key": state.push_public_key.as_deref()
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+struct PushSubscriptionKeys { p256dh: String, auth: String }
+
+#[derive(Debug, Deserialize)]
+struct PushSubscriptionInput {
+    site_id: Uuid,
+    contact_id: Uuid,
+    endpoint: String,
+    keys: PushSubscriptionKeys,
+}
+
+async fn register_push_subscription(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<PushSubscriptionInput>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let auth = authenticate(&headers, &state).await?;
+    require_role(&auth, &["admin"])?;
+    if !state.push_enabled {
+        return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "background push is not configured on this server"));
+    }
+    if !valid_push_subscription(&input.endpoint, &input.keys.p256dh, &input.keys.auth) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "push subscription is invalid or uses an unsupported push service"));
+    }
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    set_tenant_context(&mut tx, auth.tenant_id).await?;
+    let contact_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM public.escalation_contacts WHERE tenant_id = $1 AND site_id = $2 AND id = $3 AND enabled = true)"
+    )
+    .bind(auth.tenant_id).bind(input.site_id).bind(input.contact_id)
+    .fetch_one(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    if !contact_exists {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "select an enabled escalation contact for this site"));
+    }
+    let endpoint_hash = hex::encode(hash_secret(&input.endpoint));
+    let endpoint_ciphertext = encrypt_field(&state.field_cipher, input.endpoint.as_bytes())?;
+    let p256dh_ciphertext = encrypt_field(&state.field_cipher, input.keys.p256dh.as_bytes())?;
+    let auth_ciphertext = encrypt_field(&state.field_cipher, input.keys.auth.as_bytes())?;
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO public.push_subscriptions(tenant_id, contact_id, endpoint, p256dh, auth_secret, endpoint_ciphertext, p256dh_ciphertext, auth_secret_ciphertext) VALUES ($1, $2, $3, 'encrypted:v1', 'encrypted:v1', $4, $5, $6) ON CONFLICT (tenant_id, endpoint) DO UPDATE SET contact_id = EXCLUDED.contact_id, endpoint_ciphertext = EXCLUDED.endpoint_ciphertext, p256dh_ciphertext = EXCLUDED.p256dh_ciphertext, auth_secret_ciphertext = EXCLUDED.auth_secret_ciphertext, created_at = now() RETURNING id"
+    )
+    .bind(auth.tenant_id).bind(input.contact_id).bind(endpoint_hash)
+    .bind(endpoint_ciphertext).bind(p256dh_ciphertext).bind(auth_ciphertext)
+    .fetch_one(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    Ok((StatusCode::CREATED, Json(json!({"id": id, "registered": true}))))
+}
+
+async fn delete_push_subscription(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let auth = authenticate(&headers, &state).await?;
+    require_role(&auth, &["admin"])?;
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    set_tenant_context(&mut tx, auth.tenant_id).await?;
+    sqlx::query("DELETE FROM public.push_subscriptions WHERE tenant_id = $1 AND id = $2")
+        .bind(auth.tenant_id).bind(id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
