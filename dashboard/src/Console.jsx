@@ -47,7 +47,7 @@ function Login({ onLogin }) {
   return (
     <div className="login-shell">
       <div className="login-card">
-        <div className="brand-mark"><ShieldCheck size={25} /></div>
+        <img className="brand-mark" src="/icons/melyqra-guard.svg" alt="Melyqra Guard" />
         <p className="eyebrow">MELYQRA TECH Â· SECURITY OPERATIONS</p>
         <h1>Melyqra Guard</h1>
         <p className="muted">Sign in with the administrator API key created when you bootstrapped your tenant.</p>

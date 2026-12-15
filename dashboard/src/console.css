@@ -1,4 +1,4 @@
-﻿:root {
+:root {
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #eaf1fa;
   background: #0b1522;
@@ -304,3 +304,5 @@ body{background:var(--bg);color:var(--text)} .sidebar{background:#0d1424;border-
 .stack-form input,.stack-form select,.stack-form textarea,.filter-bar input,.filter-bar select{border-color:#34425a;background:#0d1526;color:#e5eaf3;border-radius:7px}.stack-form input:focus,.stack-form select:focus,.stack-form textarea:focus,.filter-bar input:focus,.filter-bar select:focus{border-color:#8795ee;outline:2px solid #8795ee22}
 @media(max-width:900px){.sidebar{box-shadow:12px 0 30px #0004}.topbar{padding-inline:20px}.page-content{padding:24px 18px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+
+.brand-mark{object-fit:cover;padding:0;border:0!important;border-radius:10px!important;background:transparent!important}

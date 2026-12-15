@@ -25,3 +25,12 @@ describe("Melyqra Guard motion landing experience", () => {
     expect(app).toMatch(/Courtyard/);
   });
 });
+
+
+describe("Melyqra Guard brand identity", () => {
+  it("uses the production Melyqra Guard logo asset in the site brand", () => {
+    expect(app).toMatch(/src=\"\/icons\/melyqra-guard\.svg\"/);
+    expect(app).toMatch(/alt=\"Melyqra Guard\"/);
+    expect(app).not.toMatch(/className=\"aperture\"/);
+  });
+});

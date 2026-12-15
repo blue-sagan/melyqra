@@ -31,3 +31,5 @@
 
 .nav-items>a:not(.nav-cta){position:relative;padding:10px 0}
 .nav-active-indicator{position:absolute;left:0;right:0;bottom:2px;height:2px;background:var(--amber);box-shadow:0 0 10px #f59e0b66}
+
+.brand-logo{width:38px;height:38px;display:block;flex:0 0 auto;border-radius:8px}
