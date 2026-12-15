@@ -330,7 +330,7 @@ async fn register_push_subscription(
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
     let contact_exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM public.escalation_contacts WHERE tenant_id = $1 AND site_id = $2 AND id = $3 AND enabled = true)"
+        "SELECT EXISTS(SELECT 1 FROM public.escalation_contacts WHERE tenant_id = $1 AND site_id = $2 AND id = $3 AND enabled = true AND notify_push = true)"
     )
     .bind(auth.tenant_id).bind(input.site_id).bind(input.contact_id)
     .fetch_one(&mut *tx).await.map_err(|_| ApiError::internal())?;
