@@ -1,12 +1,14 @@
+use aes_gcm::{Aes256Gcm, Nonce, aead::{Aead, KeyInit}};
 use chrono::{DateTime, Duration as ChronoDuration, NaiveTime, Utc};
 use chrono_tz::Tz;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{Row, postgres::PgPool};
-use std::{str::FromStr, time::Duration};
+use std::{env, str::FromStr, time::Duration};
 use tracing::{info, warn};
 use uuid::Uuid;
+use webpush::{Client as WebPushClient, Subscription, Urgency, VapidKey};
 
 use smart_common::Severity;
 
@@ -64,6 +66,138 @@ struct OutboxItem {
     id: i64,
     tenant_id: Uuid,
     incident_id: Uuid,
+}
+
+
+pub struct PushSender {
+    client: WebPushClient,
+    cipher: Aes256Gcm,
+}
+
+pub fn push_sender_from_env() -> anyhow::Result<Option<PushSender>> {
+    let private_key = env::var("VAPID_PRIVATE_KEY").ok().filter(|value| !value.trim().is_empty());
+    let subject = env::var("VAPID_SUBJECT").ok().filter(|value| !value.trim().is_empty());
+    let public_key = env::var("VAPID_PUBLIC_KEY").ok().filter(|value| !value.trim().is_empty());
+    let (Some(private_key), Some(subject), Some(public_key)) = (private_key, subject, public_key) else {
+        warn!("VAPID keys or VAPID_SUBJECT are missing; background push is disabled");
+        return Ok(None);
+    };
+    let encryption_key = env::var("FIELD_ENCRYPTION_KEY")
+        .map_err(|_| anyhow::anyhow!("FIELD_ENCRYPTION_KEY is required for encrypted push subscriptions"))?;
+    let encryption_key = hex::decode(encryption_key)?;
+    if encryption_key.len() != 32 { anyhow::bail!("FIELD_ENCRYPTION_KEY must be exactly 32 bytes"); }
+    let cipher = Aes256Gcm::new_from_slice(&encryption_key)
+        .map_err(|_| anyhow::anyhow!("FIELD_ENCRYPTION_KEY is invalid"))?;
+    let vapid_key = VapidKey::from_str(&private_key)
+        .map_err(|_| anyhow::anyhow!("VAPID_PRIVATE_KEY is invalid"))?;
+    let client = WebPushClient::new(vapid_key, subject)?
+        .with_ttl(Duration::from_secs(3600))
+        .with_urgency(Urgency::High);
+    if client.public_key() != public_key {
+        anyhow::bail!("VAPID_PUBLIC_KEY does not match VAPID_PRIVATE_KEY");
+    }
+    info!("VAPID Web Push sender configured");
+    Ok(Some(PushSender { client, cipher }))
+}
+
+fn decrypt_push_field(cipher: &Aes256Gcm, encrypted: &[u8]) -> anyhow::Result<String> {
+    if encrypted.len() <= 12 { anyhow::bail!("encrypted push subscription field is truncated"); }
+    let (nonce, ciphertext) = encrypted.split_at(12);
+    let plaintext = cipher.decrypt(Nonce::from_slice(nonce), ciphertext)
+        .map_err(|_| anyhow::anyhow!("could not decrypt push subscription field"))?;
+    String::from_utf8(plaintext).map_err(|_| anyhow::anyhow!("push subscription field is not UTF-8"))
+}
+
+async fn send_push_notifications(
+    pool: &PgPool,
+    transport: &Client,
+    item: &OutboxItem,
+    site_id: Uuid,
+    severity: &str,
+    event_type: &str,
+    sender: &PushSender,
+) -> anyhow::Result<usize> {
+    let context = sqlx::query(
+        "SELECT s.name AS site_name, c.name AS camera_name FROM public.sites s
+         JOIN public.cameras c ON c.tenant_id = s.tenant_id AND c.site_id = s.id
+         JOIN public.incidents i ON i.tenant_id = s.tenant_id AND i.site_id = s.id AND i.camera_id = c.id
+         WHERE i.tenant_id = $1 AND i.id = $2"
+    ).bind(item.tenant_id).bind(item.incident_id).fetch_one(pool).await?;
+    let site_name: String = context.try_get("site_name")?;
+    let camera_name: String = context.try_get("camera_name")?;
+    let subscriptions = sqlx::query(
+        "SELECT ps.id, ps.contact_id, ps.endpoint_ciphertext, ps.p256dh_ciphertext, ps.auth_secret_ciphertext
+         FROM public.push_subscriptions ps
+         JOIN public.escalation_contacts ec ON ec.tenant_id = ps.tenant_id AND ec.id = ps.contact_id
+         WHERE ps.tenant_id = $1 AND ec.site_id = $2 AND ec.enabled = true AND ec.notify_push = true
+           AND ps.endpoint_ciphertext IS NOT NULL AND ps.p256dh_ciphertext IS NOT NULL AND ps.auth_secret_ciphertext IS NOT NULL
+         ORDER BY ec.sequence_order, ps.created_at"
+    ).bind(item.tenant_id).bind(site_id).fetch_all(pool).await?;
+
+    let payload = serde_json::to_vec(&json!({
+        "title": format!("{} security incident", severity.to_uppercase()),
+        "body": format!("{} · {} · {}", event_type.replace('_', " "), site_name, camera_name),
+        "tag": format!("incident-{}", item.incident_id),
+        "severity": severity,
+        "url": format!("/app?page=incidents&incident={}", item.incident_id)
+    }))?;
+    let mut sent = 0_usize;
+    let mut failed = 0_usize;
+    for row in subscriptions {
+        let subscription_id: Uuid = row.try_get("id")?;
+        let contact_id: Uuid = row.try_get("contact_id")?;
+        let delivery_id: Option<Uuid> = sqlx::query_scalar(
+            "INSERT INTO public.notification_deliveries
+             (tenant_id, incident_id, contact_id, push_subscription_id, channel, destination_key, status, attempts)
+             VALUES ($1, $2, $3, $4, 'web_push', $4::text, 'queued', 1)
+             ON CONFLICT (tenant_id, incident_id, channel, destination_key) DO UPDATE
+             SET status = 'queued', attempts = notification_deliveries.attempts + 1,
+                 last_error = NULL, updated_at = now()
+             WHERE notification_deliveries.status <> 'sent'
+             RETURNING id"
+        ).bind(item.tenant_id).bind(item.incident_id).bind(contact_id).bind(subscription_id)
+         .fetch_optional(pool).await?;
+        let Some(delivery_id) = delivery_id else { continue; };
+
+        let result = async {
+            let endpoint = decrypt_push_field(&sender.cipher, &row.try_get::<Vec<u8>, _>("endpoint_ciphertext")?)?;
+            let p256dh = decrypt_push_field(&sender.cipher, &row.try_get::<Vec<u8>, _>("p256dh_ciphertext")?)?;
+            let auth = decrypt_push_field(&sender.cipher, &row.try_get::<Vec<u8>, _>("auth_secret_ciphertext")?)?;
+            let subscription = Subscription { endpoint, keys: webpush::Keys { p256dh, auth } };
+            subscription.validate()?;
+            let push_request = sender.client.request(&subscription, &payload)?;
+            let request: reqwest::Request = push_request.try_into()?;
+            let response = transport.execute(request).await
+                .map_err(|error| anyhow::anyhow!("push transport failed: {}", error.without_url()))?;
+            let status = response.status();
+            let body = response.bytes().await.unwrap_or_default();
+            webpush::check_response(status, &body)?;
+            Ok::<(), anyhow::Error>(())
+        }.await;
+
+        match result {
+            Ok(()) => {
+                sqlx::query("UPDATE public.notification_deliveries SET status='sent', delivered_at=now(), updated_at=now(), last_error=NULL WHERE id=$1")
+                    .bind(delivery_id).execute(pool).await?;
+                sent += 1;
+            }
+            Err(error) => {
+                let message = error.to_string();
+                sqlx::query("UPDATE public.notification_deliveries SET status='failed', last_error=$2, updated_at=now() WHERE id=$1")
+                    .bind(delivery_id).bind(&message).execute(pool).await?;
+                if message.contains("404") || message.contains("410") {
+                    sqlx::query("DELETE FROM public.push_subscriptions WHERE tenant_id=$1 AND id=$2")
+                        .bind(item.tenant_id).bind(subscription_id).execute(pool).await?;
+                }
+                warn!(incident_id=%item.incident_id, subscription_id=%subscription_id, "background push delivery failed");
+                failed += 1;
+            }
+        }
+    }
+    if failed > 0 {
+        anyhow::bail!("{failed} background push delivery attempt(s) failed; successful deliveries will not be repeated");
+    }
+    Ok(sent)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -240,10 +374,11 @@ async fn process_item(
     client: &Client,
     webhook_url: Option<&str>,
     webhook_token: Option<&str>,
+    push_sender: Option<&PushSender>,
     item: &OutboxItem,
 ) -> anyhow::Result<()> {
     let incident = sqlx::query(
-        "SELECT id, site_id, camera_id, severity::text AS severity, status::text AS status, description \
+        "SELECT id, site_id, camera_id, severity::text AS severity, status::text AS status, description, event_type \
          FROM public.incidents WHERE tenant_id = $1 AND id = $2",
     )
     .bind(item.tenant_id)
@@ -260,24 +395,27 @@ async fn process_item(
     let severity: String = incident.try_get("severity")?;
     let incident_status: String = incident.try_get("status")?;
     let description: String = incident.try_get("description")?;
+    let event_type: String = incident.try_get("event_type")?;
 
     if incident_status != "open" {
         finish_item(pool, item, "completed", None).await?;
         return Ok(());
     }
 
-    // The SmartPremises mobile app reads the authenticated incident feed directly.
-    // Without an explicitly configured voice webhook, do not retry a provider call
-    // forever or make an external call; keep the incident open for in-app response.
+    let push_sent = if let Some(sender) = push_sender {
+        send_push_notifications(pool, client, item, site_id, &severity, &event_type, sender).await?
+    } else { 0 };
+
+    // The mobile incident feed remains a fallback. Failed device deliveries are retried;
+    // successful devices are not notified twice.
     if !voice_webhook_enabled(webhook_url) {
-        finish_item(
-            pool,
-            item,
-            "completed",
-            Some("mobile app is the primary alert channel; no voice provider configured"),
-        )
-        .await?;
-        info!(incident_id = %item.incident_id, "incident left open for SmartPremises mobile app response");
+        let reason = if push_sender.is_none() {
+            Some("background push sender is not configured; mobile feed polling remains the fallback")
+        } else if push_sent == 0 {
+            Some("no active device push subscriptions are registered for this site")
+        } else { None };
+        finish_item(pool, item, "completed", reason).await?;
+        info!(incident_id = %item.incident_id, push_deliveries = push_sent, "incident push escalation processed");
         return Ok(());
     }
 
@@ -447,10 +585,20 @@ pub async fn process_batch(
     webhook_url: Option<&str>,
     webhook_token: Option<&str>,
 ) -> anyhow::Result<usize> {
+    process_batch_with_push(pool, client, webhook_url, webhook_token, None).await
+}
+
+pub async fn process_batch_with_push(
+    pool: &PgPool,
+    client: &Client,
+    webhook_url: Option<&str>,
+    webhook_token: Option<&str>,
+    push_sender: Option<&PushSender>,
+) -> anyhow::Result<usize> {
     let items = claim_batch(pool, 10).await?;
     let count = items.len();
     for item in items {
-        if let Err(error) = process_item(pool, client, webhook_url, webhook_token, &item).await {
+        if let Err(error) = process_item(pool, client, webhook_url, webhook_token, push_sender, &item).await {
             let reason = error.to_string();
             let _ = finish_item(pool, &item, "failed", Some(&reason)).await;
             warn!(outbox_id = item.id, %error, "could not process escalation event");
@@ -501,6 +649,31 @@ mod tests {
     #[test]
     fn equal_quiet_start_and_end_means_no_quiet_window() {
         assert!(!is_quiet_hours(time("22:00"), time("08:00"), time("08:00")));
+    }
+
+
+    #[test]
+    fn web_push_payload_is_encrypted_and_decryptable_by_the_registered_browser() {
+        let server_key = VapidKey::generate();
+        let client = WebPushClient::new(server_key, "mailto:security@melyqratech.site").unwrap();
+        let browser = webpush::UserAgent::generate();
+        let subscription = browser.subscription("https://updates.push.services.mozilla.com/wpush/v2/test");
+        let payload = br#"{"title":"HIGH security incident","body":"restricted zone at Main site"}"#;
+        let request = client.request(&subscription, payload).unwrap();
+        assert_eq!(request.method(), "POST");
+        assert_eq!(request.headers().get("content-encoding").unwrap(), "aes128gcm");
+        assert_eq!(browser.decrypt(request.body()).unwrap(), payload);
+    }
+
+    #[test]
+    fn push_subscription_secret_decryption_uses_the_shared_field_key() {
+        let cipher = Aes256Gcm::new_from_slice(&[9_u8; 32]).unwrap();
+        let nonce = [4_u8; 12];
+        let ciphertext = cipher.encrypt(Nonce::from_slice(&nonce), b"https://updates.push.services.mozilla.com/secret".as_slice()).unwrap();
+        let mut stored = nonce.to_vec();
+        stored.extend(ciphertext);
+        assert_eq!(decrypt_push_field(&cipher, &stored).unwrap(), "https://updates.push.services.mozilla.com/secret");
+        assert!(decrypt_push_field(&Aes256Gcm::new_from_slice(&[8_u8; 32]).unwrap(), &stored).is_err());
     }
 
     #[test]
