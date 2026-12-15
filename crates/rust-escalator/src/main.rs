@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use reqwest::Client;
 use sqlx::postgres::PgPoolOptions;
 use std::{env, time::Duration};
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -25,9 +25,14 @@ async fn main() -> Result<()> {
 
     let client = Client::builder()
         .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(130))
+        .timeout(Duration::from_secs(30))
         .pool_max_idle_per_host(8)
+        .redirect(reqwest::redirect::Policy::none())
         .build()?;
+    let push_sender = rust_escalator::push_sender_from_env()?;
+    if push_sender.is_none() {
+        warn!("background push is disabled; in-app incident polling remains the fallback");
+    }
     // This deployment uses the SmartPremises mobile app as its alert channel.
     // No third-party voice/SMS provider is configured or called.
     let poll_seconds = env::var("ESCALATOR_POLL_SECONDS")
@@ -41,7 +46,7 @@ async fn main() -> Result<()> {
         "SmartPremises mobile incident dispatcher started"
     );
     loop {
-        if let Err(error) = rust_escalator::process_batch(&pool, &client, None, None).await {
+        if let Err(error) = rust_escalator::process_batch_with_push(&pool, &client, None, None, push_sender.as_ref()).await {
             error!(%error, "escalation batch failed");
         }
         tokio::time::sleep(Duration::from_secs(poll_seconds)).await;
