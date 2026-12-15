@@ -1,0 +1,132 @@
+﻿package com.melyqra.smartpremises
+import android.Manifest
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.melyqra.smartpremises.data.Incident
+import com.melyqra.smartpremises.ui.AppState
+import com.melyqra.smartpremises.ui.AppViewModel
+
+private val Ink=Color(0xFF10221D)
+private val Forest=Color(0xFF176B4A)
+private val Canvas=Color(0xFFF5F8F6)
+private val Muted=Color(0xFF718078)
+
+class MainActivity:ComponentActivity() {
+ private val viewModel:AppViewModel by viewModels()
+ private val notificationPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+ private var permissionRequested=false
+ override fun onCreate(savedInstanceState:Bundle?) { super.onCreate(savedInstanceState)
+  setContent {
+   MaterialTheme(colorScheme=lightColorScheme(primary=Forest,background=Canvas,surface=Color.White,onSurface=Ink)) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    LaunchedEffect(state.connected) { if(state.connected && Build.VERSION.SDK_INT>=33 && !permissionRequested) { permissionRequested=true;notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) } }
+    Surface(Modifier.fillMaxSize(),color=Canvas) {
+     if(state.connected) IncidentHome(state,viewModel::refresh,viewModel::signOut,viewModel::updateIncident)
+     else LoginScreen(state.baseUrl,state.loading,state.error,viewModel::connect)
+    }
+   }
+  }
+ }
+}
+
+@Composable private fun LoginScreen(initialUrl:String,loading:Boolean,error:String?,onConnect:(String,String)->Unit) {
+ var url by remember(initialUrl) { mutableStateOf(initialUrl) }
+ var key by remember { mutableStateOf("") }
+ Column(Modifier.fillMaxSize().background(Canvas).padding(24.dp),verticalArrangement=Arrangement.Center) {
+  Row(verticalAlignment=Alignment.CenterVertically) {
+   Icon(Icons.Default.Security,null,tint=Forest,modifier=Modifier.size(34.dp));Spacer(Modifier.width(10.dp))
+   Column { Text("SMARTPREMISES",style=MaterialTheme.typography.labelLarge,color=Forest,fontWeight=FontWeight.Bold);Text("SECURITY OPERATIONS",style=MaterialTheme.typography.labelSmall,color=Muted) }
+  }
+  Spacer(Modifier.height(34.dp))
+  Text("Your premises.\nUnder watch.",style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold,color=Ink)
+  Spacer(Modifier.height(10.dp));Text("Connect to your SmartPremises control room to review security incidents.",color=Muted)
+  Spacer(Modifier.height(28.dp))
+  OutlinedTextField(url,{url=it},label={Text("API server address")},placeholder={Text("https://your-api-domain")},singleLine=true,modifier=Modifier.fillMaxWidth())
+  Spacer(Modifier.height(12.dp))
+  OutlinedTextField(key,{key=it},label={Text("Administrator API key")},placeholder={Text("sp_live_…")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
+  if(error!=null) { Spacer(Modifier.height(12.dp));Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall) }
+  Spacer(Modifier.height(18.dp))
+  Button(onClick={onConnect(url,key)},enabled=!loading && url.isNotBlank() && key.isNotBlank(),modifier=Modifier.fillMaxWidth().height(54.dp),shape=RoundedCornerShape(16.dp)) {
+   if(loading) CircularProgressIndicator(Modifier.size(18.dp),color=Color.White,strokeWidth=2.dp) else Text("Connect securely",fontWeight=FontWeight.SemiBold)
+  }
+  Spacer(Modifier.height(18.dp));Text("Your API key is encrypted with Android Keystore AES-GCM. Use HTTPS for remote servers.",color=Muted,style=MaterialTheme.typography.labelSmall)
+ }
+}
+
+@Composable private fun IncidentHome(state:AppState,onRefresh:()->Unit,onSignOut:()->Unit,onUpdate:(Incident,String)->Unit) {
+ Column(Modifier.fillMaxSize().background(Canvas)) {
+  Column(Modifier.fillMaxWidth().background(Ink).padding(horizontal=22.dp,vertical=22.dp)) {
+   Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween,modifier=Modifier.fillMaxWidth()) {
+    Column { Text("SMARTPREMISES",color=Color(0xFF9BD5B6),style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.Bold);Text("Security overview",color=Color.White,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold) }
+    IconButton(onClick=onRefresh) { Icon(Icons.Default.Refresh,"Refresh",tint=Color.White) }
+   }
+   Spacer(Modifier.height(18.dp))
+   Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+    MetricCard("OPEN INCIDENTS",state.incidents.size.toString(),Modifier.weight(1f))
+    MetricCard("CRITICAL",state.incidents.count { it.severity.equals("critical",true) }.toString(),Modifier.weight(1f))
+   }
+  }
+  Row(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
+   Column { Text("Incident feed",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold,color=Ink);Text("Auto-refreshes every 15 seconds while connected",color=Muted,style=MaterialTheme.typography.bodySmall) }
+   TextButton(onClick=onSignOut) { Text("Sign out") }
+  }
+  if(state.error!=null) Text(state.error,color=MaterialTheme.colorScheme.error,modifier=Modifier.padding(horizontal=20.dp))
+  if(state.incidents.isEmpty()) {
+   Column(Modifier.fillMaxWidth().weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
+    Icon(Icons.Default.Shield,null,tint=Forest,modifier=Modifier.size(54.dp));Spacer(Modifier.height(12.dp))
+    Text("No open incidents",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);Text("New detections will appear here.",color=Muted)
+   }
+  } else {
+   LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(start=16.dp,end=16.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+    items(state.incidents,key={it.id}) { incident->IncidentCard(incident,onUpdate) }
+   }
+  }
+ }
+}
+
+@Composable private fun MetricCard(label:String,value:String,modifier:Modifier=Modifier) {
+ Column(modifier.background(Color(0xFF1B342B),RoundedCornerShape(16.dp)).padding(16.dp)) {
+  Text(label,color=Color(0xFFB5C9BE),style=MaterialTheme.typography.labelSmall);Text(value,color=Color.White,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+ }
+}
+
+@Composable private fun IncidentCard(incident:Incident,onUpdate:(Incident,String)->Unit) {
+ val critical=incident.severity.equals("critical",true)
+ Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(18.dp)).padding(16.dp)) {
+  Row(verticalAlignment=Alignment.CenterVertically) {
+   Icon(Icons.Default.Warning,null,tint=if(critical) Color(0xFFC0392B) else Color(0xFFB7791F));Spacer(Modifier.width(8.dp))
+   Text(incident.severity.uppercase(),color=if(critical) Color(0xFFC0392B) else Color(0xFF9A6700),fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelMedium)
+   Spacer(Modifier.weight(1f));Text(incident.eventType.replace('_',' '),color=Muted,style=MaterialTheme.typography.labelSmall)
+  }
+  Spacer(Modifier.height(10.dp));Text(incident.description,color=Ink,fontWeight=FontWeight.SemiBold,style=MaterialTheme.typography.titleMedium)
+  Spacer(Modifier.height(6.dp));Text("Confidence "+(incident.confidence*100).toInt()+"%  ·  "+incident.detectedAt,color=Muted,style=MaterialTheme.typography.bodySmall)
+  Spacer(Modifier.height(14.dp))
+  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+   OutlinedButton(onClick={onUpdate(incident,"acknowledged")},modifier=Modifier.weight(1f)) { Text("Acknowledge") }
+   Button(onClick={onUpdate(incident,"resolved")},modifier=Modifier.weight(1f)) { Text("Resolve") }
+  }
+ }
+}

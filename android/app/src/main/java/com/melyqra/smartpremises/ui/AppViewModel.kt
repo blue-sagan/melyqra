@@ -1,0 +1,172 @@
+package com.melyqra.smartpremises.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.melyqra.smartpremises.data.ApiConfig
+import com.melyqra.smartpremises.data.ApiFactory
+import com.melyqra.smartpremises.data.Incident
+import com.melyqra.smartpremises.data.IncidentUpdate
+import com.melyqra.smartpremises.data.SecureTokenStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+data class AppState(
+    val connected: Boolean = false,
+    val baseUrl: String = "http://10.0.2.2:8080",
+    val apiKey: String = "",
+    val incidents: List<Incident> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+    val hasLoadedIncidents: Boolean = false
+)
+
+class AppViewModel(application: Application) : AndroidViewModel(application) {
+    private val store = SecureTokenStore(application)
+    private val _state = MutableStateFlow(AppState())
+    val state: StateFlow<AppState> = _state.asStateFlow()
+
+    private var pollJob: Job? = null
+    private var refreshJob: Job? = null
+
+    init {
+        store.read()?.let { (url, key) ->
+            _state.value = _state.value.copy(baseUrl = url, apiKey = key)
+            connect(url, key, persist = false)
+        }
+    }
+
+    fun connect(rawUrl: String, rawKey: String, persist: Boolean = true) {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(loading = true, error = null)
+            try {
+                val url = ApiConfig.normalizeBaseUrl(rawUrl)
+                val key = rawKey.trim()
+                require(key.isNotBlank()) { "Enter your administrator API key." }
+
+                // The sites endpoint is admin-protected and provides a real
+                // authenticated request to validate the supplied key.
+                val response = ApiFactory.create(url).verifyKey("Bearer $key")
+                if (!response.isSuccessful) {
+                    throw IllegalStateException(
+                        "Sign-in failed (${response.code()}). Check the API address and key."
+                    )
+                }
+
+                if (persist) store.save(url, key)
+                refreshJob?.cancel()
+                _state.value = _state.value.copy(
+                    connected = true,
+                    baseUrl = url,
+                    apiKey = key,
+                    incidents = emptyList(),
+                    hasLoadedIncidents = false,
+                    loading = false,
+                    error = null
+                )
+                refresh()
+                startPolling()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _state.value = _state.value.copy(
+                    connected = false,
+                    loading = false,
+                    error = error.message ?: "Unable to connect"
+                )
+            }
+        }
+    }
+
+    fun refresh() {
+        val current = _state.value
+        if (!current.connected || refreshJob?.isActive == true) return
+
+        refreshJob = viewModelScope.launch {
+            try {
+                val incidents = ApiFactory.create(current.baseUrl).incidents(
+                    authorization = "Bearer ${current.apiKey}",
+                    status = "open",
+                    limit = 100
+                )
+
+                // Read the latest state after the request completes. This
+                // prevents overlapping responses from notifying twice.
+                val latest = _state.value
+                val newIds = newlyDetectedIncidentIds(
+                    previousIds = latest.incidents.map { it.id }.toSet(),
+                    currentIds = incidents.map { it.id },
+                    hasLoadedBefore = latest.hasLoadedIncidents
+                )
+
+                _state.value = latest.copy(
+                    incidents = incidents,
+                    hasLoadedIncidents = true,
+                    error = null
+                )
+
+                if (latest.hasLoadedIncidents) {
+                    incidents.filter { it.id in newIds }.forEach {
+                        IncidentNotifier.show(getApplication(), it)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _state.value = _state.value.copy(
+                    error = error.message ?: "Unable to refresh incidents"
+                )
+            }
+        }
+    }
+
+    fun updateIncident(incident: Incident, status: String) {
+        val current = _state.value
+        if (!current.connected) return
+
+        viewModelScope.launch {
+            try {
+                val response = ApiFactory.create(current.baseUrl).updateIncident(
+                    authorization = "Bearer ${current.apiKey}",
+                    id = incident.id,
+                    update = IncidentUpdate(status)
+                )
+                if (!response.isSuccessful) {
+                    throw IllegalStateException(
+                        "Incident update failed (${response.code()})"
+                    )
+                }
+                refresh()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _state.value = _state.value.copy(
+                    error = error.message ?: "Unable to update incident"
+                )
+            }
+        }
+    }
+
+    fun signOut() {
+        pollJob?.cancel()
+        refreshJob?.cancel()
+        store.clear()
+        _state.value = AppState()
+    }
+
+    private fun startPolling() {
+        pollJob?.cancel()
+        pollJob = viewModelScope.launch {
+            while (isActive) {
+                delay(15_000)
+                refresh()
+            }
+        }
+    }
+}
