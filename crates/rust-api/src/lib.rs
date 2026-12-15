@@ -2292,4 +2292,16 @@ mod tests {
         let cipher = Aes256Gcm::new_from_slice(&[7_u8; 32]).unwrap();
         assert!(decrypt_field(&cipher, &[1, 2, 3]).is_err());
     }
+
+    #[test]
+    fn push_subscriptions_accept_only_trusted_https_push_services() {
+        let p256dh = "B".repeat(87);
+        let auth = "A".repeat(22);
+        assert!(valid_push_subscription("https://fcm.googleapis.com/fcm/send/token", &p256dh, &auth));
+        assert!(valid_push_subscription("https://updates.push.services.mozilla.com/wpush/v2/token", &p256dh, &auth));
+        assert!(!valid_push_subscription("http://fcm.googleapis.com/fcm/send/token", &p256dh, &auth));
+        assert!(!valid_push_subscription("https://localhost/private", &p256dh, &auth));
+        assert!(!valid_push_subscription("https://user:pass@fcm.googleapis.com/fcm/send/token", &p256dh, &auth));
+        assert!(!valid_push_subscription("https://fcm.googleapis.com/fcm/send/token", "", &auth));
+    }
 }
