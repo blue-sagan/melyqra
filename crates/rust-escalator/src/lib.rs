@@ -1,12 +1,17 @@
+use aes_gcm::{
+    Aes256Gcm, Nonce,
+    aead::{Aead, KeyInit},
+};
 use chrono::{DateTime, Duration as ChronoDuration, NaiveTime, Utc};
 use chrono_tz::Tz;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{Row, postgres::PgPool};
-use std::{str::FromStr, time::Duration};
+use std::{env, str::FromStr, time::Duration};
 use tracing::{info, warn};
 use uuid::Uuid;
+use webpush::{Client as WebPushClient, Subscription, Urgency, VapidKey};
 
 use smart_common::Severity;
 
@@ -64,6 +69,174 @@ struct OutboxItem {
     id: i64,
     tenant_id: Uuid,
     incident_id: Uuid,
+}
+
+pub struct PushSender {
+    client: WebPushClient,
+    cipher: Aes256Gcm,
+}
+
+pub fn push_sender_from_env() -> anyhow::Result<Option<PushSender>> {
+    let private_key = env::var("VAPID_PRIVATE_KEY")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    let subject = env::var("VAPID_SUBJECT")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    let public_key = env::var("VAPID_PUBLIC_KEY")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    let (Some(private_key), Some(subject), Some(public_key)) = (private_key, subject, public_key)
+    else {
+        warn!("VAPID keys or VAPID_SUBJECT are missing; background push is disabled");
+        return Ok(None);
+    };
+    let encryption_key = env::var("FIELD_ENCRYPTION_KEY").map_err(|_| {
+        anyhow::anyhow!("FIELD_ENCRYPTION_KEY is required for encrypted push subscriptions")
+    })?;
+    let encryption_key = hex::decode(encryption_key)?;
+    if encryption_key.len() != 32 {
+        anyhow::bail!("FIELD_ENCRYPTION_KEY must be exactly 32 bytes");
+    }
+    let cipher = Aes256Gcm::new_from_slice(&encryption_key)
+        .map_err(|_| anyhow::anyhow!("FIELD_ENCRYPTION_KEY is invalid"))?;
+    let vapid_key = VapidKey::from_str(&private_key)
+        .map_err(|_| anyhow::anyhow!("VAPID_PRIVATE_KEY is invalid"))?;
+    let client = WebPushClient::new(vapid_key, subject)?
+        .with_ttl(Duration::from_secs(3600))
+        .with_urgency(Urgency::High);
+    if client.public_key() != public_key {
+        anyhow::bail!("VAPID_PUBLIC_KEY does not match VAPID_PRIVATE_KEY");
+    }
+    info!("VAPID Web Push sender configured");
+    Ok(Some(PushSender { client, cipher }))
+}
+
+fn decrypt_push_field(cipher: &Aes256Gcm, encrypted: &[u8]) -> anyhow::Result<String> {
+    if encrypted.len() <= 12 {
+        anyhow::bail!("encrypted push subscription field is truncated");
+    }
+    let (nonce, ciphertext) = encrypted.split_at(12);
+    let plaintext = cipher
+        .decrypt(Nonce::from_slice(nonce), ciphertext)
+        .map_err(|_| anyhow::anyhow!("could not decrypt push subscription field"))?;
+    String::from_utf8(plaintext)
+        .map_err(|_| anyhow::anyhow!("push subscription field is not UTF-8"))
+}
+
+async fn send_push_notifications(
+    pool: &PgPool,
+    transport: &Client,
+    item: &OutboxItem,
+    site_id: Uuid,
+    severity: &str,
+    event_type: &str,
+    sender: &PushSender,
+) -> anyhow::Result<usize> {
+    let context = sqlx::query(
+        "SELECT s.name AS site_name, c.name AS camera_name FROM public.sites s
+         JOIN public.cameras c ON c.tenant_id = s.tenant_id AND c.site_id = s.id
+         JOIN public.incidents i ON i.tenant_id = s.tenant_id AND i.site_id = s.id AND i.camera_id = c.id
+         WHERE i.tenant_id = $1 AND i.id = $2"
+    ).bind(item.tenant_id).bind(item.incident_id).fetch_one(pool).await?;
+    let site_name: String = context.try_get("site_name")?;
+    let camera_name: String = context.try_get("camera_name")?;
+    let subscriptions = sqlx::query(
+        "SELECT ps.id, ps.contact_id, ps.endpoint_ciphertext, ps.p256dh_ciphertext, ps.auth_secret_ciphertext
+         FROM public.push_subscriptions ps
+         JOIN public.escalation_contacts ec ON ec.tenant_id = ps.tenant_id AND ec.id = ps.contact_id
+         WHERE ps.tenant_id = $1 AND ec.site_id = $2 AND ec.enabled = true AND ec.notify_push = true
+           AND ps.endpoint_ciphertext IS NOT NULL AND ps.p256dh_ciphertext IS NOT NULL AND ps.auth_secret_ciphertext IS NOT NULL
+         ORDER BY ec.sequence_order, ps.created_at"
+    ).bind(item.tenant_id).bind(site_id).fetch_all(pool).await?;
+
+    let payload = serde_json::to_vec(&json!({
+        "title": format!("{} security incident", severity.to_uppercase()),
+        "body": format!("{} · {} · {}", event_type.replace('_', " "), site_name, camera_name),
+        "tag": format!("incident-{}", item.incident_id),
+        "severity": severity,
+        "url": format!("/app?page=incidents&incident={}", item.incident_id)
+    }))?;
+    let mut sent = 0_usize;
+    let mut failed = 0_usize;
+    for row in subscriptions {
+        let subscription_id: Uuid = row.try_get("id")?;
+        let contact_id: Uuid = row.try_get("contact_id")?;
+        let delivery_id: Option<Uuid> = sqlx::query_scalar(
+            "INSERT INTO public.notification_deliveries
+             (tenant_id, incident_id, contact_id, push_subscription_id, channel, destination_key, status, attempts)
+             VALUES ($1, $2, $3, $4, 'web_push', $4::text, 'queued', 1)
+             ON CONFLICT (tenant_id, incident_id, channel, destination_key) DO UPDATE
+             SET status = 'queued', attempts = notification_deliveries.attempts + 1,
+                 last_error = NULL, updated_at = now()
+             WHERE notification_deliveries.status <> 'sent'
+             RETURNING id"
+        ).bind(item.tenant_id).bind(item.incident_id).bind(contact_id).bind(subscription_id)
+         .fetch_optional(pool).await?;
+        let Some(delivery_id) = delivery_id else {
+            continue;
+        };
+
+        let result = async {
+            let endpoint = decrypt_push_field(
+                &sender.cipher,
+                &row.try_get::<Vec<u8>, _>("endpoint_ciphertext")?,
+            )?;
+            let p256dh = decrypt_push_field(
+                &sender.cipher,
+                &row.try_get::<Vec<u8>, _>("p256dh_ciphertext")?,
+            )?;
+            let auth = decrypt_push_field(
+                &sender.cipher,
+                &row.try_get::<Vec<u8>, _>("auth_secret_ciphertext")?,
+            )?;
+            let subscription = Subscription {
+                endpoint,
+                keys: webpush::Keys { p256dh, auth },
+            };
+            subscription.validate()?;
+            let push_request = sender.client.request(&subscription, &payload)?;
+            let request: reqwest::Request = push_request.try_into()?;
+            let response = transport.execute(request).await.map_err(|error| {
+                anyhow::anyhow!("push transport failed: {}", error.without_url())
+            })?;
+            let status = response.status();
+            let body = response.bytes().await.unwrap_or_default();
+            webpush::check_response(status, &body)?;
+            Ok::<(), anyhow::Error>(())
+        }
+        .await;
+
+        match result {
+            Ok(()) => {
+                sqlx::query("UPDATE public.notification_deliveries SET status='sent', delivered_at=now(), updated_at=now(), last_error=NULL WHERE id=$1")
+                    .bind(delivery_id).execute(pool).await?;
+                sent += 1;
+            }
+            Err(error) => {
+                let message = error.to_string();
+                sqlx::query("UPDATE public.notification_deliveries SET status='failed', last_error=$2, updated_at=now() WHERE id=$1")
+                    .bind(delivery_id).bind(&message).execute(pool).await?;
+                if message.contains("404") || message.contains("410") {
+                    sqlx::query(
+                        "DELETE FROM public.push_subscriptions WHERE tenant_id=$1 AND id=$2",
+                    )
+                    .bind(item.tenant_id)
+                    .bind(subscription_id)
+                    .execute(pool)
+                    .await?;
+                }
+                warn!(incident_id=%item.incident_id, subscription_id=%subscription_id, "background push delivery failed");
+                failed += 1;
+            }
+        }
+    }
+    if failed > 0 {
+        anyhow::bail!(
+            "{failed} background push delivery attempt(s) failed; successful deliveries will not be repeated"
+        );
+    }
+    Ok(sent)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -200,6 +373,251 @@ async fn finish_item(
     Ok(())
 }
 
+async fn reserve_channel_delivery(
+    pool: &PgPool,
+    item: &OutboxItem,
+    contact_id: Uuid,
+    channel: &str,
+) -> anyhow::Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO public.notification_deliveries(tenant_id, incident_id, contact_id, channel, destination_key, status, attempts)
+         VALUES ($1,$2,$3,$4,$3::text,'queued',1)
+         ON CONFLICT (tenant_id, incident_id, channel, destination_key) DO UPDATE
+         SET status='queued', attempts=notification_deliveries.attempts+1, last_error=NULL, updated_at=now()
+         WHERE notification_deliveries.status NOT IN ('sent','skipped')
+         RETURNING id"
+    ).bind(item.tenant_id).bind(item.incident_id).bind(contact_id).bind(channel)
+     .fetch_optional(pool).await?)
+}
+
+async fn mark_channel_skipped(
+    pool: &PgPool,
+    item: &OutboxItem,
+    contact_id: Uuid,
+    channel: &str,
+    reason: &str,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO public.notification_deliveries(tenant_id, incident_id, contact_id, channel, destination_key, status, last_error)
+         VALUES ($1,$2,$3,$4,$3::text,'skipped',$5)
+         ON CONFLICT (tenant_id, incident_id, channel, destination_key) DO UPDATE
+         SET status='skipped', last_error=EXCLUDED.last_error, updated_at=now()
+         WHERE notification_deliveries.status <> 'sent'"
+    ).bind(item.tenant_id).bind(item.incident_id).bind(contact_id).bind(channel).bind(reason)
+     .execute(pool).await?;
+    Ok(())
+}
+
+async fn finish_channel_delivery(
+    pool: &PgPool,
+    id: Uuid,
+    result: anyhow::Result<Option<String>>,
+) -> anyhow::Result<()> {
+    match result {
+        Ok(reference) => {
+            sqlx::query("UPDATE public.notification_deliveries SET status='sent', provider_reference=$2, delivered_at=now(), updated_at=now(), last_error=NULL WHERE id=$1")
+                .bind(id).bind(reference).execute(pool).await?;
+        }
+        Err(error) => {
+            sqlx::query("UPDATE public.notification_deliveries SET status='failed', last_error=$2, updated_at=now() WHERE id=$1")
+                .bind(id).bind(error.to_string()).execute(pool).await?;
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+async fn send_optional_alerts(
+    pool: &PgPool,
+    client: &Client,
+    item: &OutboxItem,
+    site_id: Uuid,
+    severity: &str,
+    event_type: &str,
+) -> anyhow::Result<(usize, usize)> {
+    let context = sqlx::query(
+        "SELECT s.name AS site_name, c.name AS camera_name FROM public.sites s
+         JOIN public.cameras c ON c.tenant_id=s.tenant_id AND c.site_id=s.id
+         JOIN public.incidents i ON i.tenant_id=s.tenant_id AND i.site_id=s.id AND i.camera_id=c.id
+         WHERE i.tenant_id=$1 AND i.id=$2",
+    )
+    .bind(item.tenant_id)
+    .bind(item.incident_id)
+    .fetch_one(pool)
+    .await?;
+    let site_name: String = context.try_get("site_name")?;
+    let camera_name: String = context.try_get("camera_name")?;
+    let contacts = sqlx::query(
+        "SELECT id, email, phone_e164, notify_email, notify_whatsapp FROM public.escalation_contacts
+         WHERE tenant_id=$1 AND site_id=$2 AND enabled=true AND (notify_email=true OR notify_whatsapp=true)
+         ORDER BY sequence_order"
+    ).bind(item.tenant_id).bind(site_id).fetch_all(pool).await?;
+
+    let resend_key = env::var("RESEND_API_KEY")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let email_from = env::var("ALERT_EMAIL_FROM")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let wa_token = env::var("WHATSAPP_ACCESS_TOKEN")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let wa_phone_id = env::var("WHATSAPP_PHONE_NUMBER_ID")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let wa_template = env::var("WHATSAPP_TEMPLATE_NAME")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let wa_language = env::var("WHATSAPP_TEMPLATE_LANGUAGE").unwrap_or_else(|_| "en".to_owned());
+    let wa_version = env::var("WHATSAPP_GRAPH_API_VERSION").unwrap_or_else(|_| "v27.0".to_owned());
+    let app_url = env::var("GUARD_APP_URL")
+        .unwrap_or_else(|_| "https://melyqraguard.melyqratech.site/app".to_owned());
+    let mut email_sent = 0_usize;
+    let mut whatsapp_sent = 0_usize;
+    let mut failures = Vec::new();
+
+    for contact in contacts {
+        let contact_id: Uuid = contact.try_get("id")?;
+        let email: Option<String> = contact.try_get("email")?;
+        let phone: Option<String> = contact.try_get("phone_e164")?;
+        let notify_email: bool = contact.try_get("notify_email")?;
+        let notify_whatsapp: bool = contact.try_get("notify_whatsapp")?;
+
+        if notify_email {
+            if let (Some(key), Some(from), Some(to)) = (&resend_key, &email_from, email.as_deref())
+            {
+                if let Some(delivery_id) =
+                    reserve_channel_delivery(pool, item, contact_id, "email").await?
+                {
+                    let response = client.post("https://api.resend.com/emails")
+                        .bearer_auth(key)
+                        .header("Idempotency-Key", format!("guard-{}-{}", item.incident_id, contact_id))
+                        .json(&json!({
+                            "from": from,
+                            "to": [to],
+                            "subject": format!("Melyqra Guard: {} incident at {}", severity.to_uppercase(), site_name),
+                            "text": format!("{} security incident detected at {} on camera {}. Review incident {}: {}", event_type.replace('_', " "), site_name, camera_name, item.incident_id, app_url)
+                        }))
+                        .send().await
+                        .map_err(|error| anyhow::anyhow!("email provider request failed: {}", error.without_url()));
+                    let result = match response {
+                        Ok(response) if response.status().is_success() => {
+                            let body: serde_json::Value = response.json().await.unwrap_or_default();
+                            Ok(body
+                                .get("id")
+                                .and_then(|value| value.as_str())
+                                .map(str::to_owned))
+                        }
+                        Ok(response) => Err(anyhow::anyhow!(
+                            "email provider returned HTTP {}",
+                            response.status()
+                        )),
+                        Err(error) => Err(error),
+                    };
+                    match finish_channel_delivery(pool, delivery_id, result).await {
+                        Ok(()) => email_sent += 1,
+                        Err(error) => failures.push(error.to_string()),
+                    }
+                }
+            } else {
+                mark_channel_skipped(
+                    pool,
+                    item,
+                    contact_id,
+                    "email",
+                    "email provider or recipient address is not configured",
+                )
+                .await?;
+            }
+        }
+
+        if notify_whatsapp {
+            if let (Some(token), Some(phone_id), Some(template), Some(to)) =
+                (&wa_token, &wa_phone_id, &wa_template, phone.as_deref())
+            {
+                if !phone_id.bytes().all(|b| b.is_ascii_digit()) || !wa_version.starts_with('v') {
+                    mark_channel_skipped(
+                        pool,
+                        item,
+                        contact_id,
+                        "whatsapp",
+                        "WhatsApp phone number ID or Graph API version is invalid",
+                    )
+                    .await?;
+                    continue;
+                }
+                if let Some(delivery_id) =
+                    reserve_channel_delivery(pool, item, contact_id, "whatsapp").await?
+                {
+                    let url = format!(
+                        "https://graph.facebook.com/{}/{}/messages",
+                        wa_version, phone_id
+                    );
+                    let response = client
+                        .post(url)
+                        .bearer_auth(token)
+                        .json(&json!({
+                            "messaging_product": "whatsapp",
+                            "to": to.trim_start_matches('+'),
+                            "type": "template",
+                            "biz_opaque_callback_data": format!("guard-delivery:{}", delivery_id),
+                            "template": {
+                                "name": template,
+                                "language": { "code": wa_language },
+                                "components": [{
+                                    "type": "body",
+                                    "parameters": [
+                                        { "type": "text", "text": severity.to_uppercase() },
+                                        { "type": "text", "text": site_name },
+                                        { "type": "text", "text": camera_name },
+                                        { "type": "text", "text": event_type.replace('_', " ") }
+                                    ]
+                                }]
+                            }
+                        }))
+                        .send()
+                        .await
+                        .map_err(|error| {
+                            anyhow::anyhow!(
+                                "WhatsApp provider request failed: {}",
+                                error.without_url()
+                            )
+                        });
+                    let result = match response {
+                        Ok(response) if response.status().is_success() => {
+                            let body: serde_json::Value = response.json().await.unwrap_or_default();
+                            Ok(body
+                                .get("messages")
+                                .and_then(|v| v.get(0))
+                                .and_then(|v| v.get("id"))
+                                .and_then(|v| v.as_str())
+                                .map(str::to_owned))
+                        }
+                        Ok(response) => Err(anyhow::anyhow!(
+                            "WhatsApp provider returned HTTP {}",
+                            response.status()
+                        )),
+                        Err(error) => Err(error),
+                    };
+                    match finish_channel_delivery(pool, delivery_id, result).await {
+                        Ok(()) => whatsapp_sent += 1,
+                        Err(error) => failures.push(error.to_string()),
+                    }
+                }
+            } else {
+                mark_channel_skipped(pool, item, contact_id, "whatsapp", "WhatsApp Cloud API credentials, approved template or recipient number are not configured").await?;
+            }
+        }
+    }
+    if !failures.is_empty() {
+        anyhow::bail!(
+            "one or more optional alert deliveries failed: {}",
+            failures.join("; ")
+        );
+    }
+    Ok((email_sent, whatsapp_sent))
+}
+
 /// Atomically reserve a camera's voice-alert window. The upsert serializes
 /// concurrent incidents from the same camera, so only one worker can dispatch
 /// a call during the configured cooldown interval.
@@ -240,10 +658,11 @@ async fn process_item(
     client: &Client,
     webhook_url: Option<&str>,
     webhook_token: Option<&str>,
+    push_sender: Option<&PushSender>,
     item: &OutboxItem,
 ) -> anyhow::Result<()> {
     let incident = sqlx::query(
-        "SELECT id, site_id, camera_id, severity::text AS severity, status::text AS status, description \
+        "SELECT id, site_id, camera_id, severity::text AS severity, status::text AS status, description, event_type \
          FROM public.incidents WHERE tenant_id = $1 AND id = $2",
     )
     .bind(item.tenant_id)
@@ -260,24 +679,56 @@ async fn process_item(
     let severity: String = incident.try_get("severity")?;
     let incident_status: String = incident.try_get("status")?;
     let description: String = incident.try_get("description")?;
+    let event_type: String = incident.try_get("event_type")?;
 
     if incident_status != "open" {
         finish_item(pool, item, "completed", None).await?;
         return Ok(());
     }
 
-    // The SmartPremises mobile app reads the authenticated incident feed directly.
-    // Without an explicitly configured voice webhook, do not retry a provider call
-    // forever or make an external call; keep the incident open for in-app response.
+    let mut channel_errors = Vec::new();
+    let push_sent = if let Some(sender) = push_sender {
+        match send_push_notifications(pool, client, item, site_id, &severity, &event_type, sender)
+            .await
+        {
+            Ok(sent) => sent,
+            Err(error) => {
+                channel_errors.push(error.to_string());
+                0
+            }
+        }
+    } else {
+        0
+    };
+    let (email_sent, whatsapp_sent) =
+        match send_optional_alerts(pool, client, item, site_id, &severity, &event_type).await {
+            Ok(counts) => counts,
+            Err(error) => {
+                channel_errors.push(error.to_string());
+                (0, 0)
+            }
+        };
+    if !channel_errors.is_empty() {
+        anyhow::bail!(
+            "one or more incident notification channels failed: {}",
+            channel_errors.join("; ")
+        );
+    }
+
+    // The mobile incident feed remains a fallback. Failed device deliveries are retried;
+    // successful devices are not notified twice.
     if !voice_webhook_enabled(webhook_url) {
-        finish_item(
-            pool,
-            item,
-            "completed",
-            Some("mobile app is the primary alert channel; no voice provider configured"),
-        )
-        .await?;
-        info!(incident_id = %item.incident_id, "incident left open for SmartPremises mobile app response");
+        let reason = if push_sender.is_none() {
+            Some(
+                "background push sender is not configured; mobile feed polling remains the fallback",
+            )
+        } else if push_sent == 0 {
+            Some("no active device push subscriptions are registered for this site")
+        } else {
+            None
+        };
+        finish_item(pool, item, "completed", reason).await?;
+        info!(incident_id = %item.incident_id, push_deliveries = push_sent, email_deliveries = email_sent, whatsapp_deliveries = whatsapp_sent, "incident alert escalation processed");
         return Ok(());
     }
 
@@ -447,10 +898,22 @@ pub async fn process_batch(
     webhook_url: Option<&str>,
     webhook_token: Option<&str>,
 ) -> anyhow::Result<usize> {
+    process_batch_with_push(pool, client, webhook_url, webhook_token, None).await
+}
+
+pub async fn process_batch_with_push(
+    pool: &PgPool,
+    client: &Client,
+    webhook_url: Option<&str>,
+    webhook_token: Option<&str>,
+    push_sender: Option<&PushSender>,
+) -> anyhow::Result<usize> {
     let items = claim_batch(pool, 10).await?;
     let count = items.len();
     for item in items {
-        if let Err(error) = process_item(pool, client, webhook_url, webhook_token, &item).await {
+        if let Err(error) =
+            process_item(pool, client, webhook_url, webhook_token, push_sender, &item).await
+        {
             let reason = error.to_string();
             let _ = finish_item(pool, &item, "failed", Some(&reason)).await;
             warn!(outbox_id = item.id, %error, "could not process escalation event");
@@ -501,6 +964,45 @@ mod tests {
     #[test]
     fn equal_quiet_start_and_end_means_no_quiet_window() {
         assert!(!is_quiet_hours(time("22:00"), time("08:00"), time("08:00")));
+    }
+
+    #[test]
+    fn web_push_payload_is_encrypted_and_decryptable_by_the_registered_browser() {
+        let server_key = VapidKey::generate();
+        let client = WebPushClient::new(server_key, "mailto:security@melyqratech.site").unwrap();
+        let browser = webpush::UserAgent::generate();
+        let subscription =
+            browser.subscription("https://updates.push.services.mozilla.com/wpush/v2/test");
+        let payload =
+            br#"{"title":"HIGH security incident","body":"restricted zone at Main site"}"#;
+        let request = client.request(&subscription, payload).unwrap();
+        assert_eq!(request.method(), "POST");
+        assert_eq!(
+            request.headers().get("content-encoding").unwrap(),
+            "aes128gcm"
+        );
+        assert_eq!(browser.decrypt(request.body()).unwrap(), payload);
+    }
+
+    #[test]
+    fn push_subscription_secret_decryption_uses_the_shared_field_key() {
+        let cipher = Aes256Gcm::new_from_slice(&[9_u8; 32]).unwrap();
+        let nonce = [4_u8; 12];
+        let ciphertext = cipher
+            .encrypt(
+                Nonce::from_slice(&nonce),
+                b"https://updates.push.services.mozilla.com/secret".as_slice(),
+            )
+            .unwrap();
+        let mut stored = nonce.to_vec();
+        stored.extend(ciphertext);
+        assert_eq!(
+            decrypt_push_field(&cipher, &stored).unwrap(),
+            "https://updates.push.services.mozilla.com/secret"
+        );
+        assert!(
+            decrypt_push_field(&Aes256Gcm::new_from_slice(&[8_u8; 32]).unwrap(), &stored).is_err()
+        );
     }
 
     #[test]

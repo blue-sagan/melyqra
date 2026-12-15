@@ -157,3 +157,38 @@ GitHub Actions runs Rust format/lint/tests, Python inference tests, dashboard te
 - Mobile notifications currently use authenticated incident-feed polling every 15 seconds while the PWA is open. The service worker is installable and prepared to display Web Push events, but background delivery while the app is closed is not enabled because a server-side push sender and per-device push-subscription endpoints have not yet been implemented. No third-party voice or SMS provider is configured or called by the dispatcher.
 - No live RTSP cameras have been connected or performance-tested from this workspace.
 - Deployment to a production host and DNS/TLS setup have not been completed by this repository build pass.
+
+## Incident notification delivery
+
+The incident outbox supports three opt-in channels per escalation contact:
+
+- **Web Push** for installed browser/PWA devices, using VAPID and encrypted subscription secrets.
+- **Email** through the Resend transactional email API.
+- **WhatsApp** through the Meta WhatsApp Cloud API and an approved message template.
+
+### Web Push setup
+
+Generate a stable P-256 VAPID key pair on a trusted workstation:
+
+```powershell
+node scripts/generate-vapid-keys.mjs
+```
+
+Set the resulting `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` on both the API and escalation worker. Use the same `FIELD_ENCRYPTION_KEY` (64 hex characters) already used by the API. Keep the VAPID pair stable; rotating it requires devices to subscribe again.
+
+### Optional email setup
+
+Set `RESEND_API_KEY` and `ALERT_EMAIL_FROM` on the escalation worker. Verify the sender domain with Resend before sending to operators. A contact must have an email address and opt in to email alerts.
+
+### Optional WhatsApp setup
+
+Set `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, and `WHATSAPP_TEMPLATE_NAME`. Optional settings are `WHATSAPP_TEMPLATE_LANGUAGE` (defaults to `en`), `WHATSAPP_GRAPH_API_VERSION` (defaults to `v27.0`), and `GUARD_APP_URL`.
+
+Create and get approval for a WhatsApp utility template with four body text parameters in this order: **severity**, **site name**, **camera name**, and **event type**. A contact must have an E.164 phone number and opt in to WhatsApp alerts. The worker sends template messages so alerts can be initiated outside the 24-hour customer-service window.
+
+### Delivery behavior
+
+Each channel is recorded in `public.notification_deliveries`. Successful destinations are not re-sent when another destination fails and the outbox retries. Missing provider configuration is recorded as skipped; provider errors are recorded as failed. The dashboard's authenticated incident-feed polling remains the fallback while background push is unavailable.
+
+Do not put provider tokens or VAPID private keys in the dashboard build, browser storage, or source control. Configure them as secrets in the backend runtime.
+

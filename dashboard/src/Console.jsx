@@ -7,7 +7,7 @@ import {
   Users, Video, X, CalendarDays
 } from "lucide-react";
 import { api, apiBlob, clearApiKey, downloadAttendanceCsv, getApiKey, setApiKey } from "./api.js";
-import { findNewIncidents, formatIncidentNotification } from "./device-alerts.js";
+import { decodeVapidPublicKey, findNewIncidents, formatIncidentNotification } from "./device-alerts.js";
 
 const navigation = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
@@ -152,22 +152,158 @@ function MobileDeviceControls() {
 }
 
 function MobileAlertsPage() {
+  const [sites, setSites] = useState([]);
+  const [contacts, setContacts] = useState([]);
+  const [pushConfig, setPushConfig] = useState({ enabled: false, public_key: null });
+  const [siteId, setSiteId] = useState("");
+  const [contactId, setContactId] = useState("");
+  const [registered, setRegistered] = useState(() => Boolean(localStorage.getItem("melyqraGuard.pushSubscriptionId")));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [contactForm, setContactForm] = useState({ display_name: "", role_name: "Site operator", phone_e164: "", email: "", sequence_order: 1, notify_push: true, notify_email: false, notify_whatsapp: false });
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([api("/api/v1/sites"), api("/api/v1/push/config")])
+      .then(([locations, config]) => {
+        if (!active) return;
+        setSites(locations);
+        setPushConfig(config);
+        setSiteId(locations[0]?.id || "");
+      })
+      .catch((err) => setError(errorMessage(err)));
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!siteId) { setContacts([]); setContactId(""); return; }
+    let active = true;
+    api(`/api/v1/escalation/contacts?site_id=${encodeURIComponent(siteId)}`)
+      .then((items) => {
+        if (!active) return;
+        setContacts(items);
+        setContactId(items.find((item) => item.enabled)?.id || "");
+      })
+      .catch((err) => { if (active) setError(errorMessage(err)); });
+    return () => { active = false; };
+  }, [siteId]);
+
+  async function createContact(event) {
+    event.preventDefault();
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const contact = await api("/api/v1/escalation/contacts", {
+        method: "POST",
+        body: JSON.stringify({
+          ...contactForm,
+          site_id: siteId,
+          phone_e164: contactForm.phone_e164.trim() || null,
+          email: contactForm.email.trim() || null,
+          voip_target: null,
+          sequence_order: Number(contactForm.sequence_order)
+        })
+      });
+      const refreshed = await api(`/api/v1/escalation/contacts?site_id=${encodeURIComponent(siteId)}`);
+      setContacts(refreshed);
+      setContactId(contact.id);
+      setMessage("Escalation contact saved. You can now register this device to receive its alerts.");
+    } catch (err) { setError(errorMessage(err)); }
+    finally { setBusy(false); }
+  }
+
+  async function registerDevice() {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      if (!pushConfig.enabled || !pushConfig.public_key) throw new Error("Background push is not configured on the server yet.");
+      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+        throw new Error("This browser does not support installed-app push notifications. Use a current Android Chrome or iPhone Safari version.");
+      }
+      if (!siteId || !contactId) throw new Error("Choose a site and an enabled escalation contact first.");
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") throw new Error("Notification permission was not granted.");
+      const registration = await navigator.serviceWorker.ready;
+      let subscription = await registration.pushManager.getSubscription();
+      if (!subscription) {
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: decodeVapidPublicKey(pushConfig.public_key)
+        });
+      }
+      const saved = await api("/api/v1/push-subscriptions", {
+        method: "POST",
+        body: JSON.stringify({ site_id: siteId, contact_id: contactId, ...subscription.toJSON() })
+      });
+      localStorage.setItem("melyqraGuard.pushSubscriptionId", saved.id);
+      localStorage.setItem("melyqraGuard.deviceAlerts", "enabled");
+      setRegistered(true);
+      setMessage("This device is registered. New incidents can now reach it when the app is closed, subject to the browser and push service being online.");
+    } catch (err) { setError(errorMessage(err)); }
+    finally { setBusy(false); }
+  }
+
+  async function removeDevice() {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const id = localStorage.getItem("melyqraGuard.pushSubscriptionId");
+      if (id) await api(`/api/v1/push-subscriptions/${id}`, { method: "DELETE" });
+      const registration = await navigator.serviceWorker?.getRegistration();
+      const subscription = await registration?.pushManager?.getSubscription();
+      if (subscription) await subscription.unsubscribe();
+      localStorage.removeItem("melyqraGuard.pushSubscriptionId");
+      setRegistered(false);
+      setMessage("This device has been unsubscribed from background alerts.");
+    } catch (err) { setError(errorMessage(err)); }
+    finally { setBusy(false); }
+  }
+
   return <>
-    <PageHeading eyebrow="SMARTPREMISES MOBILE" title="Mobile alerts & response" description="Install Melyqra Guard on your phone and receive security incident notifications on the device."/>
+    <PageHeading eyebrow="SMARTPREMISES MOBILE" title="Mobile alerts & response" description="Register this device for server-delivered incident notifications, even when the app is not open."/>
+    <ErrorBox error={error}/>{message && <div className="alert success"><Check size={16}/>{message}</div>}
     <div className="content-grid">
       <section className="panel">
-        <div className="panel-head"><div><h2>Set up this device</h2><p>Use the controls in the top bar to enable alerts and install the app.</p></div><Smartphone size={20}/></div>
-        <div className="mobile-setup-steps">
-          <div><span>1</span><section><b>Install Melyqra Guard</b><p>On supported Android browsers, choose Install app. On iPhone, use Share then Add to Home Screen.</p></section></div>
-          <div><span>2</span><section><b>Allow notifications</b><p>Tap Enable alerts and grant notification permission when your browser asks.</p></section></div>
-          <div><span>3</span><section><b>Keep the app active for live monitoring</b><p>While signed in and running, Melyqra Guard checks the incident feed every 15 seconds and raises a device notification for new open incidents.</p></section></div>
+        <div className="panel-head"><div><h2>Register this device</h2><p>Choose the site and the operator who should receive its security alerts.</p></div><Smartphone size={20}/></div>
+        <div className="stack-form">
+          <label>Site<select value={siteId} onChange={(event) => setSiteId(event.target.value)} disabled={!sites.length}>
+            {sites.map((site) => <option value={site.id} key={site.id}>{site.name}</option>)}
+          </select></label>
+          <label>Alert recipient<select value={contactId} onChange={(event) => setContactId(event.target.value)} disabled={!contacts.length}>
+            <option value="">Select an escalation contact</option>
+            {contacts.filter((item) => item.enabled).map((item) => <option value={item.id} key={item.id}>{item.display_name} · {item.role_name}</option>)}
+          </select></label>
+          {!contacts.length && siteId && <div className="notice compact"><AlertTriangle size={17}/><span>No escalation contacts are configured for this site. Add the first recipient below.</span></div>}
+          <div className="inline-actions">
+            <button className="btn primary" onClick={registerDevice} disabled={busy || !pushConfig.enabled || !siteId || !contactId}>
+              {busy ? <LoaderCircle size={15} className="spin"/> : <BellRing size={15}/>} Register background alerts
+            </button>
+            {registered && <button className="btn secondary" onClick={removeDevice} disabled={busy}>Remove this device</button>}
+          </div>
+          {!pushConfig.enabled && <p className="fine-print">The API has not published its VAPID public key yet. Configure the VAPID key pair and restart the API before registering devices.</p>}
         </div>
       </section>
       <section className="panel">
-        <div className="panel-head"><div><h2>Alert delivery status</h2><p>Current mobile delivery capabilities</p></div><BellRing size={20}/></div>
-        <div className="device-status-row"><span className="status-dot"/><div><b>In-app device notifications</b><small>Available while this app is open and connected.</small></div><Status value="available"/></div>
-        <div className="device-status-row pending"><span className="status-dot"/><div><b>Background push while app is closed</b><small>Requires a server-side Web Push sender and registered device subscriptions; not yet enabled.</small></div><Status value="not configured"/></div>
-        <div className="notice compact"><ShieldCheck size={17}/><span>Incidents remain open until an authorized operator acknowledges or resolves them. A notification is not proof that a person has received or acted on an alert.</span></div>
+        <div className="panel-head"><div><h2>Add an escalation contact</h2><p>Push notifications are delivered to devices registered for this contact.</p></div><Users size={20}/></div>
+        <form className="stack-form" onSubmit={createContact}>
+          <label>Contact name<input value={contactForm.display_name} onChange={(event) => setContactForm({...contactForm, display_name: event.target.value})} required maxLength={120}/></label>
+          <div className="form-row">
+            <label>Role<input value={contactForm.role_name} onChange={(event) => setContactForm({...contactForm, role_name: event.target.value})} required maxLength={80}/></label>
+            <label>Escalation order<input type="number" min="1" max="20" value={contactForm.sequence_order} onChange={(event) => setContactForm({...contactForm, sequence_order: event.target.value})} required/></label>
+          </div>
+          <label>Phone (international format)<input value={contactForm.phone_e164} onChange={(event) => setContactForm({...contactForm, phone_e164: event.target.value})} placeholder="+2547..."/></label>
+          <label>Email<input type="email" value={contactForm.email} onChange={(event) => setContactForm({...contactForm, email: event.target.value})} placeholder="operator@example.com"/></label>
+          <div className="alert-preferences">
+            <label><input type="checkbox" checked={contactForm.notify_push} onChange={(event) => setContactForm({...contactForm, notify_push: event.target.checked})}/> Push notifications</label>
+            <label><input type="checkbox" checked={contactForm.notify_email} onChange={(event) => setContactForm({...contactForm, notify_email: event.target.checked})}/> Email alerts</label>
+            <label><input type="checkbox" checked={contactForm.notify_whatsapp} onChange={(event) => setContactForm({...contactForm, notify_whatsapp: event.target.checked})}/> WhatsApp alerts</label>
+          </div>
+          <button className="btn secondary" disabled={busy || !siteId || !contactForm.display_name.trim() || (contactForm.notify_email && !contactForm.email.trim()) || (contactForm.notify_whatsapp && !contactForm.phone_e164.trim())}>Save escalation contact</button>
+        </form>
+      </section>
+      <section className="panel">
+        <div className="panel-head"><div><h2>Alert delivery status</h2><p>Delivery readiness for this browser</p></div><BellRing size={20}/></div>
+        <div className="device-status-row"><span className="status-dot"/><div><b>In-app incident polling</b><small>Fallback while the dashboard is open and connected.</small></div><Status value="available"/></div>
+        <div className={pushConfig.enabled ? "device-status-row" : "device-status-row pending"}><span className="status-dot"/><div><b>Server-side background push</b><small>{registered ? "A device subscription is saved for the selected recipient." : "Requires VAPID keys, notification permission and a registered device subscription."}</small></div><Status value={registered ? "registered" : pushConfig.enabled ? "ready to register" : "not configured"}/></div>
+        <div className="notice compact"><ShieldCheck size={17}/><span>Incidents remain open until an authorized operator acknowledges or resolves them. Push services confirm acceptance, not that a person has read or acted on an alert.</span></div>
       </section>
     </div>
   </>;
@@ -442,7 +578,7 @@ function AttendancePage() {
 }
 
 function IncidentsPage() {
-  const [incidents,setIncidents]=useState([]);const [status,setStatus]=useState("open");const [loading,setLoading]=useState(true);const [error,setError]=useState("");const [evidenceUrl,setEvidenceUrl]=useState("");const [evidenceType,setEvidenceType]=useState("snapshot");
+  const [incidents,setIncidents]=useState([]);const [status,setStatus]=useState("open");const [loading,setLoading]=useState(true);const [error,setError]=useState("");const [evidenceUrl,setEvidenceUrl]=useState("");const [evidenceType,setEvidenceType]=useState("snapshot");const [deliveryOpen,setDeliveryOpen]=useState("");const [deliveryRows,setDeliveryRows]=useState({});
   async function refresh(){setLoading(true);setError("");try{setIncidents(await api(`/api/v1/incidents?status=${status}&limit=200`));}catch(e){setError(errorMessage(e));}finally{setLoading(false);}}
   useEffect(()=>{refresh();},[status]);
   async function update(id,newStatus){const note=window.prompt("Review note (optional):","");try{await api(`/api/v1/incidents/${id}`,{method:"PATCH",body:JSON.stringify({status:newStatus,review_note:note||null})});refresh();}catch(e){setError(errorMessage(e));}}
@@ -453,13 +589,23 @@ function IncidentsPage() {
       setEvidenceUrl(URL.createObjectURL(blob));
     }catch(e){setError(errorMessage(e));}
   }
+  async function toggleDeliveries(id){
+    if(deliveryOpen===id){setDeliveryOpen("");return;}
+    setDeliveryOpen(id);
+    if(deliveryRows[id])return;
+    try{
+      const rows=await api(`/api/v1/incidents/${id}/deliveries`);
+      setDeliveryRows(current=>({...current,[id]:rows}));
+    }catch(e){setError(errorMessage(e));}
+  }
   return <>
     <PageHeading eyebrow="SECURITY OPERATIONS" title="Incident review" description="Review zone breaches, tripwire events and snapshots reported by connected edge nodes." action={<button className="btn secondary" onClick={refresh}><RefreshCw size={15}/> Refresh</button>}/>
     <ErrorBox error={error}/>
     <section className="panel"><div className="filter-bar"><label>Incident status<select value={status} onChange={e=>setStatus(e.target.value)}><option value="open">Open</option><option value="acknowledged">Acknowledged</option><option value="resolved">Resolved</option><option value="false_positive">False positive</option></select></label></div>
     {loading?<Loading/>:incidents.length?<div className="incident-list">{incidents.map(item=><article className="incident-card" key={item.id}>
       <div className="incident-icon"><AlertTriangle size={19}/></div><div className="incident-main"><div className="incident-title"><strong>{item.event_type.replaceAll("_"," ")}</strong><Severity value={item.severity}/><Status value={item.status}/></div><p>{item.description}</p><div className="incident-meta"><span><Clock3 size={13}/>{new Date(item.detected_at).toLocaleString()}</span><span>Confidence {(item.confidence*100).toFixed(0)}%</span><span>Camera {item.camera_id.slice(0,8)}</span></div>
-        <div className="incident-actions"><button type="button" onClick={()=>viewEvidence(item.id)} className="text-button">View snapshot <ChevronRight size={13}/></button>{item.status==="open"&&<><button className="text-button" onClick={()=>update(item.id,"acknowledged")}>Acknowledge</button><button className="text-button" onClick={()=>update(item.id,"resolved")}>Resolve</button><button className="text-button danger-text" onClick={()=>update(item.id,"false_positive")}>False positive</button></>}</div>
+        <div className="incident-actions"><button type="button" onClick={()=>viewEvidence(item.id)} className="text-button">View snapshot <ChevronRight size={13}/></button><button type="button" onClick={()=>toggleDeliveries(item.id)} className="text-button">Delivery log</button>{item.status==="open"&&<><button className="text-button" onClick={()=>update(item.id,"acknowledged")}>Acknowledge</button><button className="text-button" onClick={()=>update(item.id,"resolved")}>Resolve</button><button className="text-button danger-text" onClick={()=>update(item.id,"false_positive")}>False positive</button></>}</div>
+        {deliveryOpen===item.id&&<div className="delivery-log">{(deliveryRows[item.id]||[]).length?(deliveryRows[item.id]||[]).map((delivery,index)=><div className="delivery-log-item" key={delivery.channel+index}><div><strong>{delivery.channel.replace("_"," ")}</strong><small>{delivery.attempts} attempt(s) · {delivery.delivered_at?new Date(delivery.delivered_at).toLocaleString():"not delivered"}</small>{delivery.last_error&&<small className="delivery-error">{delivery.last_error}</small>}</div><Status value={delivery.status}/></div>):<small>No delivery records yet. The escalation worker may still be processing this incident, or no channel is enabled for its contacts.</small>}</div>}
       </div></article>)}</div>:<Empty icon={ShieldCheck} title="No incidents in this view" text="New security events will be listed for operator review."/>}
     </section>
     {evidenceUrl&&<Modal title={evidenceType==="clip"?"Incident video evidence":"Incident snapshot"} onClose={()=>{URL.revokeObjectURL(evidenceUrl);setEvidenceUrl("");}}>{evidenceType==="clip"?<video className="evidence-image" src={evidenceUrl} controls autoPlay/>:<img src={evidenceUrl} alt="Incident snapshot" className="evidence-image"/>}</Modal>}

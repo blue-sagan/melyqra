@@ -1,7 +1,15 @@
 ﻿import { describe, expect, it } from "vitest";
-import { findNewIncidents, formatIncidentNotification } from "./device-alerts.js";
+import { decodeVapidPublicKey, findNewIncidents, formatIncidentNotification } from "./device-alerts.js";
 
 describe("mobile device incident alerts", () => {
+  it("decodes an unpadded URL-safe VAPID public key", () => {
+    expect(Array.from(decodeVapidPublicKey("AQID"))).toEqual([1, 2, 3]);
+  });
+
+  it("rejects a missing VAPID public key", () => {
+    expect(() => decodeVapidPublicKey("")).toThrow("not configured");
+  });
+
   it("only returns newly observed open incidents", () => {
     const incidents = [
       { id: "known", status: "open", severity: "high", event_type: "restricted_zone" },
