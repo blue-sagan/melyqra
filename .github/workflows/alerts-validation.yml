@@ -1,0 +1,55 @@
+name: Guard alerts validation
+
+on:
+  push:
+    branches: [feat/guard-alerts-push]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/rust-api/**"
+      - "crates/rust-escalator/**"
+      - "dashboard/**"
+      - "supabase/migrations/**"
+      - "scripts/**"
+      - ".github/workflows/alerts-validation.yml"
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/rust-api/**"
+      - "crates/rust-escalator/**"
+      - "dashboard/**"
+      - "supabase/migrations/**"
+      - "scripts/**"
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Workspace tests
+        run: cargo test --workspace --locked
+
+  dashboard:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - run: npm ci
+      - run: npm test -- --run
+      - run: npm run build
