@@ -161,7 +161,7 @@ function MobileAlertsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [contactForm, setContactForm] = useState({ display_name: "", role_name: "Site operator", phone_e164: "", email: "", sequence_order: 1 });
+  const [contactForm, setContactForm] = useState({ display_name: "", role_name: "Site operator", phone_e164: "", email: "", sequence_order: 1, notify_push: true, notify_email: false, notify_whatsapp: false });
 
   useEffect(() => {
     let active = true;
@@ -291,7 +291,12 @@ function MobileAlertsPage() {
           </div>
           <label>Phone (international format)<input value={contactForm.phone_e164} onChange={(event) => setContactForm({...contactForm, phone_e164: event.target.value})} placeholder="+2547..."/></label>
           <label>Email<input type="email" value={contactForm.email} onChange={(event) => setContactForm({...contactForm, email: event.target.value})} placeholder="operator@example.com"/></label>
-          <button className="btn secondary" disabled={busy || !siteId || !contactForm.display_name.trim()}>Save escalation contact</button>
+          <div className="alert-preferences">
+            <label><input type="checkbox" checked={contactForm.notify_push} onChange={(event) => setContactForm({...contactForm, notify_push: event.target.checked})}/> Push notifications</label>
+            <label><input type="checkbox" checked={contactForm.notify_email} onChange={(event) => setContactForm({...contactForm, notify_email: event.target.checked})}/> Email alerts</label>
+            <label><input type="checkbox" checked={contactForm.notify_whatsapp} onChange={(event) => setContactForm({...contactForm, notify_whatsapp: event.target.checked})}/> WhatsApp alerts</label>
+          </div>
+          <button className="btn secondary" disabled={busy || !siteId || !contactForm.display_name.trim() || (contactForm.notify_email && !contactForm.email.trim()) || (contactForm.notify_whatsapp && !contactForm.phone_e164.trim())}>Save escalation contact</button>
         </form>
       </section>
       <section className="panel">
