@@ -334,6 +334,166 @@ async fn finish_item(
     Ok(())
 }
 
+
+async fn reserve_channel_delivery(
+    pool: &PgPool, item: &OutboxItem, contact_id: Uuid, channel: &str
+) -> anyhow::Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO public.notification_deliveries(tenant_id, incident_id, contact_id, channel, destination_key, status, attempts)
+         VALUES ($1,$2,$3,$4,$3::text,'queued',1)
+         ON CONFLICT (tenant_id, incident_id, channel, destination_key) DO UPDATE
+         SET status='queued', attempts=notification_deliveries.attempts+1, last_error=NULL, updated_at=now()
+         WHERE notification_deliveries.status NOT IN ('sent','skipped')
+         RETURNING id"
+    ).bind(item.tenant_id).bind(item.incident_id).bind(contact_id).bind(channel)
+     .fetch_optional(pool).await?)
+}
+
+async fn mark_channel_skipped(
+    pool: &PgPool, item: &OutboxItem, contact_id: Uuid, channel: &str, reason: &str
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO public.notification_deliveries(tenant_id, incident_id, contact_id, channel, destination_key, status, last_error)
+         VALUES ($1,$2,$3,$4,$3::text,'skipped',$5)
+         ON CONFLICT (tenant_id, incident_id, channel, destination_key) DO UPDATE
+         SET status='skipped', last_error=EXCLUDED.last_error, updated_at=now()
+         WHERE notification_deliveries.status <> 'sent'"
+    ).bind(item.tenant_id).bind(item.incident_id).bind(contact_id).bind(channel).bind(reason)
+     .execute(pool).await?;
+    Ok(())
+}
+
+async fn finish_channel_delivery(
+    pool: &PgPool, id: Uuid, result: anyhow::Result<Option<String>>
+) -> anyhow::Result<()> {
+    match result {
+        Ok(reference) => {
+            sqlx::query("UPDATE public.notification_deliveries SET status='sent', provider_reference=$2, delivered_at=now(), updated_at=now(), last_error=NULL WHERE id=$1")
+                .bind(id).bind(reference).execute(pool).await?;
+        }
+        Err(error) => {
+            sqlx::query("UPDATE public.notification_deliveries SET status='failed', last_error=$2, updated_at=now() WHERE id=$1")
+                .bind(id).bind(error.to_string()).execute(pool).await?;
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+async fn send_optional_alerts(
+    pool: &PgPool, client: &Client, item: &OutboxItem, site_id: Uuid, severity: &str, event_type: &str
+) -> anyhow::Result<(usize, usize)> {
+    let context = sqlx::query(
+        "SELECT s.name AS site_name, c.name AS camera_name FROM public.sites s
+         JOIN public.cameras c ON c.tenant_id=s.tenant_id AND c.site_id=s.id
+         JOIN public.incidents i ON i.tenant_id=s.tenant_id AND i.site_id=s.id AND i.camera_id=c.id
+         WHERE i.tenant_id=$1 AND i.id=$2"
+    ).bind(item.tenant_id).bind(item.incident_id).fetch_one(pool).await?;
+    let site_name: String = context.try_get("site_name")?;
+    let camera_name: String = context.try_get("camera_name")?;
+    let contacts = sqlx::query(
+        "SELECT id, email, phone_e164, notify_email, notify_whatsapp FROM public.escalation_contacts
+         WHERE tenant_id=$1 AND site_id=$2 AND enabled=true AND (notify_email=true OR notify_whatsapp=true)
+         ORDER BY sequence_order"
+    ).bind(item.tenant_id).bind(site_id).fetch_all(pool).await?;
+
+    let resend_key = env::var("RESEND_API_KEY").ok().filter(|v| !v.trim().is_empty());
+    let email_from = env::var("ALERT_EMAIL_FROM").ok().filter(|v| !v.trim().is_empty());
+    let wa_token = env::var("WHATSAPP_ACCESS_TOKEN").ok().filter(|v| !v.trim().is_empty());
+    let wa_phone_id = env::var("WHATSAPP_PHONE_NUMBER_ID").ok().filter(|v| !v.trim().is_empty());
+    let wa_template = env::var("WHATSAPP_TEMPLATE_NAME").ok().filter(|v| !v.trim().is_empty());
+    let wa_language = env::var("WHATSAPP_TEMPLATE_LANGUAGE").unwrap_or_else(|_| "en".to_owned());
+    let wa_version = env::var("WHATSAPP_GRAPH_API_VERSION").unwrap_or_else(|_| "v27.0".to_owned());
+    let app_url = env::var("GUARD_APP_URL").unwrap_or_else(|_| "https://melyqraguard.melyqratech.site/app".to_owned());
+    let mut email_sent = 0_usize;
+    let mut whatsapp_sent = 0_usize;
+
+    for contact in contacts {
+        let contact_id: Uuid = contact.try_get("id")?;
+        let email: Option<String> = contact.try_get("email")?;
+        let phone: Option<String> = contact.try_get("phone_e164")?;
+        let notify_email: bool = contact.try_get("notify_email")?;
+        let notify_whatsapp: bool = contact.try_get("notify_whatsapp")?;
+
+        if notify_email {
+            if let (Some(key), Some(from), Some(to)) = (&resend_key, &email_from, email.as_deref()) {
+                if let Some(delivery_id) = reserve_channel_delivery(pool, item, contact_id, "email").await? {
+                    let response = client.post("https://api.resend.com/emails")
+                        .bearer_auth(key)
+                        .header("Idempotency-Key", format!("guard-{}-{}", item.incident_id, contact_id))
+                        .json(&json!({
+                            "from": from,
+                            "to": [to],
+                            "subject": format!("Melyqra Guard: {} incident at {}", severity.to_uppercase(), site_name),
+                            "text": format!("{} security incident detected at {} on camera {}. Review incident {}: {}", event_type.replace('_', " "), site_name, camera_name, item.incident_id, app_url)
+                        }))
+                        .send().await
+                        .map_err(|error| anyhow::anyhow!("email provider request failed: {}", error.without_url()));
+                    let result = match response {
+                        Ok(response) if response.status().is_success() => {
+                            let body: serde_json::Value = response.json().await.unwrap_or_default();
+                            Ok(body.get("id").and_then(|value| value.as_str()).map(str::to_owned))
+                        }
+                        Ok(response) => Err(anyhow::anyhow!("email provider returned HTTP {}", response.status())),
+                        Err(error) => Err(error),
+                    };
+                    finish_channel_delivery(pool, delivery_id, result).await?;
+                    email_sent += 1;
+                }
+            } else {
+                mark_channel_skipped(pool, item, contact_id, "email", "email provider or recipient address is not configured").await?;
+            }
+        }
+
+        if notify_whatsapp {
+            if let (Some(token), Some(phone_id), Some(template), Some(to)) =
+                (&wa_token, &wa_phone_id, &wa_template, phone.as_deref())
+            {
+                if !phone_id.bytes().all(|b| b.is_ascii_digit()) || !wa_version.starts_with('v') {
+                    mark_channel_skipped(pool, item, contact_id, "whatsapp", "WhatsApp phone number ID or Graph API version is invalid").await?;
+                    continue;
+                }
+                if let Some(delivery_id) = reserve_channel_delivery(pool, item, contact_id, "whatsapp").await? {
+                    let url = format!("https://graph.facebook.com/{}/{}/messages", wa_version, phone_id);
+                    let response = client.post(url).bearer_auth(token).json(&json!({
+                        "messaging_product": "whatsapp",
+                        "to": to.trim_start_matches('+'),
+                        "type": "template",
+                        "biz_opaque_callback_data": format!("guard-delivery:{}", delivery_id),
+                        "template": {
+                            "name": template,
+                            "language": { "code": wa_language },
+                            "components": [{
+                                "type": "body",
+                                "parameters": [
+                                    { "type": "text", "text": severity.to_uppercase() },
+                                    { "type": "text", "text": site_name },
+                                    { "type": "text", "text": camera_name },
+                                    { "type": "text", "text": event_type.replace('_', " ") }
+                                ]
+                            }]
+                        }
+                    })).send().await
+                      .map_err(|error| anyhow::anyhow!("WhatsApp provider request failed: {}", error.without_url()));
+                    let result = match response {
+                        Ok(response) if response.status().is_success() => {
+                            let body: serde_json::Value = response.json().await.unwrap_or_default();
+                            Ok(body.get("messages").and_then(|v| v.get(0)).and_then(|v| v.get("id")).and_then(|v| v.as_str()).map(str::to_owned))
+                        }
+                        Ok(response) => Err(anyhow::anyhow!("WhatsApp provider returned HTTP {}", response.status())),
+                        Err(error) => Err(error),
+                    };
+                    finish_channel_delivery(pool, delivery_id, result).await?;
+                    whatsapp_sent += 1;
+                }
+            } else {
+                mark_channel_skipped(pool, item, contact_id, "whatsapp", "WhatsApp Cloud API credentials, approved template or recipient number are not configured").await?;
+            }
+        }
+    }
+    Ok((email_sent, whatsapp_sent))
+}
+
 /// Atomically reserve a camera's voice-alert window. The upsert serializes
 /// concurrent incidents from the same camera, so only one worker can dispatch
 /// a call during the configured cooldown interval.
@@ -405,6 +565,7 @@ async fn process_item(
     let push_sent = if let Some(sender) = push_sender {
         send_push_notifications(pool, client, item, site_id, &severity, &event_type, sender).await?
     } else { 0 };
+    let (email_sent, whatsapp_sent) = send_optional_alerts(pool, client, item, site_id, &severity, &event_type).await?;
 
     // The mobile incident feed remains a fallback. Failed device deliveries are retried;
     // successful devices are not notified twice.
@@ -415,7 +576,7 @@ async fn process_item(
             Some("no active device push subscriptions are registered for this site")
         } else { None };
         finish_item(pool, item, "completed", reason).await?;
-        info!(incident_id = %item.incident_id, push_deliveries = push_sent, "incident push escalation processed");
+        info!(incident_id = %item.incident_id, push_deliveries = push_sent, email_deliveries = email_sent, whatsapp_deliveries = whatsapp_sent, "incident alert escalation processed");
         return Ok(());
     }
 
