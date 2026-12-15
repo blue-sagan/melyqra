@@ -1,0 +1,27 @@
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+
+const app = readFileSync("src/App.jsx", "utf8");
+const motion = readFileSync("src/MotionExperience.jsx", "utf8");
+const source = app + motion;
+
+describe("Melyqra Guard motion landing experience", () => {
+  it("uses Framer Motion with user reduced-motion preferences", () => {
+    expect(source).toMatch(/MotionConfig/);
+    expect(source).toMatch(/reducedMotion="user"/);
+    expect(app).toMatch(/AnimatePresence/);
+  });
+  it("includes scroll progress, parallax, and spring cursor spotlight", () => {
+    expect(source).toMatch(/useScroll/);
+    expect(source).toMatch(/useSpring/);
+    expect(source).toMatch(/useTransform/);
+    expect(source).toMatch(/useMotionValue/);
+    expect(source).toMatch(/useMotionTemplate/);
+  });
+  it("uses shared layout transitions for interactive selections", () => {
+    expect(app).toMatch(/layoutId/);
+    expect(app).toMatch(/Main Gate/);
+    expect(app).toMatch(/North Wall/);
+    expect(app).toMatch(/Courtyard/);
+  });
+});
