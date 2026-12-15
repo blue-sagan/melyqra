@@ -474,6 +474,7 @@ async fn send_optional_alerts(
         .unwrap_or_else(|_| "https://melyqraguard.melyqratech.site/app".to_owned());
     let mut email_sent = 0_usize;
     let mut whatsapp_sent = 0_usize;
+    let mut failures = Vec::new();
 
     for contact in contacts {
         let contact_id: Uuid = contact.try_get("id")?;
@@ -513,8 +514,10 @@ async fn send_optional_alerts(
                         )),
                         Err(error) => Err(error),
                     };
-                    finish_channel_delivery(pool, delivery_id, result).await?;
-                    email_sent += 1;
+                    match finish_channel_delivery(pool, delivery_id, result).await {
+                        Ok(()) => email_sent += 1,
+                        Err(error) => failures.push(error.to_string()),
+                    }
                 }
             } else {
                 mark_channel_skipped(
@@ -596,13 +599,21 @@ async fn send_optional_alerts(
                         )),
                         Err(error) => Err(error),
                     };
-                    finish_channel_delivery(pool, delivery_id, result).await?;
-                    whatsapp_sent += 1;
+                    match finish_channel_delivery(pool, delivery_id, result).await {
+                        Ok(()) => whatsapp_sent += 1,
+                        Err(error) => failures.push(error.to_string()),
+                    }
                 }
             } else {
                 mark_channel_skipped(pool, item, contact_id, "whatsapp", "WhatsApp Cloud API credentials, approved template or recipient number are not configured").await?;
             }
         }
+    }
+    if !failures.is_empty() {
+        anyhow::bail!(
+            "one or more optional alert deliveries failed: {}",
+            failures.join("; ")
+        );
     }
     Ok((email_sent, whatsapp_sent))
 }
@@ -675,13 +686,34 @@ async fn process_item(
         return Ok(());
     }
 
+    let mut channel_errors = Vec::new();
     let push_sent = if let Some(sender) = push_sender {
-        send_push_notifications(pool, client, item, site_id, &severity, &event_type, sender).await?
+        match send_push_notifications(pool, client, item, site_id, &severity, &event_type, sender)
+            .await
+        {
+            Ok(sent) => sent,
+            Err(error) => {
+                channel_errors.push(error.to_string());
+                0
+            }
+        }
     } else {
         0
     };
     let (email_sent, whatsapp_sent) =
-        send_optional_alerts(pool, client, item, site_id, &severity, &event_type).await?;
+        match send_optional_alerts(pool, client, item, site_id, &severity, &event_type).await {
+            Ok(counts) => counts,
+            Err(error) => {
+                channel_errors.push(error.to_string());
+                (0, 0)
+            }
+        };
+    if !channel_errors.is_empty() {
+        anyhow::bail!(
+            "one or more incident notification channels failed: {}",
+            channel_errors.join("; ")
+        );
+    }
 
     // The mobile incident feed remains a fallback. Failed device deliveries are retried;
     // successful devices are not notified twice.
