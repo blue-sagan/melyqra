@@ -1,4 +1,4 @@
-﻿import React from "react";
+import React from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App.jsx";
 import "./styles.css";
@@ -11,7 +11,7 @@ if (!root) {
 if ("serviceWorker" in navigator && import.meta.env.PROD) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("/sw.js").catch((error) => {
-      console.error("SmartPremises service worker registration failed", error);
+      console.error("Melyqra Guard service worker registration failed", error);
     });
   });
 }
