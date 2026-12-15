@@ -1585,7 +1585,7 @@ async fn list_escalation_contacts(
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
     let rows = sqlx::query(
-        "SELECT id, site_id, display_name, role_name, phone_e164, email, voip_target, sequence_order, enabled \
+        "SELECT id, site_id, display_name, role_name, phone_e164, email, voip_target, sequence_order, enabled, notify_push, notify_email, notify_whatsapp \
          FROM public.escalation_contacts WHERE tenant_id = $1 AND site_id = $2 ORDER BY sequence_order"
     ).bind(auth.tenant_id).bind(query.site_id).fetch_all(&mut *tx).await.map_err(|_| ApiError::internal())?;
     let result: Result<Vec<Value>, ApiError> = rows.into_iter().map(|row| Ok(json!({
@@ -1597,7 +1597,10 @@ async fn list_escalation_contacts(
         "email": row.try_get::<Option<String>, _>("email").map_err(|_| ApiError::internal())?,
         "voip_target": row.try_get::<Option<String>, _>("voip_target").map_err(|_| ApiError::internal())?,
         "sequence_order": row.try_get::<i16, _>("sequence_order").map_err(|_| ApiError::internal())?,
-        "enabled": row.try_get::<bool, _>("enabled").map_err(|_| ApiError::internal())?
+        "enabled": row.try_get::<bool, _>("enabled").map_err(|_| ApiError::internal())?,
+        "notify_push": row.try_get::<bool, _>("notify_push").map_err(|_| ApiError::internal())?,
+        "notify_email": row.try_get::<bool, _>("notify_email").map_err(|_| ApiError::internal())?,
+        "notify_whatsapp": row.try_get::<bool, _>("notify_whatsapp").map_err(|_| ApiError::internal())?
     }))).collect();
     tx.commit().await.map_err(|_| ApiError::internal())?;
     Ok(Json(json!(result?)))
@@ -1612,7 +1615,14 @@ struct EscalationContactInput {
     email: Option<String>,
     voip_target: Option<String>,
     sequence_order: i16,
+    #[serde(default = "default_notify_push")]
+    notify_push: bool,
+    #[serde(default)]
+    notify_email: bool,
+    #[serde(default)]
+    notify_whatsapp: bool,
 }
+fn default_notify_push() -> bool { true }
 
 async fn create_escalation_contact(
     State(state): State<AppState>,
@@ -1630,6 +1640,8 @@ async fn create_escalation_contact(
             .phone_e164
             .as_ref()
             .is_some_and(|value| !value.starts_with('+') || value.len() > 18)
+        || (input.notify_email && input.email.as_deref().is_none_or(|value| value.trim().is_empty()))
+        || (input.notify_whatsapp && input.phone_e164.is_none())
     {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
@@ -1639,10 +1651,10 @@ async fn create_escalation_contact(
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
     let row = sqlx::query(
-        "INSERT INTO public.escalation_contacts(tenant_id, site_id, display_name, role_name, phone_e164, email, voip_target, sequence_order) \
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id, site_id, display_name, role_name, sequence_order, enabled"
+        "INSERT INTO public.escalation_contacts(tenant_id, site_id, display_name, role_name, phone_e164, email, voip_target, sequence_order, notify_push, notify_email, notify_whatsapp) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id, site_id, display_name, role_name, sequence_order, enabled, notify_push, notify_email, notify_whatsapp"
     ).bind(auth.tenant_id).bind(input.site_id).bind(input.display_name.trim()).bind(input.role_name.trim())
      .bind(input.phone_e164).bind(input.email).bind(input.voip_target).bind(input.sequence_order)
+     .bind(input.notify_push).bind(input.notify_email).bind(input.notify_whatsapp)
      .fetch_one(&mut *tx).await.map_err(|_| ApiError::new(StatusCode::CONFLICT, "site invalid or sequence order already used"))?;
     let value = json!({
         "id": row.try_get::<Uuid, _>("id").map_err(|_| ApiError::internal())?,
@@ -1650,7 +1662,10 @@ async fn create_escalation_contact(
         "display_name": row.try_get::<String, _>("display_name").map_err(|_| ApiError::internal())?,
         "role_name": row.try_get::<String, _>("role_name").map_err(|_| ApiError::internal())?,
         "sequence_order": row.try_get::<i16, _>("sequence_order").map_err(|_| ApiError::internal())?,
-        "enabled": row.try_get::<bool, _>("enabled").map_err(|_| ApiError::internal())?
+        "enabled": row.try_get::<bool, _>("enabled").map_err(|_| ApiError::internal())?,
+        "notify_push": row.try_get::<bool, _>("notify_push").map_err(|_| ApiError::internal())?,
+        "notify_email": row.try_get::<bool, _>("notify_email").map_err(|_| ApiError::internal())?,
+        "notify_whatsapp": row.try_get::<bool, _>("notify_whatsapp").map_err(|_| ApiError::internal())?
     });
     tx.commit().await.map_err(|_| ApiError::internal())?;
     Ok((StatusCode::CREATED, Json(value)))
