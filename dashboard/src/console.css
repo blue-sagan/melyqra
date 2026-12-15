@@ -287,3 +287,20 @@ input[type="file"] { padding: 8px; }
 .device-status-row .status-dot{flex:0 0 8px}
 .device-status-row.pending .status-dot{background:#d9a45e;box-shadow:0 0 0 3px #d9a45e22}
 .device-status-row+.notice{margin-top:15px}
+/* Melyqra Guard UI refresh — shadcn dashboard-inspired visual system. Existing application components and API workflows are intentionally preserved. */
+:root { --bg:#0b1020; --panel:#111827; --panel-2:#172033; --line:#263247; --muted:#94a3b8; --text:#e5eaf3; --teal:#8b9cff; --blue:#9aa8ff; color-scheme:dark; }
+body{background:var(--bg);color:var(--text)} .sidebar{background:#0d1424;border-right-color:#202c40} .brand-mark{border-radius:11px;border-color:#3c4b83;background:#1b2545;color:#a8b4ff;box-shadow:none}
+.nav-item{border-radius:8px;color:#a4aec1}.nav-item:hover{background:#18233a;color:#f2f5ff}.nav-item.active{color:#dce2ff;background:#202b4b}.nav-indicator{background:#9aa8ff}
+.system-status{border-color:#293852;border-radius:9px;background:#111c30;color:#b5c0d3}.topbar{background:rgb(13 20 36 / 94%);border-bottom-color:#202c40;backdrop-filter:blur(14px)}.live-pill{color:#8de0bd;border-color:#285344;background:#102b27}
+.page-content{padding:32px clamp(18px,3vw,38px)}.eyebrow{color:#a2adff;letter-spacing:1.35px}.metric-card,.panel{background:#111827;border-color:#273247;border-radius:11px;box-shadow:0 1px 2px #0002}.metric-card{min-height:138px}
+.metric-icon{border-radius:9px;color:#a8b4ff;background:#202b4b}.metric-icon.cyan{color:#7dd3fc;background:#153047}.metric-icon.red{color:#fda4af;background:#3b202d}.metric-icon.green{color:#86efac;background:#18372e}.metric-icon.purple{color:#c4b5fd;background:#30254b}
+.panel-head h2{font-size:14px;letter-spacing:-.15px}.panel-head p{color:#8d9bb1}th{color:#8492a9;border-bottom-color:#2b374b}td{color:#c8d2e2;border-bottom-color:#202c40}td strong{color:#edf1f8}
+.status-tag{border-radius:6px;background:#263247}.status-tag.open{color:#ffbd91;background:#422c25}.status-tag.acknowledged{color:#a8c8ff;background:#203352}.status-tag.resolved,.status-tag.enabled,.status-tag.active,.status-tag.verified{color:#83e2b6;background:#18382e}
+.btn{border-radius:8px;font-weight:650}.btn.primary{color:#10172b;background:#a5b4fc}.btn.primary:hover:not(:disabled){background:#c0c9ff}.btn.secondary,.icon-button{color:#d2d9e7;background:#1a263b;border-color:#34425b}.btn.secondary:hover:not(:disabled),.icon-button:hover{background:#24324b}
+.text-button{color:#a5b4fc}.text-button:hover{color:#d1d8ff}.quick-action{border-top-color:#273247}.quick-icon{color:#a5b4fc;background:#202b4b;border-radius:9px}.quick-icon.violet{color:#c4b5fd;background:#30254b}.quick-icon.amber{color:#fcd38d;background:#3a3020}.quick-icon.green{color:#86efac;background:#18372e}
+.site-card,.detail-stats{border-color:#2b374b;border-radius:9px}.notice{border-color:#294b56;background:#112a35;color:#8bd5e8;border-radius:9px}.notice strong{color:#c5f1fa}.notice span{color:#9cc5d0}
+.camera-row.selected,.site-select.selected{border-color:#6675bd;background:#1b2745}.camera-thumb{color:#a5b4fc;background:#202b4b;border-radius:9px}.camera-preview{border-color:#2b3b55;border-radius:9px}.empty-icon{border-radius:10px;color:#a5b4fc;background:#202b4b}
+.alert.error{background:#3b202b;border-color:#693747}.alert.success{background:#18372e;border-color:#2b654e}.modal,.drawer{background:#111827;border-color:#33415a;border-radius:12px}.modal-head,.drawer-head{border-bottom-color:#2b374b}
+.stack-form input,.stack-form select,.stack-form textarea,.filter-bar input,.filter-bar select{border-color:#34425a;background:#0d1526;color:#e5eaf3;border-radius:7px}.stack-form input:focus,.stack-form select:focus,.stack-form textarea:focus,.filter-bar input:focus,.filter-bar select:focus{border-color:#8795ee;outline:2px solid #8795ee22}
+@media(max-width:900px){.sidebar{box-shadow:12px 0 30px #0004}.topbar{padding-inline:20px}.page-content{padding:24px 18px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
