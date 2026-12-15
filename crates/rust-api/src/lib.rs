@@ -10,7 +10,10 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, patch, post},
 };
-use base64::{Engine as _, engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}};
+use base64::{
+    Engine as _,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -62,9 +65,12 @@ impl AppState {
             .timeout(std::time::Duration::from_secs(45))
             .pool_max_idle_per_host(8)
             .build()?;
-        let push_public_key = env::var("VAPID_PUBLIC_KEY").ok().filter(|value| !value.trim().is_empty());
+        let push_public_key = env::var("VAPID_PUBLIC_KEY")
+            .ok()
+            .filter(|value| !value.trim().is_empty());
         if let Some(public_key) = &push_public_key {
-            let decoded = URL_SAFE_NO_PAD.decode(public_key)
+            let decoded = URL_SAFE_NO_PAD
+                .decode(public_key)
                 .map_err(|_| anyhow::anyhow!("VAPID_PUBLIC_KEY must be unpadded base64url"))?;
             if decoded.len() != 65 || decoded.first() != Some(&4) {
                 anyhow::bail!("VAPID_PUBLIC_KEY must be an uncompressed P-256 public key");
@@ -125,9 +131,19 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/incidents", get(list_incidents))
         .route("/api/v1/incidents/{id}", patch(update_incident))
         .route("/api/v1/incidents/{id}/evidence", get(incident_evidence))
+        .route(
+            "/api/v1/incidents/{id}/deliveries",
+            get(incident_deliveries),
+        )
         .route("/api/v1/push/config", get(push_config))
-        .route("/api/v1/push-subscriptions", post(register_push_subscription))
-        .route("/api/v1/push-subscriptions/{id}", axum::routing::delete(delete_push_subscription))
+        .route(
+            "/api/v1/push-subscriptions",
+            post(register_push_subscription),
+        )
+        .route(
+            "/api/v1/push-subscriptions/{id}",
+            axum::routing::delete(delete_push_subscription),
+        )
         .route(
             "/api/v1/escalation/settings",
             get(get_escalation_settings).put(save_escalation_settings),
@@ -238,10 +254,13 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
         == 0
 }
 
-
 fn valid_push_subscription(endpoint: &str, p256dh: &str, auth: &str) -> bool {
-    let Ok(url) = reqwest::Url::parse(endpoint) else { return false; };
-    let Some(host) = url.host_str().map(str::to_ascii_lowercase) else { return false; };
+    let Ok(url) = reqwest::Url::parse(endpoint) else {
+        return false;
+    };
+    let Some(host) = url.host_str().map(str::to_ascii_lowercase) else {
+        return false;
+    };
     let trusted_push_host = host == "fcm.googleapis.com"
         || host == "updates.push.services.mozilla.com"
         || host == "push.services.mozilla.com"
@@ -253,7 +272,9 @@ fn valid_push_subscription(endpoint: &str, p256dh: &str, auth: &str) -> bool {
         || host.ends_with(".push.apple.com");
     let valid_key = |value: &str, min: usize, max: usize| {
         (min..=max).contains(&value.len())
-            && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
     };
     url.scheme() == "https"
         && url.port_or_known_default() == Some(443)
@@ -295,7 +316,6 @@ fn decrypt_field(cipher: &Aes256Gcm, ciphertext: &[u8]) -> Result<String, ApiErr
     String::from_utf8(plaintext).map_err(|_| ApiError::internal())
 }
 
-
 async fn push_config(State(state): State<AppState>) -> Json<Value> {
     Json(json!({
         "enabled": state.push_enabled,
@@ -304,7 +324,10 @@ async fn push_config(State(state): State<AppState>) -> Json<Value> {
 }
 
 #[derive(Debug, Deserialize)]
-struct PushSubscriptionKeys { p256dh: String, auth: String }
+struct PushSubscriptionKeys {
+    p256dh: String,
+    auth: String,
+}
 
 #[derive(Debug, Deserialize)]
 struct PushSubscriptionInput {
@@ -322,10 +345,16 @@ async fn register_push_subscription(
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
     if !state.push_enabled {
-        return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "background push is not configured on this server"));
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "background push is not configured on this server",
+        ));
     }
     if !valid_push_subscription(&input.endpoint, &input.keys.p256dh, &input.keys.auth) {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "push subscription is invalid or uses an unsupported push service"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "push subscription is invalid or uses an unsupported push service",
+        ));
     }
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
@@ -335,7 +364,10 @@ async fn register_push_subscription(
     .bind(auth.tenant_id).bind(input.site_id).bind(input.contact_id)
     .fetch_one(&mut *tx).await.map_err(|_| ApiError::internal())?;
     if !contact_exists {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "select an enabled escalation contact for this site"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "select an enabled escalation contact for this site",
+        ));
     }
     let endpoint_hash = hex::encode(hash_secret(&input.endpoint));
     let endpoint_ciphertext = encrypt_field(&state.field_cipher, input.endpoint.as_bytes())?;
@@ -348,7 +380,10 @@ async fn register_push_subscription(
     .bind(endpoint_ciphertext).bind(p256dh_ciphertext).bind(auth_ciphertext)
     .fetch_one(&mut *tx).await.map_err(|_| ApiError::internal())?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
-    Ok((StatusCode::CREATED, Json(json!({"id": id, "registered": true}))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({"id": id, "registered": true})),
+    ))
 }
 
 async fn delete_push_subscription(
@@ -361,7 +396,11 @@ async fn delete_push_subscription(
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
     sqlx::query("DELETE FROM public.push_subscriptions WHERE tenant_id = $1 AND id = $2")
-        .bind(auth.tenant_id).bind(id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+        .bind(auth.tenant_id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal())?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1494,6 +1533,50 @@ async fn incident_evidence(
         .into_response())
 }
 
+async fn incident_deliveries(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>, ApiError> {
+    let auth = authenticate(&headers, &state).await?;
+    require_role(&auth, &["admin"])?;
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    set_tenant_context(&mut tx, auth.tenant_id).await?;
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM public.incidents WHERE tenant_id = $1 AND id = $2)",
+    )
+    .bind(auth.tenant_id)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    if !exists {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "incident not found"));
+    }
+    let rows = sqlx::query(
+        "SELECT channel, status, attempts, provider_reference, last_error, delivered_at, created_at
+         FROM public.notification_deliveries
+         WHERE tenant_id = $1 AND incident_id = $2
+         ORDER BY created_at DESC LIMIT 50",
+    )
+    .bind(auth.tenant_id)
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    let deliveries: Result<Vec<Value>, ApiError> = rows.into_iter().map(|row| Ok(json!({
+        "channel": row.try_get::<String, _>("channel").map_err(|_| ApiError::internal())?,
+        "status": row.try_get::<String, _>("status").map_err(|_| ApiError::internal())?,
+        "attempts": row.try_get::<i32, _>("attempts").map_err(|_| ApiError::internal())?,
+        "provider_reference": row.try_get::<Option<String>, _>("provider_reference").map_err(|_| ApiError::internal())?,
+        "last_error": row.try_get::<Option<String>, _>("last_error").map_err(|_| ApiError::internal())?,
+        "delivered_at": row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("delivered_at").map_err(|_| ApiError::internal())?,
+        "created_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at").map_err(|_| ApiError::internal())?
+    }))).collect();
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    Ok(Json(json!(deliveries?)))
+}
+
 #[derive(Debug, Deserialize)]
 struct SiteIdQuery {
     site_id: Uuid,
@@ -1622,7 +1705,9 @@ struct EscalationContactInput {
     #[serde(default)]
     notify_whatsapp: bool,
 }
-fn default_notify_push() -> bool { true }
+fn default_notify_push() -> bool {
+    true
+}
 
 async fn create_escalation_contact(
     State(state): State<AppState>,
@@ -1640,7 +1725,11 @@ async fn create_escalation_contact(
             .phone_e164
             .as_ref()
             .is_some_and(|value| !value.starts_with('+') || value.len() > 18)
-        || (input.notify_email && input.email.as_deref().is_none_or(|value| value.trim().is_empty()))
+        || (input.notify_email
+            && input
+                .email
+                .as_deref()
+                .is_none_or(|value| value.trim().is_empty()))
         || (input.notify_whatsapp && input.phone_e164.is_none())
     {
         return Err(ApiError::new(
@@ -2297,11 +2386,35 @@ mod tests {
     fn push_subscriptions_accept_only_trusted_https_push_services() {
         let p256dh = "B".repeat(87);
         let auth = "A".repeat(22);
-        assert!(valid_push_subscription("https://fcm.googleapis.com/fcm/send/token", &p256dh, &auth));
-        assert!(valid_push_subscription("https://updates.push.services.mozilla.com/wpush/v2/token", &p256dh, &auth));
-        assert!(!valid_push_subscription("http://fcm.googleapis.com/fcm/send/token", &p256dh, &auth));
-        assert!(!valid_push_subscription("https://localhost/private", &p256dh, &auth));
-        assert!(!valid_push_subscription("https://user:pass@fcm.googleapis.com/fcm/send/token", &p256dh, &auth));
-        assert!(!valid_push_subscription("https://fcm.googleapis.com/fcm/send/token", "", &auth));
+        assert!(valid_push_subscription(
+            "https://fcm.googleapis.com/fcm/send/token",
+            &p256dh,
+            &auth
+        ));
+        assert!(valid_push_subscription(
+            "https://updates.push.services.mozilla.com/wpush/v2/token",
+            &p256dh,
+            &auth
+        ));
+        assert!(!valid_push_subscription(
+            "http://fcm.googleapis.com/fcm/send/token",
+            &p256dh,
+            &auth
+        ));
+        assert!(!valid_push_subscription(
+            "https://localhost/private",
+            &p256dh,
+            &auth
+        ));
+        assert!(!valid_push_subscription(
+            "https://user:pass@fcm.googleapis.com/fcm/send/token",
+            &p256dh,
+            &auth
+        ));
+        assert!(!valid_push_subscription(
+            "https://fcm.googleapis.com/fcm/send/token",
+            "",
+            &auth
+        ));
     }
 }

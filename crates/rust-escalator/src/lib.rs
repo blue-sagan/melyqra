@@ -1,4 +1,7 @@
-use aes_gcm::{Aes256Gcm, Nonce, aead::{Aead, KeyInit}};
+use aes_gcm::{
+    Aes256Gcm, Nonce,
+    aead::{Aead, KeyInit},
+};
 use chrono::{DateTime, Duration as ChronoDuration, NaiveTime, Utc};
 use chrono_tz::Tz;
 use reqwest::Client;
@@ -68,24 +71,33 @@ struct OutboxItem {
     incident_id: Uuid,
 }
 
-
 pub struct PushSender {
     client: WebPushClient,
     cipher: Aes256Gcm,
 }
 
 pub fn push_sender_from_env() -> anyhow::Result<Option<PushSender>> {
-    let private_key = env::var("VAPID_PRIVATE_KEY").ok().filter(|value| !value.trim().is_empty());
-    let subject = env::var("VAPID_SUBJECT").ok().filter(|value| !value.trim().is_empty());
-    let public_key = env::var("VAPID_PUBLIC_KEY").ok().filter(|value| !value.trim().is_empty());
-    let (Some(private_key), Some(subject), Some(public_key)) = (private_key, subject, public_key) else {
+    let private_key = env::var("VAPID_PRIVATE_KEY")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    let subject = env::var("VAPID_SUBJECT")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    let public_key = env::var("VAPID_PUBLIC_KEY")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    let (Some(private_key), Some(subject), Some(public_key)) = (private_key, subject, public_key)
+    else {
         warn!("VAPID keys or VAPID_SUBJECT are missing; background push is disabled");
         return Ok(None);
     };
-    let encryption_key = env::var("FIELD_ENCRYPTION_KEY")
-        .map_err(|_| anyhow::anyhow!("FIELD_ENCRYPTION_KEY is required for encrypted push subscriptions"))?;
+    let encryption_key = env::var("FIELD_ENCRYPTION_KEY").map_err(|_| {
+        anyhow::anyhow!("FIELD_ENCRYPTION_KEY is required for encrypted push subscriptions")
+    })?;
     let encryption_key = hex::decode(encryption_key)?;
-    if encryption_key.len() != 32 { anyhow::bail!("FIELD_ENCRYPTION_KEY must be exactly 32 bytes"); }
+    if encryption_key.len() != 32 {
+        anyhow::bail!("FIELD_ENCRYPTION_KEY must be exactly 32 bytes");
+    }
     let cipher = Aes256Gcm::new_from_slice(&encryption_key)
         .map_err(|_| anyhow::anyhow!("FIELD_ENCRYPTION_KEY is invalid"))?;
     let vapid_key = VapidKey::from_str(&private_key)
@@ -101,11 +113,15 @@ pub fn push_sender_from_env() -> anyhow::Result<Option<PushSender>> {
 }
 
 fn decrypt_push_field(cipher: &Aes256Gcm, encrypted: &[u8]) -> anyhow::Result<String> {
-    if encrypted.len() <= 12 { anyhow::bail!("encrypted push subscription field is truncated"); }
+    if encrypted.len() <= 12 {
+        anyhow::bail!("encrypted push subscription field is truncated");
+    }
     let (nonce, ciphertext) = encrypted.split_at(12);
-    let plaintext = cipher.decrypt(Nonce::from_slice(nonce), ciphertext)
+    let plaintext = cipher
+        .decrypt(Nonce::from_slice(nonce), ciphertext)
         .map_err(|_| anyhow::anyhow!("could not decrypt push subscription field"))?;
-    String::from_utf8(plaintext).map_err(|_| anyhow::anyhow!("push subscription field is not UTF-8"))
+    String::from_utf8(plaintext)
+        .map_err(|_| anyhow::anyhow!("push subscription field is not UTF-8"))
 }
 
 async fn send_push_notifications(
@@ -157,23 +173,39 @@ async fn send_push_notifications(
              RETURNING id"
         ).bind(item.tenant_id).bind(item.incident_id).bind(contact_id).bind(subscription_id)
          .fetch_optional(pool).await?;
-        let Some(delivery_id) = delivery_id else { continue; };
+        let Some(delivery_id) = delivery_id else {
+            continue;
+        };
 
         let result = async {
-            let endpoint = decrypt_push_field(&sender.cipher, &row.try_get::<Vec<u8>, _>("endpoint_ciphertext")?)?;
-            let p256dh = decrypt_push_field(&sender.cipher, &row.try_get::<Vec<u8>, _>("p256dh_ciphertext")?)?;
-            let auth = decrypt_push_field(&sender.cipher, &row.try_get::<Vec<u8>, _>("auth_secret_ciphertext")?)?;
-            let subscription = Subscription { endpoint, keys: webpush::Keys { p256dh, auth } };
+            let endpoint = decrypt_push_field(
+                &sender.cipher,
+                &row.try_get::<Vec<u8>, _>("endpoint_ciphertext")?,
+            )?;
+            let p256dh = decrypt_push_field(
+                &sender.cipher,
+                &row.try_get::<Vec<u8>, _>("p256dh_ciphertext")?,
+            )?;
+            let auth = decrypt_push_field(
+                &sender.cipher,
+                &row.try_get::<Vec<u8>, _>("auth_secret_ciphertext")?,
+            )?;
+            let subscription = Subscription {
+                endpoint,
+                keys: webpush::Keys { p256dh, auth },
+            };
             subscription.validate()?;
             let push_request = sender.client.request(&subscription, &payload)?;
             let request: reqwest::Request = push_request.try_into()?;
-            let response = transport.execute(request).await
-                .map_err(|error| anyhow::anyhow!("push transport failed: {}", error.without_url()))?;
+            let response = transport.execute(request).await.map_err(|error| {
+                anyhow::anyhow!("push transport failed: {}", error.without_url())
+            })?;
             let status = response.status();
             let body = response.bytes().await.unwrap_or_default();
             webpush::check_response(status, &body)?;
             Ok::<(), anyhow::Error>(())
-        }.await;
+        }
+        .await;
 
         match result {
             Ok(()) => {
@@ -186,8 +218,13 @@ async fn send_push_notifications(
                 sqlx::query("UPDATE public.notification_deliveries SET status='failed', last_error=$2, updated_at=now() WHERE id=$1")
                     .bind(delivery_id).bind(&message).execute(pool).await?;
                 if message.contains("404") || message.contains("410") {
-                    sqlx::query("DELETE FROM public.push_subscriptions WHERE tenant_id=$1 AND id=$2")
-                        .bind(item.tenant_id).bind(subscription_id).execute(pool).await?;
+                    sqlx::query(
+                        "DELETE FROM public.push_subscriptions WHERE tenant_id=$1 AND id=$2",
+                    )
+                    .bind(item.tenant_id)
+                    .bind(subscription_id)
+                    .execute(pool)
+                    .await?;
                 }
                 warn!(incident_id=%item.incident_id, subscription_id=%subscription_id, "background push delivery failed");
                 failed += 1;
@@ -195,7 +232,9 @@ async fn send_push_notifications(
         }
     }
     if failed > 0 {
-        anyhow::bail!("{failed} background push delivery attempt(s) failed; successful deliveries will not be repeated");
+        anyhow::bail!(
+            "{failed} background push delivery attempt(s) failed; successful deliveries will not be repeated"
+        );
     }
     Ok(sent)
 }
@@ -334,9 +373,11 @@ async fn finish_item(
     Ok(())
 }
 
-
 async fn reserve_channel_delivery(
-    pool: &PgPool, item: &OutboxItem, contact_id: Uuid, channel: &str
+    pool: &PgPool,
+    item: &OutboxItem,
+    contact_id: Uuid,
+    channel: &str,
 ) -> anyhow::Result<Option<Uuid>> {
     Ok(sqlx::query_scalar(
         "INSERT INTO public.notification_deliveries(tenant_id, incident_id, contact_id, channel, destination_key, status, attempts)
@@ -350,7 +391,11 @@ async fn reserve_channel_delivery(
 }
 
 async fn mark_channel_skipped(
-    pool: &PgPool, item: &OutboxItem, contact_id: Uuid, channel: &str, reason: &str
+    pool: &PgPool,
+    item: &OutboxItem,
+    contact_id: Uuid,
+    channel: &str,
+    reason: &str,
 ) -> anyhow::Result<()> {
     sqlx::query(
         "INSERT INTO public.notification_deliveries(tenant_id, incident_id, contact_id, channel, destination_key, status, last_error)
@@ -364,7 +409,9 @@ async fn mark_channel_skipped(
 }
 
 async fn finish_channel_delivery(
-    pool: &PgPool, id: Uuid, result: anyhow::Result<Option<String>>
+    pool: &PgPool,
+    id: Uuid,
+    result: anyhow::Result<Option<String>>,
 ) -> anyhow::Result<()> {
     match result {
         Ok(reference) => {
@@ -381,14 +428,23 @@ async fn finish_channel_delivery(
 }
 
 async fn send_optional_alerts(
-    pool: &PgPool, client: &Client, item: &OutboxItem, site_id: Uuid, severity: &str, event_type: &str
+    pool: &PgPool,
+    client: &Client,
+    item: &OutboxItem,
+    site_id: Uuid,
+    severity: &str,
+    event_type: &str,
 ) -> anyhow::Result<(usize, usize)> {
     let context = sqlx::query(
         "SELECT s.name AS site_name, c.name AS camera_name FROM public.sites s
          JOIN public.cameras c ON c.tenant_id=s.tenant_id AND c.site_id=s.id
          JOIN public.incidents i ON i.tenant_id=s.tenant_id AND i.site_id=s.id AND i.camera_id=c.id
-         WHERE i.tenant_id=$1 AND i.id=$2"
-    ).bind(item.tenant_id).bind(item.incident_id).fetch_one(pool).await?;
+         WHERE i.tenant_id=$1 AND i.id=$2",
+    )
+    .bind(item.tenant_id)
+    .bind(item.incident_id)
+    .fetch_one(pool)
+    .await?;
     let site_name: String = context.try_get("site_name")?;
     let camera_name: String = context.try_get("camera_name")?;
     let contacts = sqlx::query(
@@ -397,14 +453,25 @@ async fn send_optional_alerts(
          ORDER BY sequence_order"
     ).bind(item.tenant_id).bind(site_id).fetch_all(pool).await?;
 
-    let resend_key = env::var("RESEND_API_KEY").ok().filter(|v| !v.trim().is_empty());
-    let email_from = env::var("ALERT_EMAIL_FROM").ok().filter(|v| !v.trim().is_empty());
-    let wa_token = env::var("WHATSAPP_ACCESS_TOKEN").ok().filter(|v| !v.trim().is_empty());
-    let wa_phone_id = env::var("WHATSAPP_PHONE_NUMBER_ID").ok().filter(|v| !v.trim().is_empty());
-    let wa_template = env::var("WHATSAPP_TEMPLATE_NAME").ok().filter(|v| !v.trim().is_empty());
+    let resend_key = env::var("RESEND_API_KEY")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let email_from = env::var("ALERT_EMAIL_FROM")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let wa_token = env::var("WHATSAPP_ACCESS_TOKEN")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let wa_phone_id = env::var("WHATSAPP_PHONE_NUMBER_ID")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let wa_template = env::var("WHATSAPP_TEMPLATE_NAME")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
     let wa_language = env::var("WHATSAPP_TEMPLATE_LANGUAGE").unwrap_or_else(|_| "en".to_owned());
     let wa_version = env::var("WHATSAPP_GRAPH_API_VERSION").unwrap_or_else(|_| "v27.0".to_owned());
-    let app_url = env::var("GUARD_APP_URL").unwrap_or_else(|_| "https://melyqraguard.melyqratech.site/app".to_owned());
+    let app_url = env::var("GUARD_APP_URL")
+        .unwrap_or_else(|_| "https://melyqraguard.melyqratech.site/app".to_owned());
     let mut email_sent = 0_usize;
     let mut whatsapp_sent = 0_usize;
 
@@ -416,8 +483,11 @@ async fn send_optional_alerts(
         let notify_whatsapp: bool = contact.try_get("notify_whatsapp")?;
 
         if notify_email {
-            if let (Some(key), Some(from), Some(to)) = (&resend_key, &email_from, email.as_deref()) {
-                if let Some(delivery_id) = reserve_channel_delivery(pool, item, contact_id, "email").await? {
+            if let (Some(key), Some(from), Some(to)) = (&resend_key, &email_from, email.as_deref())
+            {
+                if let Some(delivery_id) =
+                    reserve_channel_delivery(pool, item, contact_id, "email").await?
+                {
                     let response = client.post("https://api.resend.com/emails")
                         .bearer_auth(key)
                         .header("Idempotency-Key", format!("guard-{}-{}", item.incident_id, contact_id))
@@ -432,16 +502,29 @@ async fn send_optional_alerts(
                     let result = match response {
                         Ok(response) if response.status().is_success() => {
                             let body: serde_json::Value = response.json().await.unwrap_or_default();
-                            Ok(body.get("id").and_then(|value| value.as_str()).map(str::to_owned))
+                            Ok(body
+                                .get("id")
+                                .and_then(|value| value.as_str())
+                                .map(str::to_owned))
                         }
-                        Ok(response) => Err(anyhow::anyhow!("email provider returned HTTP {}", response.status())),
+                        Ok(response) => Err(anyhow::anyhow!(
+                            "email provider returned HTTP {}",
+                            response.status()
+                        )),
                         Err(error) => Err(error),
                     };
                     finish_channel_delivery(pool, delivery_id, result).await?;
                     email_sent += 1;
                 }
             } else {
-                mark_channel_skipped(pool, item, contact_id, "email", "email provider or recipient address is not configured").await?;
+                mark_channel_skipped(
+                    pool,
+                    item,
+                    contact_id,
+                    "email",
+                    "email provider or recipient address is not configured",
+                )
+                .await?;
             }
         }
 
@@ -450,37 +533,67 @@ async fn send_optional_alerts(
                 (&wa_token, &wa_phone_id, &wa_template, phone.as_deref())
             {
                 if !phone_id.bytes().all(|b| b.is_ascii_digit()) || !wa_version.starts_with('v') {
-                    mark_channel_skipped(pool, item, contact_id, "whatsapp", "WhatsApp phone number ID or Graph API version is invalid").await?;
+                    mark_channel_skipped(
+                        pool,
+                        item,
+                        contact_id,
+                        "whatsapp",
+                        "WhatsApp phone number ID or Graph API version is invalid",
+                    )
+                    .await?;
                     continue;
                 }
-                if let Some(delivery_id) = reserve_channel_delivery(pool, item, contact_id, "whatsapp").await? {
-                    let url = format!("https://graph.facebook.com/{}/{}/messages", wa_version, phone_id);
-                    let response = client.post(url).bearer_auth(token).json(&json!({
-                        "messaging_product": "whatsapp",
-                        "to": to.trim_start_matches('+'),
-                        "type": "template",
-                        "biz_opaque_callback_data": format!("guard-delivery:{}", delivery_id),
-                        "template": {
-                            "name": template,
-                            "language": { "code": wa_language },
-                            "components": [{
-                                "type": "body",
-                                "parameters": [
-                                    { "type": "text", "text": severity.to_uppercase() },
-                                    { "type": "text", "text": site_name },
-                                    { "type": "text", "text": camera_name },
-                                    { "type": "text", "text": event_type.replace('_', " ") }
-                                ]
-                            }]
-                        }
-                    })).send().await
-                      .map_err(|error| anyhow::anyhow!("WhatsApp provider request failed: {}", error.without_url()));
+                if let Some(delivery_id) =
+                    reserve_channel_delivery(pool, item, contact_id, "whatsapp").await?
+                {
+                    let url = format!(
+                        "https://graph.facebook.com/{}/{}/messages",
+                        wa_version, phone_id
+                    );
+                    let response = client
+                        .post(url)
+                        .bearer_auth(token)
+                        .json(&json!({
+                            "messaging_product": "whatsapp",
+                            "to": to.trim_start_matches('+'),
+                            "type": "template",
+                            "biz_opaque_callback_data": format!("guard-delivery:{}", delivery_id),
+                            "template": {
+                                "name": template,
+                                "language": { "code": wa_language },
+                                "components": [{
+                                    "type": "body",
+                                    "parameters": [
+                                        { "type": "text", "text": severity.to_uppercase() },
+                                        { "type": "text", "text": site_name },
+                                        { "type": "text", "text": camera_name },
+                                        { "type": "text", "text": event_type.replace('_', " ") }
+                                    ]
+                                }]
+                            }
+                        }))
+                        .send()
+                        .await
+                        .map_err(|error| {
+                            anyhow::anyhow!(
+                                "WhatsApp provider request failed: {}",
+                                error.without_url()
+                            )
+                        });
                     let result = match response {
                         Ok(response) if response.status().is_success() => {
                             let body: serde_json::Value = response.json().await.unwrap_or_default();
-                            Ok(body.get("messages").and_then(|v| v.get(0)).and_then(|v| v.get("id")).and_then(|v| v.as_str()).map(str::to_owned))
+                            Ok(body
+                                .get("messages")
+                                .and_then(|v| v.get(0))
+                                .and_then(|v| v.get("id"))
+                                .and_then(|v| v.as_str())
+                                .map(str::to_owned))
                         }
-                        Ok(response) => Err(anyhow::anyhow!("WhatsApp provider returned HTTP {}", response.status())),
+                        Ok(response) => Err(anyhow::anyhow!(
+                            "WhatsApp provider returned HTTP {}",
+                            response.status()
+                        )),
                         Err(error) => Err(error),
                     };
                     finish_channel_delivery(pool, delivery_id, result).await?;
@@ -564,17 +677,24 @@ async fn process_item(
 
     let push_sent = if let Some(sender) = push_sender {
         send_push_notifications(pool, client, item, site_id, &severity, &event_type, sender).await?
-    } else { 0 };
-    let (email_sent, whatsapp_sent) = send_optional_alerts(pool, client, item, site_id, &severity, &event_type).await?;
+    } else {
+        0
+    };
+    let (email_sent, whatsapp_sent) =
+        send_optional_alerts(pool, client, item, site_id, &severity, &event_type).await?;
 
     // The mobile incident feed remains a fallback. Failed device deliveries are retried;
     // successful devices are not notified twice.
     if !voice_webhook_enabled(webhook_url) {
         let reason = if push_sender.is_none() {
-            Some("background push sender is not configured; mobile feed polling remains the fallback")
+            Some(
+                "background push sender is not configured; mobile feed polling remains the fallback",
+            )
         } else if push_sent == 0 {
             Some("no active device push subscriptions are registered for this site")
-        } else { None };
+        } else {
+            None
+        };
         finish_item(pool, item, "completed", reason).await?;
         info!(incident_id = %item.incident_id, push_deliveries = push_sent, email_deliveries = email_sent, whatsapp_deliveries = whatsapp_sent, "incident alert escalation processed");
         return Ok(());
@@ -759,7 +879,9 @@ pub async fn process_batch_with_push(
     let items = claim_batch(pool, 10).await?;
     let count = items.len();
     for item in items {
-        if let Err(error) = process_item(pool, client, webhook_url, webhook_token, push_sender, &item).await {
+        if let Err(error) =
+            process_item(pool, client, webhook_url, webhook_token, push_sender, &item).await
+        {
             let reason = error.to_string();
             let _ = finish_item(pool, &item, "failed", Some(&reason)).await;
             warn!(outbox_id = item.id, %error, "could not process escalation event");
@@ -812,17 +934,21 @@ mod tests {
         assert!(!is_quiet_hours(time("22:00"), time("08:00"), time("08:00")));
     }
 
-
     #[test]
     fn web_push_payload_is_encrypted_and_decryptable_by_the_registered_browser() {
         let server_key = VapidKey::generate();
         let client = WebPushClient::new(server_key, "mailto:security@melyqratech.site").unwrap();
         let browser = webpush::UserAgent::generate();
-        let subscription = browser.subscription("https://updates.push.services.mozilla.com/wpush/v2/test");
-        let payload = br#"{"title":"HIGH security incident","body":"restricted zone at Main site"}"#;
+        let subscription =
+            browser.subscription("https://updates.push.services.mozilla.com/wpush/v2/test");
+        let payload =
+            br#"{"title":"HIGH security incident","body":"restricted zone at Main site"}"#;
         let request = client.request(&subscription, payload).unwrap();
         assert_eq!(request.method(), "POST");
-        assert_eq!(request.headers().get("content-encoding").unwrap(), "aes128gcm");
+        assert_eq!(
+            request.headers().get("content-encoding").unwrap(),
+            "aes128gcm"
+        );
         assert_eq!(browser.decrypt(request.body()).unwrap(), payload);
     }
 
@@ -830,11 +956,21 @@ mod tests {
     fn push_subscription_secret_decryption_uses_the_shared_field_key() {
         let cipher = Aes256Gcm::new_from_slice(&[9_u8; 32]).unwrap();
         let nonce = [4_u8; 12];
-        let ciphertext = cipher.encrypt(Nonce::from_slice(&nonce), b"https://updates.push.services.mozilla.com/secret".as_slice()).unwrap();
+        let ciphertext = cipher
+            .encrypt(
+                Nonce::from_slice(&nonce),
+                b"https://updates.push.services.mozilla.com/secret".as_slice(),
+            )
+            .unwrap();
         let mut stored = nonce.to_vec();
         stored.extend(ciphertext);
-        assert_eq!(decrypt_push_field(&cipher, &stored).unwrap(), "https://updates.push.services.mozilla.com/secret");
-        assert!(decrypt_push_field(&Aes256Gcm::new_from_slice(&[8_u8; 32]).unwrap(), &stored).is_err());
+        assert_eq!(
+            decrypt_push_field(&cipher, &stored).unwrap(),
+            "https://updates.push.services.mozilla.com/secret"
+        );
+        assert!(
+            decrypt_push_field(&Aes256Gcm::new_from_slice(&[8_u8; 32]).unwrap(), &stored).is_err()
+        );
     }
 
     #[test]

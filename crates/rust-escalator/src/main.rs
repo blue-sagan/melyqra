@@ -46,7 +46,15 @@ async fn main() -> Result<()> {
         "SmartPremises mobile incident dispatcher started"
     );
     loop {
-        if let Err(error) = rust_escalator::process_batch_with_push(&pool, &client, None, None, push_sender.as_ref()).await {
+        if let Err(error) = rust_escalator::process_batch_with_push(
+            &pool,
+            &client,
+            None,
+            None,
+            push_sender.as_ref(),
+        )
+        .await
+        {
             error!(%error, "escalation batch failed");
         }
         tokio::time::sleep(Duration::from_secs(poll_seconds)).await;
