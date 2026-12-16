@@ -594,12 +594,12 @@ function IncidentsPage() {
   async function refresh(){setLoading(true);setError("");try{setIncidents(await api(`/api/v1/incidents?status=${status}&limit=200`));}catch(e){setError(errorMessage(e));}finally{setLoading(false);}}
   useEffect(()=>{refresh();},[status]);
   async function update(id,newStatus){const note=window.prompt("Review note (optional):","");try{await api(`/api/v1/incidents/${id}`,{method:"PATCH",body:JSON.stringify({status:newStatus,review_note:note||null})});refresh();}catch(e){setError(errorMessage(e));}}
-  async function viewEvidence(id){
+  async function viewEvidence(id,kind="snapshot"){
     try{
-      const blob=await apiBlob(`/api/v1/incidents/${id}/evidence`);
-      setEvidenceType("snapshot");
+      const blob=await apiBlob(`/api/v1/incidents/${id}/evidence?kind=${kind}`);
+      setEvidenceType(kind);
       setEvidenceUrl(URL.createObjectURL(blob));
-    }catch(e){setError(errorMessage(e));}
+    }catch(e){setError(kind==="clip"?"No video clip is attached to this incident.":errorMessage(e));}
   }
   async function toggleDeliveries(id){
     if(deliveryOpen===id){setDeliveryOpen("");return;}
@@ -643,7 +643,7 @@ function IncidentsPage() {
     <section className="panel"><div className="filter-bar"><label>Incident status<select value={status} onChange={e=>setStatus(e.target.value)}><option value="open">Open</option><option value="acknowledged">Acknowledged</option><option value="resolved">Resolved</option><option value="false_positive">False positive</option></select></label></div>
     {loading?<Loading/>:incidents.length?<div className="incident-list">{incidents.map(item=><article className="incident-card" key={item.id}>
       <div className="incident-icon"><AlertTriangle size={19}/></div><div className="incident-main"><div className="incident-title"><strong>{item.event_type.replaceAll("_"," ")}</strong><Severity value={item.severity}/><Status value={item.status}/></div><p>{item.description}</p><div className="incident-meta"><span><Clock3 size={13}/>{new Date(item.detected_at).toLocaleString()}</span><span>Confidence {(item.confidence*100).toFixed(0)}%</span><span>Camera {item.camera_id.slice(0,8)}</span></div>
-        <div className="incident-actions"><button type="button" onClick={()=>viewEvidence(item.id)} className="text-button">View snapshot <ChevronRight size={13}/></button><button type="button" onClick={()=>exportReport(item)} className="text-button">Export report <Download size={13}/></button><button type="button" onClick={()=>toggleDeliveries(item.id)} className="text-button">Delivery log</button>{item.status==="open"&&<><button className="text-button" onClick={()=>update(item.id,"acknowledged")}>Acknowledge</button><button className="text-button" onClick={()=>update(item.id,"resolved")}>Resolve</button><button className="text-button danger-text" onClick={()=>update(item.id,"false_positive")}>False positive</button></>}</div>
+        <div className="incident-actions"><button type="button" onClick={()=>viewEvidence(item.id,"snapshot")} className="text-button">View snapshot <ChevronRight size={13}/></button><button type="button" onClick={()=>viewEvidence(item.id,"clip")} className="text-button">View video <Video size={13}/></button><button type="button" onClick={()=>exportReport(item)} className="text-button">Export report <Download size={13}/></button><button type="button" onClick={()=>toggleDeliveries(item.id)} className="text-button">Delivery log</button>{item.status==="open"&&<><button className="text-button" onClick={()=>update(item.id,"acknowledged")}>Acknowledge</button><button className="text-button" onClick={()=>update(item.id,"resolved")}>Resolve</button><button className="text-button danger-text" onClick={()=>update(item.id,"false_positive")}>False positive</button></>}</div>
         {deliveryOpen===item.id&&<div className="delivery-log">{(deliveryRows[item.id]||[]).length?(deliveryRows[item.id]||[]).map((delivery,index)=><div className="delivery-log-item" key={delivery.channel+index}><div><strong>{delivery.channel.replace("_"," ")}</strong><small>{delivery.attempts} attempt(s) · {delivery.delivered_at?new Date(delivery.delivered_at).toLocaleString():"not delivered"}</small>{delivery.last_error&&<small className="delivery-error">{delivery.last_error}</small>}</div><Status value={delivery.status}/></div>):<small>No delivery records yet. The escalation worker may still be processing this incident, or no channel is enabled for its contacts.</small>}</div>}
       </div></article>)}</div>:<Empty icon={ShieldCheck} title="No incidents in this view" text="New security events will be listed for operator review."/>}
     </section>
