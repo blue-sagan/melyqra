@@ -101,7 +101,7 @@ All tenant API routes require a tenant-scoped bearer API key. Bootstrap uses a s
 | `POST /api/v1/staff/{id}/exit` | Employee exit and database-triggered face-template purge |
 | `GET /api/v1/attendance`, `GET /api/v1/attendance.csv` | Attendance reports and CSV export |
 | `GET /api/v1/incidents`, `PATCH /api/v1/incidents/{id}` | Incident review and status updates |
-| `GET /api/v1/incidents/{id}/evidence?kind=snapshot|clip` | Authenticated JPEG snapshot or stored MP4 clip retrieval |
+| `GET /api/v1/incidents/{id}/evidence` | Authenticated JPEG snapshot retrieval; add `?kind=clip` for a stored MP4 clip |
 | `POST /api/v1/mobile-push-tokens`, `DELETE /api/v1/mobile-push-tokens/{id}` | Register/remove encrypted native Android FCM device tokens |
 | `GET/PUT /api/v1/escalation/settings`, `GET/POST /api/v1/escalation/contacts` | Legacy response-policy and contact configuration; not used for mobile-app notification delivery |
 | `GET /api/v1/edge/config` | Edge-only camera configuration with decrypted RTSP URLs |
