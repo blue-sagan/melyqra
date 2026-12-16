@@ -1,5 +1,7 @@
 ﻿package com.melyqra.smartpremises
 import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -39,6 +41,11 @@ class MainActivity:ComponentActivity() {
  private val notificationPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
  private var permissionRequested=false
  override fun onCreate(savedInstanceState:Bundle?) { super.onCreate(savedInstanceState)
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+   getSystemService(NotificationManager::class.java).createNotificationChannel(
+    NotificationChannel("smartpremises_incidents", "Security incidents", NotificationManager.IMPORTANCE_HIGH)
+   )
+  }
   setContent {
    MaterialTheme(colorScheme=lightColorScheme(primary=Forest,background=Canvas,surface=Color.White,onSurface=Ink)) {
     val state by viewModel.state.collectAsStateWithLifecycle()
