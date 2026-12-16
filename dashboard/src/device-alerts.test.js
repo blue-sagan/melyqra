@@ -36,7 +36,6 @@ describe("mobile device incident alerts", () => {
       tag: "incident-12345678-1234-1234-1234-123456789abc"
     });
   });
-});
 
   it("uses foreground polling only when no background push subscription exists", () => {
     expect(shouldUseForegroundPolling(null)).toBe(true);
@@ -44,3 +43,4 @@ describe("mobile device incident alerts", () => {
     expect(shouldUseForegroundPolling("   ")).toBe(true);
     expect(shouldUseForegroundPolling("subscription-123")).toBe(false);
   });
+});
