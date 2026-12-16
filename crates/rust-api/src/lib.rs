@@ -1597,11 +1597,16 @@ struct IncidentEvidenceQuery {
     kind: Option<String>,
 }
 
-fn incident_evidence_selection(kind: Option<&str>) -> Result<(&'static str, &'static str), ApiError> {
+fn incident_evidence_selection(
+    kind: Option<&str>,
+) -> Result<(&'static str, &'static str), ApiError> {
     match kind.unwrap_or("snapshot") {
         "snapshot" => Ok(("snapshot_bytes", "image/jpeg")),
         "clip" => Ok(("clip_bytes", "video/mp4")),
-        _ => Err(ApiError::new(StatusCode::BAD_REQUEST, "evidence kind must be snapshot or clip")),
+        _ => Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "evidence kind must be snapshot or clip",
+        )),
     }
 }
 
@@ -1615,8 +1620,12 @@ async fn incident_evidence(
     require_role(&auth, &["admin"])?;
     let (column, content_type) = incident_evidence_selection(query.kind.as_deref())?;
     let statement = match column {
-        "snapshot_bytes" => "SELECT snapshot_bytes AS evidence_bytes FROM public.incident_evidence WHERE tenant_id = $1 AND incident_id = $2 ORDER BY created_at DESC LIMIT 1",
-        "clip_bytes" => "SELECT clip_bytes AS evidence_bytes FROM public.incident_evidence WHERE tenant_id = $1 AND incident_id = $2 ORDER BY created_at DESC LIMIT 1",
+        "snapshot_bytes" => {
+            "SELECT snapshot_bytes AS evidence_bytes FROM public.incident_evidence WHERE tenant_id = $1 AND incident_id = $2 ORDER BY created_at DESC LIMIT 1"
+        }
+        "clip_bytes" => {
+            "SELECT clip_bytes AS evidence_bytes FROM public.incident_evidence WHERE tenant_id = $1 AND incident_id = $2 ORDER BY created_at DESC LIMIT 1"
+        }
         _ => return Err(ApiError::internal()),
     };
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
@@ -1634,7 +1643,11 @@ async fn incident_evidence(
     let bytes = bytes.ok_or_else(|| {
         ApiError::new(
             StatusCode::NOT_FOUND,
-            if column == "clip_bytes" { "video clip not found" } else { "snapshot not found" },
+            if column == "clip_bytes" {
+                "video clip not found"
+            } else {
+                "snapshot not found"
+            },
         )
     })?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
@@ -2452,9 +2465,18 @@ mod tests {
 
     #[test]
     fn incident_evidence_kind_is_restricted_to_snapshot_or_video_clip() {
-        assert_eq!(incident_evidence_selection(None).unwrap(), ("snapshot_bytes", "image/jpeg"));
-        assert_eq!(incident_evidence_selection(Some("snapshot")).unwrap(), ("snapshot_bytes", "image/jpeg"));
-        assert_eq!(incident_evidence_selection(Some("clip")).unwrap(), ("clip_bytes", "video/mp4"));
+        assert_eq!(
+            incident_evidence_selection(None).unwrap(),
+            ("snapshot_bytes", "image/jpeg")
+        );
+        assert_eq!(
+            incident_evidence_selection(Some("snapshot")).unwrap(),
+            ("snapshot_bytes", "image/jpeg")
+        );
+        assert_eq!(
+            incident_evidence_selection(Some("clip")).unwrap(),
+            ("clip_bytes", "video/mp4")
+        );
         assert!(incident_evidence_selection(Some("html")).is_err());
     }
 
