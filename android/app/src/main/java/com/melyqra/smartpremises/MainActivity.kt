@@ -86,6 +86,7 @@ class MainActivity:ComponentActivity() {
 @Composable private fun IncidentHome(state:AppState,onRefresh:()->Unit,onSignOut:()->Unit,onUpdate:(Incident,String)->Unit,onRegisterPush:(String,String)->Unit) {
  var pushSiteId by remember(state.pushSiteId) { mutableStateOf(state.pushSiteId) }
  var pushContactId by remember(state.pushContactId) { mutableStateOf(state.pushContactId) }
+ var showPushSettings by remember { mutableStateOf(false) }
  Column(Modifier.fillMaxSize().background(Canvas)) {
   Column(Modifier.fillMaxWidth().background(Ink).padding(horizontal=22.dp,vertical=22.dp)) {
    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween,modifier=Modifier.fillMaxWidth()) {
@@ -103,13 +104,28 @@ class MainActivity:ComponentActivity() {
    TextButton(onClick=onSignOut) { Text("Sign out") }
   }
   if(state.error!=null) Text(state.error,color=MaterialTheme.colorScheme.error,modifier=Modifier.padding(horizontal=20.dp))
-  Column(Modifier.fillMaxWidth().padding(horizontal=20.dp, vertical=8.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) {
-   Text("Native Android push", style=MaterialTheme.typography.titleMedium, fontWeight=FontWeight.SemiBold, color=Ink)
-   Text("Register this device to an opted-in escalation contact.", color=Muted, style=MaterialTheme.typography.bodySmall)
-   OutlinedTextField(pushSiteId, { pushSiteId = it }, label = { Text("Site ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-   OutlinedTextField(pushContactId, { pushContactId = it }, label = { Text("Escalation contact ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-   Button(onClick = { onRegisterPush(pushSiteId, pushContactId) }, modifier = Modifier.fillMaxWidth()) { Text("Enable Android push") }
-   state.pushStatus?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
+  Row(Modifier.fillMaxWidth().padding(horizontal=20.dp, vertical=4.dp), verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.SpaceBetween) {
+   Column(Modifier.weight(1f)) {
+    Text("Native Android push", style=MaterialTheme.typography.titleSmall, fontWeight=FontWeight.SemiBold, color=Ink)
+    state.pushStatus?.let { Text(it, color=Muted, style=MaterialTheme.typography.bodySmall) }
+   }
+   TextButton(onClick={showPushSettings=true}) { Text("Configure") }
+  }
+  if (showPushSettings) {
+   AlertDialog(
+    onDismissRequest={showPushSettings=false},
+    title={Text("Native Android push")},
+    text={
+     Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+      Text("Register this device to an enabled escalation contact with push notifications turned on.", color=Muted)
+      OutlinedTextField(pushSiteId, { pushSiteId=it }, label={Text("Site ID")}, singleLine=true, modifier=Modifier.fillMaxWidth())
+      OutlinedTextField(pushContactId, { pushContactId=it }, label={Text("Escalation contact ID")}, singleLine=true, modifier=Modifier.fillMaxWidth())
+      state.pushStatus?.let { Text(it, color=Muted, style=MaterialTheme.typography.bodySmall) }
+     }
+    },
+    confirmButton={TextButton(onClick={onRegisterPush(pushSiteId,pushContactId);showPushSettings=false}) { Text("Enable push") }},
+    dismissButton={TextButton(onClick={showPushSettings=false}) { Text("Cancel") }}
+   )
   }
   if(state.incidents.isEmpty()) {
    Column(Modifier.fillMaxWidth().weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
