@@ -347,8 +347,7 @@ async fn load_settings(
 
 async fn finish_item(
     pool: &PgPool,
-    item: &OutboxItem,
-    status: &str,
+    item: &OutboxItem,    status: &str,
     error: Option<&str>,
 ) -> anyhow::Result<()> {
     if status == "failed" {
@@ -697,8 +696,7 @@ async fn process_item(
                 0
             }
         }
-    } else {
-        0
+    } else {        0
     };
     let (email_sent, whatsapp_sent) =
         match send_optional_alerts(pool, client, item, site_id, &severity, &event_type).await {
@@ -1003,6 +1001,14 @@ mod tests {
         assert!(
             decrypt_push_field(&Aes256Gcm::new_from_slice(&[8_u8; 32]).unwrap(), &stored).is_err()
         );
+    }
+
+    #[test]
+    fn whatsapp_provider_configuration_requires_numeric_phone_id_and_version() {
+        assert_eq!(whatsapp_config_error("123456789", "v27.0"), None);
+        assert!(whatsapp_config_error("phone-id", "v27.0").is_some());
+        assert!(whatsapp_config_error("123456789", "v27").is_some());
+        assert!(whatsapp_config_error("123456789", "v27.0/attacker").is_some());
     }
 
     #[test]
