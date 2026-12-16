@@ -91,7 +91,8 @@ impl AppState {
             push_enabled,
             mobile_push_enabled: env::var("FCM_PROJECT_ID")
                 .is_ok_and(|value| !value.trim().is_empty())
-                && env::var("FCM_SERVICE_ACCOUNT_JSON").is_ok_and(|value| !value.trim().is_empty()),
+                && env::var("FCM_SENDER_ENABLED")
+                    .is_ok_and(|value| value.eq_ignore_ascii_case("true")),
         })
     }
 }
