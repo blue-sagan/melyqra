@@ -2090,9 +2090,8 @@ name = "rust-escalator"
 version = "0.1.0"
 dependencies = [
  "aes-gcm 0.10.3",
- "sha2",
- "base64 0.22.1",
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "chrono-tz",
  "dotenvy",
@@ -2101,6 +2100,7 @@ dependencies = [
  "rsa",
  "serde",
  "serde_json",
+ "sha2",
  "smart-common",
  "sqlx",
  "tokio",
