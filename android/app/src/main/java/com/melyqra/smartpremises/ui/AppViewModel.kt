@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.melyqra.smartpremises.data.ApiConfig
 import com.melyqra.smartpremises.data.ApiFactory
 import com.melyqra.smartpremises.data.Incident
+import com.melyqra.smartpremises.data.IncidentSyncStore
+import com.melyqra.smartpremises.data.IncidentSyncWork
 import com.melyqra.smartpremises.data.IncidentUpdate
 import com.melyqra.smartpremises.data.SecureTokenStore
 import kotlinx.coroutines.CancellationException
@@ -29,6 +31,7 @@ data class AppState(
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val store = SecureTokenStore(application)
+    private val incidentSyncStore = IncidentSyncStore(application)
     private val _state = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = _state.asStateFlow()
 
@@ -50,8 +53,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val key = rawKey.trim()
                 require(key.isNotBlank()) { "Enter your administrator API key." }
 
-                // The sites endpoint is admin-protected and provides a real
-                // authenticated request to validate the supplied key.
                 val response = ApiFactory.create(url).verifyKey("Bearer $key")
                 if (!response.isSuccessful) {
                     throw IllegalStateException(
@@ -70,6 +71,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     loading = false,
                     error = null
                 )
+                IncidentSyncWork.enqueue(getApplication())
                 refresh()
                 startPolling()
             } catch (cancelled: CancellationException) {
@@ -96,25 +98,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     limit = 100
                 )
 
-                // Read the latest state after the request completes. This
-                // prevents overlapping responses from notifying twice.
                 val latest = _state.value
-                val newIds = newlyDetectedIncidentIds(
-                    previousIds = latest.incidents.map { it.id }.toSet(),
-                    currentIds = incidents.map { it.id },
-                    hasLoadedBefore = latest.hasLoadedIncidents
-                )
-
+                val newIds = incidentSyncStore.claimNewIncidentIds(incidents.map { it.id })
                 _state.value = latest.copy(
                     incidents = incidents,
                     hasLoadedIncidents = true,
                     error = null
                 )
 
-                if (latest.hasLoadedIncidents) {
-                    incidents.filter { it.id in newIds }.forEach {
-                        IncidentNotifier.show(getApplication(), it)
-                    }
+                incidents.filter { it.id in newIds }.forEach {
+                    IncidentNotifier.show(getApplication(), it)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -156,6 +149,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun signOut() {
         pollJob?.cancel()
         refreshJob?.cancel()
+        IncidentSyncWork.cancel(getApplication())
+        incidentSyncStore.clear()
         store.clear()
         _state.value = AppState()
     }
