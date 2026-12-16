@@ -1,5 +1,5 @@
 ﻿import { describe, expect, it } from "vitest";
-import { decodeVapidPublicKey, findNewIncidents, formatIncidentNotification } from "./device-alerts.js";
+import { decodeVapidPublicKey, findNewIncidents, formatIncidentNotification, shouldUseForegroundPolling } from "./device-alerts.js";
 
 describe("mobile device incident alerts", () => {
   it("decodes an unpadded URL-safe VAPID public key", () => {
@@ -35,5 +35,12 @@ describe("mobile device incident alerts", () => {
       body: "restricted zone · Main site · Open the app to review.",
       tag: "incident-12345678-1234-1234-1234-123456789abc"
     });
+  });
+
+  it("uses foreground polling only when no background push subscription exists", () => {
+    expect(shouldUseForegroundPolling(null)).toBe(true);
+    expect(shouldUseForegroundPolling("")).toBe(true);
+    expect(shouldUseForegroundPolling("   ")).toBe(true);
+    expect(shouldUseForegroundPolling("subscription-123")).toBe(false);
   });
 });

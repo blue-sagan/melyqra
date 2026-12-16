@@ -7,7 +7,7 @@ import {
   Users, Video, X, CalendarDays
 } from "lucide-react";
 import { api, apiBlob, clearApiKey, downloadAttendanceCsv, getApiKey, setApiKey } from "./api.js";
-import { decodeVapidPublicKey, findNewIncidents, formatIncidentNotification } from "./device-alerts.js";
+import { decodeVapidPublicKey, findNewIncidents, formatIncidentNotification, shouldUseForegroundPolling } from "./device-alerts.js";
 
 const navigation = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
@@ -89,9 +89,20 @@ function MobileDeviceControls() {
     if (!alertsEnabled || permission !== "granted") return undefined;
     let active = true;
     const poll = async () => {
+      // Background Web Push is authoritative when this device is registered.
+      // Reset priming so removing the subscription later does not replay
+      // incidents that arrived while server-side push was enabled.
+      if (!shouldUseForegroundPolling(localStorage.getItem("melyqraGuard.pushSubscriptionId"))) {
+        primed.current = false;
+        return;
+      }
       try {
         const incidents = await api("/api/v1/incidents?status=open&limit=50");
         if (!active) return;
+        if (!shouldUseForegroundPolling(localStorage.getItem("melyqraGuard.pushSubscriptionId"))) {
+          primed.current = false;
+          return;
+        }
         if (!primed.current) {
           incidents.forEach((incident) => seenIds.current.add(incident.id));
           primed.current = true;

@@ -26,3 +26,10 @@ export function formatIncidentNotification(incident) {
     tag: `incident-${incident.id}`
   };
 }
+
+// Use local notification polling only as a fallback when this device has no
+// server-managed Web Push subscription. This prevents duplicate alerts while
+// the foreground app and background push channel are both active.
+export function shouldUseForegroundPolling(subscriptionId) {
+  return typeof subscriptionId !== "string" || subscriptionId.trim().length === 0;
+}
