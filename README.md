@@ -10,7 +10,7 @@ The codebase is a Rust-first platform with a separate Python ONNX inference serv
 |---|---|
 | `crates/rust-api` | Axum API, tenant API keys, encrypted RTSP secrets, configuration, incident ingestion, staff, attendance, and escalation settings |
 | `crates/rust-vision-edge` | FFmpeg RTSP ingestion, reconnect/backoff, frame sampling, geometry, camera tracking, and durable SQLite outbox |
-| `crates/rust-escalator` | Mobile incident dispatcher; completes outbox work without third-party calls and leaves incidents open for operator response in the app |
+| `crates/rust-escalator` | Incident dispatcher for Web Push, native Android FCM, optional email/WhatsApp and optional voice webhook escalation |
 | `crates/smart-common` | Shared request/response types and tested geometry functions |
 | `inference` | FastAPI and ONNX Runtime service for object detection, face embeddings, and optional liveness |
 | `dashboard` | Installable React PWA for mobile and desktop security operations, device notifications, sites, cameras/zones, incidents, staff enrolment, and attendance reports |
@@ -24,7 +24,7 @@ The codebase is a Rust-first platform with a separate Python ONNX inference serv
 3. The inference service runs operator-supplied ONNX models. Rust tracks detections and applies polygon/tripwire geometry and cooldowns.
 4. Events are persisted locally in SQLite before delivery. Payloads (including biometric vectors) and JPEG snapshots are encrypted with AES-256-GCM using the edge-only `EDGE_QUEUE_ENCRYPTION_KEY`; successful API delivery acknowledges the queue item, while network failures leave it encrypted and queued for retry. Existing plaintext queue records are encrypted in place on first startup without discarding pending events.
 5. The API writes tenant-scoped incidents and evidence to Supabase PostgreSQL. Incident creation writes an outbox event for the escalation worker.
-6. The event dispatcher completes its outbox work without making external calls. The incident remains open and is available through the authenticated mobile app incident feed. The mobile app polls that feed every 15 seconds while open and raises device notifications for newly observed incidents.
+6. The event dispatcher claims incident outbox work and sends configured Web Push, Android FCM, email and WhatsApp alerts. The incident remains open for operator review unless a configured voice escalation answers. The native Android app also polls the incident feed while connected and uses WorkManager as a best-effort fallback.
 7. Attendance matching uses consented 512-dimensional embeddings and a configurable similarity threshold. Missing/weak liveness results do not produce verified attendance.
 
 ## Local development
@@ -102,6 +102,7 @@ All tenant API routes require a tenant-scoped bearer API key. Bootstrap uses a s
 | `GET /api/v1/attendance`, `GET /api/v1/attendance.csv` | Attendance reports and CSV export |
 | `GET /api/v1/incidents`, `PATCH /api/v1/incidents/{id}` | Incident review and status updates |
 | `GET /api/v1/incidents/{id}/evidence` | Authenticated snapshot retrieval |
+| `POST /api/v1/mobile-push-tokens`, `DELETE /api/v1/mobile-push-tokens/{id}` | Register/remove encrypted native Android FCM device tokens |
 | `GET/PUT /api/v1/escalation/settings`, `GET/POST /api/v1/escalation/contacts` | Legacy response-policy and contact configuration; not used for mobile-app notification delivery |
 | `GET /api/v1/edge/config` | Edge-only camera configuration with decrypted RTSP URLs |
 | `POST /api/v1/edge/events` | Edge incident ingestion and outbox creation |
@@ -160,9 +161,10 @@ GitHub Actions runs Rust format/lint/tests, Python inference tests, dashboard te
 
 ## Incident notification delivery
 
-The incident outbox supports three opt-in channels per escalation contact:
+The incident outbox supports four opt-in channels per escalation contact:
 
 - **Web Push** for installed browser/PWA devices, using VAPID and encrypted subscription secrets.
+- **Android FCM** for the native Android app, using Firebase Cloud Messaging HTTP v1 and encrypted registration tokens.
 - **Email** through the Resend transactional email API.
 - **WhatsApp** through the Meta WhatsApp Cloud API and an approved message template.
 
@@ -176,6 +178,17 @@ node scripts/generate-vapid-keys.mjs
 
 Set the resulting `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` on both the API and escalation worker. Use the same `FIELD_ENCRYPTION_KEY` (64 hex characters) already used by the API. Keep the VAPID pair stable; rotating it requires devices to subscribe again.
 
+### Native Android FCM setup
+
+1. Create a Firebase project and register an Android app with application ID `com.melyqra.smartpremises`.
+2. Download `google-services.json` into `android/app/` on the build workstation. Do not commit this file.
+3. Enable the Firebase Cloud Messaging API for the project and create a dedicated service account with the Firebase Cloud Messaging API Admin permission.
+4. Set `FCM_PROJECT_ID` and `FCM_SERVICE_ACCOUNT_JSON` as server-side secrets for both the Rust API and escalator. The JSON value is the complete service-account key document; never put it in the Android app or frontend.
+5. Apply the migration `20261216130000_android_fcm_tokens.sql` before enabling token registration.
+6. In the Android app, connect with an administrator API key, enter the site UUID and an enabled escalation contact UUID that has opted in to push, then choose Enable Android push.
+
+The API encrypts token values with `FIELD_ENCRYPTION_KEY`. The escalator signs a short-lived RS256 service-account assertion, exchanges it for a Google OAuth access token, and sends FCM HTTP v1 messages. Invalid/unregistered FCM tokens are removed. FCM remains disabled until the Firebase app file and server-side credentials are configured.
+
 ### Optional email setup
 
 Set `RESEND_API_KEY` and `ALERT_EMAIL_FROM` on the escalation worker. Verify the sender domain with Resend before sending to operators. A contact must have an email address and opt in to email alerts.
@@ -188,7 +201,7 @@ Create and get approval for a WhatsApp utility template with four body text para
 
 ### Delivery behavior
 
-Each channel is recorded in `public.notification_deliveries`. Successful destinations are not re-sent when another destination fails and the outbox retries. Missing provider configuration is recorded as skipped; provider errors are recorded as failed. The dashboard's authenticated incident-feed polling remains the fallback when no background-push subscription is registered or the sender is unavailable.
+Each channel is recorded in `public.notification_deliveries`. Successful destinations are not re-sent when another destination fails and the outbox retries. Missing provider configuration is recorded as skipped; provider errors are recorded as failed. The dashboard's authenticated incident-feed polling remains the fallback when no background-push subscription is registered or the sender is unavailable. The native Android app also uses WorkManager as a best-effort 15-minute fallback; this is not guaranteed delivery and does not run after a force-stop.
 
 Do not put provider tokens or VAPID private keys in the dashboard build, browser storage, or source control. Configure them as secrets in the backend runtime.
 
