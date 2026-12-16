@@ -101,6 +101,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     error = null
                 )
                 IncidentSyncWork.enqueue(getApplication())
+                if (savedTarget != null
+                    && savedTarget != (selectedSite to selectedContact)
+                    && mobilePushStore.isRegistered()
+                ) {
+                    runCatching { mobilePushStore.unregister() }
+                    _state.value = _state.value.copy(pushStatus = "Saved push recipient is no longer available. Choose a recipient and register again.")
+                }
                 if (FirebaseApp.getApps(getApplication()).isNotEmpty()
                     && mobilePushStore.isRegistered()
                     && savedTarget == (selectedSite to selectedContact)
