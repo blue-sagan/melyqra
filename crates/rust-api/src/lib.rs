@@ -715,6 +715,20 @@ async fn edge_config(
     })))
 }
 
+fn decode_snapshot_base64(encoded: Option<&str>) -> Result<Option<Vec<u8>>, ApiError> {
+    let bytes = encoded
+        .map(|value| STANDARD.decode(value))
+        .transpose()
+        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "snapshot is not valid base64"))?;
+    if bytes.as_ref().is_some_and(|value| value.len() > 4 * 1024 * 1024) {
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "snapshot exceeds 4 MiB",
+        ));
+    }
+    Ok(bytes)
+}
+
 async fn ingest_event(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -734,21 +748,7 @@ async fn ingest_event(
         ));
     }
 
-    let snapshot = event
-        .snapshot_base64
-        .as_deref()
-        .map(|encoded| STANDARD.decode(encoded))
-        .transpose()
-        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "snapshot is not valid base64"))?;
-    if snapshot
-        .as_ref()
-        .is_some_and(|bytes| bytes.len() > 4 * 1024 * 1024)
-    {
-        return Err(ApiError::new(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "snapshot exceeds 4 MiB",
-        ));
-    }
+    let snapshot = decode_snapshot_base64(event.snapshot_base64.as_deref())?;
 
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
@@ -2462,6 +2462,19 @@ async fn match_attendance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_evidence_decoding_is_optional_validated_and_size_limited() {
+        assert_eq!(decode_snapshot_base64(None).unwrap(), None);
+        let jpeg = STANDARD.encode([0xff, 0xd8, 0xff, 0xd9]);
+        assert_eq!(
+            decode_snapshot_base64(Some(&jpeg)).unwrap(),
+            Some(vec![0xff, 0xd8, 0xff, 0xd9])
+        );
+        assert!(decode_snapshot_base64(Some("not-base64!")).is_err());
+        let oversized = STANDARD.encode(vec![0_u8; 4 * 1024 * 1024 + 1]);
+        assert!(decode_snapshot_base64(Some(&oversized)).is_err());
+    }
 
     #[test]
     fn incident_evidence_kind_is_restricted_to_snapshot_or_video_clip() {
