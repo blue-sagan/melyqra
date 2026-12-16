@@ -19,3 +19,8 @@ models/
 *.engine
 *.plan
 .DS_Store
+
+# Firebase app config and cloud service-account credentials are never committed
+**/google-services.json
+*service-account*.json
+*service_account*.json
