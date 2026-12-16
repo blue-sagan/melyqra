@@ -45,4 +45,16 @@ describe("incident report export", () => {
     expect(html).toContain("No notification delivery records");
     expect(html).toContain("Not assigned");
   });
+
+  it("embeds only JPEG base64 data URLs as incident evidence", () => {
+    const html = buildIncidentReportHtml(incident, [], new Date(), "data:image/jpeg;base64,/9j/2Q==");
+    expect(html).toContain('<img alt="Incident evidence snapshot"');
+    expect(html).toContain("data:image/jpeg;base64,/9j/2Q==");
+  });
+
+  it("rejects non-image and active-content data URLs", () => {
+    const html = buildIncidentReportHtml(incident, [], new Date(), 'data:text/html,<script>alert(1)</script>');
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("No snapshot was available");
+  });
 });
