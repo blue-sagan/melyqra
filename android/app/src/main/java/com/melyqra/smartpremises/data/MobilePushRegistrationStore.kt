@@ -17,6 +17,8 @@ class MobilePushRegistrationStore(context: Context) {
         return site to contact
     }
 
+    fun isRegistered(): Boolean = prefs.getBoolean("registered", false)
+
     fun saveTarget(siteId: String, contactId: String) {
         prefs.edit().putString("site_id", siteId.trim()).putString("contact_id", contactId.trim()).apply()
     }
