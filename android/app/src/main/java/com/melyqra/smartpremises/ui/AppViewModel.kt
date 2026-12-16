@@ -11,6 +11,8 @@ import com.melyqra.smartpremises.data.IncidentSyncStore
 import com.melyqra.smartpremises.data.IncidentSyncWork
 import com.melyqra.smartpremises.data.IncidentUpdate
 import com.melyqra.smartpremises.data.MobilePushRegistrationStore
+import com.melyqra.smartpremises.data.SiteOption
+import com.melyqra.smartpremises.data.EscalationContactOption
 import com.google.firebase.FirebaseApp
 import com.melyqra.smartpremises.data.SecureTokenStore
 import kotlinx.coroutines.CancellationException
@@ -30,6 +32,8 @@ data class AppState(
     val loading: Boolean = false,
     val error: String? = null,
     val hasLoadedIncidents: Boolean = false,
+    val sites: List<SiteOption> = emptyList(),
+    val pushContacts: List<EscalationContactOption> = emptyList(),
     val pushSiteId: String = "",
     val pushContactId: String = "",
     val pushStatus: String? = null
@@ -63,12 +67,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val key = rawKey.trim()
                 require(key.isNotBlank()) { "Enter your administrator API key." }
 
-                val response = ApiFactory.create(url).verifyKey("Bearer $key")
+                val api = ApiFactory.create(url)
+                val response = api.sites("Bearer $key")
                 if (!response.isSuccessful) {
                     throw IllegalStateException(
                         "Sign-in failed (${response.code()}). Check the API address and key."
                     )
                 }
+                val sites = response.body().orEmpty()
+                val savedTarget = mobilePushStore.target()
+                val selectedSite = savedTarget?.first?.takeIf { saved -> sites.any { it.id == saved } }
+                    ?: sites.firstOrNull()?.id.orEmpty()
+                val contacts = if (selectedSite.isNotBlank()) {
+                    api.escalationContacts("Bearer $key", selectedSite)
+                } else emptyList()
+                val selectedContact = savedTarget?.second?.takeIf { saved ->
+                    contacts.any { it.id == saved && it.enabled && it.notifyPush }
+                } ?: contacts.firstOrNull { it.enabled && it.notifyPush }?.id.orEmpty()
 
                 if (persist) store.save(url, key)
                 refreshJob?.cancel()
@@ -78,11 +93,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     apiKey = key,
                     incidents = emptyList(),
                     hasLoadedIncidents = false,
+                    sites = sites,
+                    pushContacts = contacts,
+                    pushSiteId = selectedSite,
+                    pushContactId = selectedContact,
                     loading = false,
                     error = null
                 )
                 IncidentSyncWork.enqueue(getApplication())
-                if (FirebaseApp.getApps(getApplication()).isNotEmpty() && mobilePushStore.target() != null) {
+                if (FirebaseApp.getApps(getApplication()).isNotEmpty()
+                    && mobilePushStore.isRegistered()
+                    && savedTarget == (selectedSite to selectedContact)
+                    && selectedSite.isNotBlank()
+                    && selectedContact.isNotBlank()
+                ) {
                     runCatching { mobilePushStore.registerCurrentToken() }
                         .onSuccess { _state.value = _state.value.copy(pushStatus = it) }
                         .onFailure { _state.value = _state.value.copy(pushStatus = it.message) }
@@ -163,19 +187,42 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun registerMobilePushTarget(siteId: String, contactId: String) {
-        val site = siteId.trim()
-        val contact = contactId.trim()
+    fun selectPushSite(siteId: String) {
+        val current = _state.value
+        if (siteId == current.pushSiteId) return
+        _state.value = current.copy(
+            pushSiteId = siteId,
+            pushContacts = emptyList(),
+            pushContactId = "",
+            pushStatus = null
+        )
+        viewModelScope.launch {
+            try {
+                val contacts = ApiFactory.create(current.baseUrl).escalationContacts(
+                    "Bearer ${current.apiKey}", siteId
+                )
+                val selected = contacts.firstOrNull { it.enabled && it.notifyPush }?.id.orEmpty()
+                _state.value = _state.value.copy(pushContacts = contacts, pushContactId = selected)
+            } catch (error: Exception) {
+                _state.value = _state.value.copy(pushStatus = error.message ?: "Unable to load escalation contacts.")
+            }
+        }
+    }
+
+    fun selectPushContact(contactId: String) {
+        _state.value = _state.value.copy(pushContactId = contactId, pushStatus = null)
+    }
+
+    fun registerMobilePushTarget() {
+        val current = _state.value
+        val site = current.pushSiteId
+        val contact = current.pushContactId
         if (site.isBlank() || contact.isBlank()) {
-            _state.value = _state.value.copy(pushStatus = "Enter both site ID and escalation contact ID.")
+            _state.value = current.copy(pushStatus = "Choose a site and an enabled push recipient.")
             return
         }
         mobilePushStore.saveTarget(site, contact)
-        _state.value = _state.value.copy(
-            pushSiteId = site,
-            pushContactId = contact,
-            pushStatus = "Registering this device…"
-        )
+        _state.value = current.copy(pushStatus = "Registering this device…")
         viewModelScope.launch {
             runCatching { mobilePushStore.registerCurrentToken() }
                 .onSuccess { _state.value = _state.value.copy(pushStatus = it) }
