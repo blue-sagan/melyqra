@@ -187,9 +187,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         pollJob?.cancel()
         refreshJob?.cancel()
         IncidentSyncWork.cancel(getApplication())
-        incidentSyncStore.clear()
-        store.clear()
-        _state.value = AppState()
+        viewModelScope.launch {
+            runCatching { mobilePushStore.unregister() }
+            incidentSyncStore.clear()
+            store.clear()
+            _state.value = AppState()
+        }
     }
 
     private fun startPolling() {
