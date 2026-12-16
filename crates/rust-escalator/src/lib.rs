@@ -330,7 +330,7 @@ async fn send_fcm_notifications(
                 "android": {
                     "priority": "HIGH",
                     "notification": {
-                        "channel_id": "security_incidents",
+                        "channel_id": "smartpremises_incidents",
                         "click_action": "OPEN_INCIDENT"
                     }
                 }

@@ -64,9 +64,7 @@ class MobilePushRegistrationStore(context: Context) {
         val api = ApiFactory.create(baseUrl)
         try {
             val authorization = "Bearer $apiKey"
-            prefs.getString("token_id", null)?.let { previousId ->
-                api.deleteMobilePushToken(authorization, previousId)
-            }
+            val previousId = prefs.getString("token_id", null)
             val response = api.registerMobilePushToken(
                 authorization = authorization,
                 request = MobilePushTokenRequest(siteId, contactId, token)
@@ -77,6 +75,9 @@ class MobilePushRegistrationStore(context: Context) {
             val registration = response.body()
                 ?: throw IllegalStateException("FCM registration response was empty.")
             prefs.edit().putString("token_id", registration.id).putBoolean("registered", true).apply()
+            if (MobilePushRegistrationPolicy.shouldDeletePrevious(previousId, registration.id)) {
+                runCatching { api.deleteMobilePushToken(authorization, previousId!!) }
+            }
         } catch (error: Exception) {
             prefs.edit().putBoolean("registered", false).apply()
             throw error

@@ -303,6 +303,16 @@ jobs:
         working-directory: android
         run: chmod +x gradlew
 
+      - name: Configure Firebase app when a project is connected
+        working-directory: android
+        env:
+          FIREBASE_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON_BASE64 }}
+        shell: bash
+        run: |
+          if [ -n "$FIREBASE_GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$FIREBASE_GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
+          fi
+
       - name: Run unit tests and build debug APK
         working-directory: android
         run: ./gradlew --no-daemon --max-workers=2 test assembleDebug
