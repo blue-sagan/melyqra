@@ -32,6 +32,14 @@ records.
 
 Optional: `SMOKE_TIMEOUT_SECONDS` (default 120).
 
+To require a specific provider during the test, set one or more of:
+- `REQUIRE_WEB_PUSH_DELIVERY=true`
+- `REQUIRE_ANDROID_FCM_DELIVERY=true`
+- `REQUIRE_EMAIL_DELIVERY=true`
+- `REQUIRE_WHATSAPP_DELIVERY=true`
+
+When set, the test fails unless that channel records a delivery with status `sent`. Use only channels configured to dedicated test endpoints.
+
 Run:
 
 ```bash
