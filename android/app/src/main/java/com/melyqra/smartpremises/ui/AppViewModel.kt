@@ -120,8 +120,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     error = null
                 )
 
-                incidents.filter { it.id in newIds }.forEach {
-                    IncidentNotifier.show(getApplication(), it)
+                if (IncidentSyncPolicy.shouldShowLocalNotification(mobilePushStore.isRegistered())) {
+                    incidents.filter { it.id in newIds }.forEach {
+                        IncidentNotifier.show(getApplication(), it)
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
