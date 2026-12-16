@@ -4,7 +4,10 @@ function escapeHtml(value) {
   })[character]);
 }
 
-export function buildIncidentReportHtml(incident, deliveries = [], generatedAt = new Date()) {
+export function buildIncidentReportHtml(incident, deliveries = [], generatedAt = new Date(), evidenceDataUrl = null) {
+  const safeEvidence = typeof evidenceDataUrl === "string" && /^data:image\\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(evidenceDataUrl)
+    ? `<h2>Incident snapshot</h2><img alt="Incident evidence snapshot" src="${evidenceDataUrl}" style="max-width:100%;height:auto;border:1px solid #dce5df">`
+    : '<h2>Incident snapshot</h2><p>No snapshot was available when this report was generated.</p>';
   const rows = deliveries.length
     ? deliveries.map((delivery) => `<tr>
         <td>${escapeHtml(delivery.channel?.replaceAll("_", " ") || "Unknown")}</td>
@@ -47,6 +50,7 @@ th{background:#f2f6f3}.foot{margin-top:32px;color:#64736a;font-size:11px}
 <div class="item"><span class="label">Zone ID</span><div class="value">${escapeHtml(incident.zone_id || "Not assigned")}</div></div>
 </div>
 <h2>Description</h2><p>${escapeHtml(incident.description || "No description supplied.")}</p>
+${safeEvidence}
 <h2>Notification delivery history</h2><table><thead><tr><th>Channel</th><th>Status</th><th>Attempts</th><th>Delivered</th><th>Last error</th></tr></thead><tbody>${rows}</tbody></table>
 <div class="foot">This report was generated from the Melyqra Guard operator console. Preserve it according to your organization's incident-evidence retention policy.</div>
 </main></body></html>`;
