@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.melyqra.smartpremises.data.ApiConfig
 import com.melyqra.smartpremises.data.ApiFactory
 import com.melyqra.smartpremises.data.Incident
+import com.melyqra.smartpremises.data.IncidentSyncPolicy
 import com.melyqra.smartpremises.data.IncidentSyncStore
 import com.melyqra.smartpremises.data.IncidentSyncWork
 import com.melyqra.smartpremises.data.IncidentUpdate
