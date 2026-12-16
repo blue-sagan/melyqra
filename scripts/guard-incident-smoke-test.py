@@ -130,7 +130,13 @@ def main():
                 print("PASS incident snapshot retrievable and JPEG-typed")
             _, _, delivery_body = request(f"/api/v1/incidents/{incident_id}/deliveries")
             deliveries = json.loads(delivery_body)
-            if any(row.get("status") == "sent" for row in deliveries):
+            sent_channels = {
+                row.get("channel") for row in deliveries if row.get("status") == "sent"
+            }
+            if sent_channels and REQUIRED_CHANNELS.issubset(sent_channels):
+                print("PASS required notification channel(s) delivered")
+                break
+            if sent_channels and not REQUIRED_CHANNELS:
                 print("PASS at least one operator notification delivery recorded as sent")
                 break
         time.sleep(3)
