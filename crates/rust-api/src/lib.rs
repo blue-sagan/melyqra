@@ -1592,34 +1592,57 @@ async fn update_incident(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Debug, Deserialize)]
+struct IncidentEvidenceQuery {
+    kind: Option<String>,
+}
+
+fn incident_evidence_selection(kind: Option<&str>) -> Result<(&'static str, &'static str), ApiError> {
+    match kind.unwrap_or("snapshot") {
+        "snapshot" => Ok(("snapshot_bytes", "image/jpeg")),
+        "clip" => Ok(("clip_bytes", "video/mp4")),
+        _ => Err(ApiError::new(StatusCode::BAD_REQUEST, "evidence kind must be snapshot or clip")),
+    }
+}
+
 async fn incident_evidence(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
+    Query(query): Query<IncidentEvidenceQuery>,
 ) -> Result<Response, ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
+    let (column, content_type) = incident_evidence_selection(query.kind.as_deref())?;
+    let statement = match column {
+        "snapshot_bytes" => "SELECT snapshot_bytes AS evidence_bytes FROM public.incident_evidence WHERE tenant_id = $1 AND incident_id = $2 ORDER BY created_at DESC LIMIT 1",
+        "clip_bytes" => "SELECT clip_bytes AS evidence_bytes FROM public.incident_evidence WHERE tenant_id = $1 AND incident_id = $2 ORDER BY created_at DESC LIMIT 1",
+        _ => return Err(ApiError::internal()),
+    };
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
-    let row = sqlx::query(
-        "SELECT snapshot_bytes, clip_bytes FROM public.incident_evidence \
-         WHERE tenant_id = $1 AND incident_id = $2 ORDER BY created_at DESC LIMIT 1",
-    )
-    .bind(auth.tenant_id)
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|_| ApiError::internal())?
-    .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "incident evidence not found"))?;
+    let row = sqlx::query(statement)
+        .bind(auth.tenant_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal())?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "incident evidence not found"))?;
     let bytes: Option<Vec<u8>> = row
-        .try_get("snapshot_bytes")
+        .try_get("evidence_bytes")
         .map_err(|_| ApiError::internal())?;
-    let bytes = bytes.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "snapshot not found"))?;
+    let bytes = bytes.ok_or_else(|| {
+        ApiError::new(
+            StatusCode::NOT_FOUND,
+            if column == "clip_bytes" { "video clip not found" } else { "snapshot not found" },
+        )
+    })?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
     Ok((
         [
-            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CONTENT_TYPE, content_type),
             (header::CACHE_CONTROL, "private, no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         bytes,
     )
@@ -2426,6 +2449,14 @@ async fn match_attendance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incident_evidence_kind_is_restricted_to_snapshot_or_video_clip() {
+        assert_eq!(incident_evidence_selection(None).unwrap(), ("snapshot_bytes", "image/jpeg"));
+        assert_eq!(incident_evidence_selection(Some("snapshot")).unwrap(), ("snapshot_bytes", "image/jpeg"));
+        assert_eq!(incident_evidence_selection(Some("clip")).unwrap(), ("clip_bytes", "video/mp4"));
+        assert!(incident_evidence_selection(Some("html")).is_err());
+    }
 
     #[test]
     fn end_of_day_includes_the_final_nanosecond() {
