@@ -166,8 +166,9 @@ pub fn fcm_sender_from_env() -> anyhow::Result<Option<FcmSender>> {
     }
     let private_key = RsaPrivateKey::from_pkcs8_pem(&account.private_key)
         .map_err(|_| anyhow::anyhow!("FCM service-account private key is invalid"))?;
-    let encryption_key = env::var("FIELD_ENCRYPTION_KEY")
-        .map_err(|_| anyhow::anyhow!("FIELD_ENCRYPTION_KEY is required for encrypted FCM tokens"))?;
+    let encryption_key = env::var("FIELD_ENCRYPTION_KEY").map_err(|_| {
+        anyhow::anyhow!("FIELD_ENCRYPTION_KEY is required for encrypted FCM tokens")
+    })?;
     let encryption_key = hex::decode(encryption_key)?;
     if encryption_key.len() != 32 {
         anyhow::bail!("FIELD_ENCRYPTION_KEY must be exactly 32 bytes");
@@ -215,15 +216,24 @@ impl FcmSender {
         );
         let signing_key = SigningKey::<Sha256>::new(self.private_key.clone());
         let signature = signing_key.sign(unsigned.as_bytes());
-        let assertion = format!("{}.{}", unsigned, URL_SAFE_NO_PAD.encode(signature.to_bytes()));
-        let response = client.post("https://oauth2.googleapis.com/token")
+        let assertion = format!(
+            "{}.{}",
+            unsigned,
+            URL_SAFE_NO_PAD.encode(signature.to_bytes())
+        );
+        let response = client
+            .post("https://oauth2.googleapis.com/token")
             .form(&[
                 ("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"),
                 ("assertion", assertion.as_str()),
             ])
-            .send().await?;
+            .send()
+            .await?;
         if !response.status().is_success() {
-            anyhow::bail!("Google OAuth token exchange returned HTTP {}", response.status());
+            anyhow::bail!(
+                "Google OAuth token exchange returned HTTP {}",
+                response.status()
+            );
         }
         Ok(response.json::<GoogleOAuthResponse>().await?.access_token)
     }
@@ -242,8 +252,12 @@ async fn send_fcm_notifications(
         "SELECT s.name AS site_name, c.name AS camera_name FROM public.sites s
          JOIN public.cameras c ON c.tenant_id=s.tenant_id AND c.site_id=s.id
          JOIN public.incidents i ON i.tenant_id=s.tenant_id AND i.site_id=s.id AND i.camera_id=c.id
-         WHERE i.tenant_id=$1 AND i.id=$2"
-    ).bind(item.tenant_id).bind(item.incident_id).fetch_one(pool).await?;
+         WHERE i.tenant_id=$1 AND i.id=$2",
+    )
+    .bind(item.tenant_id)
+    .bind(item.incident_id)
+    .fetch_one(pool)
+    .await?;
     let site_name: String = context.try_get("site_name")?;
     let camera_name: String = context.try_get("camera_name")?;
     let rows = sqlx::query(
@@ -251,11 +265,20 @@ async fn send_fcm_notifications(
          FROM public.android_push_tokens t
          JOIN public.escalation_contacts c ON c.tenant_id=t.tenant_id AND c.id=t.contact_id
          WHERE t.tenant_id=$1 AND t.site_id=$2 AND c.enabled=true AND c.notify_push=true
-         ORDER BY c.sequence_order, t.created_at"
-    ).bind(item.tenant_id).bind(site_id).fetch_all(pool).await?;
-    if rows.is_empty() { return Ok(0); }
+         ORDER BY c.sequence_order, t.created_at",
+    )
+    .bind(item.tenant_id)
+    .bind(site_id)
+    .fetch_all(pool)
+    .await?;
+    if rows.is_empty() {
+        return Ok(0);
+    }
     let access_token = sender.access_token(client).await?;
-    let url = format!("https://fcm.googleapis.com/v1/projects/{}/messages:send", sender.project_id);
+    let url = format!(
+        "https://fcm.googleapis.com/v1/projects/{}/messages:send",
+        sender.project_id
+    );
     let mut sent = 0_usize;
     let mut failures = Vec::new();
     for row in rows {
@@ -272,8 +295,13 @@ async fn send_fcm_notifications(
              RETURNING id"
         ).bind(item.tenant_id).bind(item.incident_id).bind(contact_id).bind(&token_hash)
          .fetch_optional(pool).await?;
-        let Some(delivery_id)=delivery_id else { continue; };
-        let token = decrypt_push_field(&sender.cipher, &row.try_get::<Vec<u8>,_>("token_ciphertext")?)?;
+        let Some(delivery_id) = delivery_id else {
+            continue;
+        };
+        let token = decrypt_push_field(
+            &sender.cipher,
+            &row.try_get::<Vec<u8>, _>("token_ciphertext")?,
+        )?;
         let message = serde_json::json!({
             "message": {
                 "token": token,
@@ -297,7 +325,12 @@ async fn send_fcm_notifications(
                 }
             }
         });
-        let response = client.post(&url).bearer_auth(&access_token).json(&message).send().await?;
+        let response = client
+            .post(&url)
+            .bearer_auth(&access_token)
+            .json(&message)
+            .send()
+            .await?;
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
         if status.is_success() {
@@ -310,7 +343,10 @@ async fn send_fcm_notifications(
                 .bind(delivery_id).bind(&safe_error).execute(pool).await?;
             if body.contains("UNREGISTERED") || body.contains("registration-token-not-registered") {
                 sqlx::query("DELETE FROM public.android_push_tokens WHERE tenant_id=$1 AND id=$2")
-                    .bind(item.tenant_id).bind(token_id).execute(pool).await?;
+                    .bind(item.tenant_id)
+                    .bind(token_id)
+                    .execute(pool)
+                    .await?;
             }
             failures.push(safe_error);
         }
@@ -902,11 +938,18 @@ async fn process_item(
         0
     };
     let fcm_sent = if let Some(sender) = fcm_sender {
-        match send_fcm_notifications(pool, client, item, site_id, &severity, &event_type, sender).await {
+        match send_fcm_notifications(pool, client, item, site_id, &severity, &event_type, sender)
+            .await
+        {
             Ok(sent) => sent,
-            Err(error) => { channel_errors.push(error.to_string()); 0 }
+            Err(error) => {
+                channel_errors.push(error.to_string());
+                0
+            }
         }
-    } else { 0 };
+    } else {
+        0
+    };
     let (email_sent, whatsapp_sent) =
         match send_optional_alerts(pool, client, item, site_id, &severity, &event_type).await {
             Ok(counts) => counts,
@@ -1115,7 +1158,8 @@ pub async fn process_batch_with_push(
     webhook_token: Option<&str>,
     push_sender: Option<&PushSender>,
 ) -> anyhow::Result<usize> {
-    process_batch_with_push_and_fcm(pool, client, webhook_url, webhook_token, push_sender, None).await
+    process_batch_with_push_and_fcm(pool, client, webhook_url, webhook_token, push_sender, None)
+        .await
 }
 
 pub async fn process_batch_with_push_and_fcm(
@@ -1129,8 +1173,16 @@ pub async fn process_batch_with_push_and_fcm(
     let items = claim_batch(pool, 10).await?;
     let count = items.len();
     for item in items {
-        if let Err(error) =
-            process_item(pool, client, webhook_url, webhook_token, push_sender, fcm_sender, &item).await
+        if let Err(error) = process_item(
+            pool,
+            client,
+            webhook_url,
+            webhook_token,
+            push_sender,
+            fcm_sender,
+            &item,
+        )
+        .await
         {
             let reason = error.to_string();
             let _ = finish_item(pool, &item, "failed", Some(&reason)).await;

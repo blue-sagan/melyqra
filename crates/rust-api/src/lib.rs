@@ -89,7 +89,8 @@ impl AppState {
             inference_token,
             push_public_key,
             push_enabled,
-            mobile_push_enabled: env::var("FCM_PROJECT_ID").is_ok_and(|value| !value.trim().is_empty())
+            mobile_push_enabled: env::var("FCM_PROJECT_ID")
+                .is_ok_and(|value| !value.trim().is_empty())
                 && env::var("FCM_SERVICE_ACCOUNT_JSON").is_ok_and(|value| !value.trim().is_empty()),
         })
     }
@@ -424,8 +425,7 @@ struct MobilePushTokenInput {
 }
 
 fn valid_fcm_token(token: &str) -> bool {
-    (20..=4096).contains(&token.len())
-        && token.bytes().all(|byte| byte.is_ascii_graphic())
+    (20..=4096).contains(&token.len()) && token.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 async fn register_mobile_push_token(
@@ -442,7 +442,10 @@ async fn register_mobile_push_token(
         ));
     }
     if !valid_fcm_token(&input.token) {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "FCM registration token is invalid"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "FCM registration token is invalid",
+        ));
     }
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
@@ -452,7 +455,10 @@ async fn register_mobile_push_token(
     .bind(auth.tenant_id).bind(input.site_id).bind(input.contact_id)
     .fetch_one(&mut *tx).await.map_err(|_| ApiError::internal())?;
     if !contact_exists {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "select an enabled push escalation contact for this site"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "select an enabled push escalation contact for this site",
+        ));
     }
     let token_hash = hex::encode(hash_secret(&input.token));
     let token_ciphertext = encrypt_field(&state.field_cipher, input.token.as_bytes())?;
@@ -466,7 +472,10 @@ async fn register_mobile_push_token(
     .bind(auth.tenant_id).bind(input.site_id).bind(input.contact_id).bind(token_hash).bind(token_ciphertext)
     .fetch_one(&mut *tx).await.map_err(|_| ApiError::internal())?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
-    Ok((StatusCode::CREATED, Json(json!({"id":id,"registered":true}))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({"id":id,"registered":true})),
+    ))
 }
 
 async fn delete_mobile_push_token(
@@ -479,7 +488,11 @@ async fn delete_mobile_push_token(
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
     sqlx::query("DELETE FROM public.android_push_tokens WHERE tenant_id=$1 AND id=$2")
-        .bind(auth.tenant_id).bind(id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+        .bind(auth.tenant_id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal())?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
     Ok(StatusCode::NO_CONTENT)
 }
