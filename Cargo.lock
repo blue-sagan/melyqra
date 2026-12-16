@@ -2096,6 +2096,7 @@ dependencies = [
  "dotenvy",
  "hex",
  "reqwest",
+ "rsa",
  "serde",
  "serde_json",
  "smart-common",
