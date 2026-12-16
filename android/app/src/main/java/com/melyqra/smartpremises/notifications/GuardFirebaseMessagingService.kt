@@ -46,6 +46,6 @@ class GuardFirebaseMessagingService : FirebaseMessagingService() {
     }
 
     companion object {
-        private const val CHANNEL_ID = "security_incidents"
+        private const val CHANNEL_ID = "smartpremises_incidents"
     }
 }
