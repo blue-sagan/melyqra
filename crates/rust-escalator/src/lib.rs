@@ -60,6 +60,25 @@ fn parse_time(value: &str, fallback: &str) -> NaiveTime {
         .unwrap_or(NaiveTime::MIN)
 }
 
+fn whatsapp_config_error(phone_id: &str, graph_version: &str) -> Option<&'static str> {
+    let valid_version = graph_version
+        .strip_prefix('v')
+        .and_then(|version| version.split_once('.'))
+        .is_some_and(|(major, minor)| {
+            !major.is_empty()
+                && !minor.is_empty()
+                && major.bytes().all(|byte| byte.is_ascii_digit())
+                && minor.bytes().all(|byte| byte.is_ascii_digit())
+        });
+    if phone_id.is_empty() || !phone_id.bytes().all(|byte| byte.is_ascii_digit()) {
+        Some("WhatsApp phone number ID must contain digits only")
+    } else if !valid_version {
+        Some("WhatsApp Graph API version must use the vMAJOR.MINOR format")
+    } else {
+        None
+    }
+}
+
 fn cooldown_cutoff(now: DateTime<Utc>, seconds: i32) -> DateTime<Utc> {
     now - ChronoDuration::seconds(i64::from(seconds.clamp(30, 86_400)))
 }
@@ -535,18 +554,9 @@ async fn send_optional_alerts(
             if let (Some(token), Some(phone_id), Some(template), Some(to)) =
                 (&wa_token, &wa_phone_id, &wa_template, phone.as_deref())
             {
-                if !phone_id.bytes().all(|b| b.is_ascii_digit()) || !wa_version.starts_with('v') {
-                    mark_channel_skipped(
-                        pool,
-                        item,
-                        contact_id,
-                        "whatsapp",
-                        "WhatsApp phone number ID or Graph API version is invalid",
-                    )
-                    .await?;
-                    continue;
-                }
-                if let Some(delivery_id) =
+                if let Some(reason) = whatsapp_config_error(phone_id, &wa_version) {
+                    mark_channel_skipped(pool, item, contact_id, "whatsapp", reason).await?;
+                } else if let Some(delivery_id) =
                     reserve_channel_delivery(pool, item, contact_id, "whatsapp").await?
                 {
                     let url = format!(
@@ -1003,6 +1013,14 @@ mod tests {
         assert!(
             decrypt_push_field(&Aes256Gcm::new_from_slice(&[8_u8; 32]).unwrap(), &stored).is_err()
         );
+    }
+
+    #[test]
+    fn whatsapp_provider_configuration_requires_numeric_phone_id_and_version() {
+        assert_eq!(whatsapp_config_error("123456789", "v27.0"), None);
+        assert!(whatsapp_config_error("phone-id", "v27.0").is_some());
+        assert!(whatsapp_config_error("123456789", "v27").is_some());
+        assert!(whatsapp_config_error("123456789", "v27.0/attacker").is_some());
     }
 
     #[test]
