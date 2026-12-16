@@ -7,3 +7,5 @@ data class MobilePushTokenRequest(
     @SerializedName("contact_id") val contactId: String,
     val token: String
 )
+
+data class MobilePushTokenRegistrationResponse(val id: String, val registered: Boolean)
