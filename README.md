@@ -192,3 +192,24 @@ Each channel is recorded in `public.notification_deliveries`. Successful destina
 
 Do not put provider tokens or VAPID private keys in the dashboard build, browser storage, or source control. Configure them as secrets in the backend runtime.
 
+
+
+## Cloudflare deployment path
+
+Melyqra Guard keeps its public dashboard on Cloudflare Pages and its Rust services on Cloudflare Containers. The camera edge agent is intended to run on the customer's premises or a private site server, close to the RTSP cameras; it should not be exposed as a public camera-stream endpoint.
+
+### Required Cloudflare resources
+
+1. **Pages dashboard** — the `melyqra-guard` Pages project and `melyqraguard.melyqratech.site` custom domain are already provisioned. Once the API hostname is live, set the production build variable `VITE_API_BASE_URL` to that HTTPS API origin and set the API's `CORS_ALLOWED_ORIGINS` to the dashboard origin.
+2. **Rust API container** — deploy the `api` target from the repository's root `Dockerfile`, expose only HTTPS through a Cloudflare-managed hostname, and configure its PostgreSQL connection, bootstrap token, field-encryption key, inference URL, and inference API token as runtime secrets or variables.
+3. **Escalation container** — deploy the `escalator` target as a continuously running background service. It needs the same database and field-encryption key as the API. Configure the VAPID pair and subject for Web Push; configure Resend and WhatsApp credentials only when those channels have been explicitly enabled and verified.
+4. **Inference container** — deploy the `inference/Dockerfile` service privately. Mount operator-supplied, license-approved model files at the configured model paths. Do not publish the inference port to the public internet.
+5. **Camera edge node** — deploy the `edge` target at the monitored site using the Compose edge profile, a dedicated read-only RTSP account, a persistent encrypted SQLite queue volume, and a unique backed-up `EDGE_QUEUE_ENCRYPTION_KEY`. Connect it to the API over HTTPS or a private tunnel.
+
+### Account-plan and release gates
+
+- Cloudflare Pages can host the dashboard, but the existing Rust API and escalation worker are container workloads. Cloudflare's Containers API currently rejects access for this account until the **Workers Paid** plan is enabled. No plan upgrade or billing change has been made.
+- Container images must be available to Cloudflare Containers from an accessible image registry before the applications can be created. No registry credentials, container applications, or production API hostname have been configured yet.
+- Keep database URLs, the Supabase service-role key (if used by a server component), VAPID private key, field-encryption key, bootstrap token, inference token, Resend key, and WhatsApp token out of Pages variables and browser builds. Store them only in the server-side runtime's secret store.
+- Do not point the production dashboard at a placeholder API hostname. The dashboard must not be marked live until the API health endpoint, authenticated tenant endpoints, escalation worker, and evidence retrieval have been tested against the production database.
+- The container CI job validates that all images build; it does not publish them or deploy a production service. Production deployment and camera-to-operator delivery still require the gates above and a controlled synthetic incident test.
