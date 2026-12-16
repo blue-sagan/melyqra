@@ -5,7 +5,7 @@ function escapeHtml(value) {
 }
 
 export function buildIncidentReportHtml(incident, deliveries = [], generatedAt = new Date(), evidenceDataUrl = null) {
-  const safeEvidence = typeof evidenceDataUrl === "string" && /^data:image\\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(evidenceDataUrl)
+  const safeEvidence = typeof evidenceDataUrl === "string" && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(evidenceDataUrl)
     ? `<h2>Incident snapshot</h2><img alt="Incident evidence snapshot" src="${evidenceDataUrl}" style="max-width:100%;height:auto;border:1px solid #dce5df">`
     : '<h2>Incident snapshot</h2><p>No snapshot was available when this report was generated.</p>';
   const rows = deliveries.length
