@@ -20,7 +20,11 @@ class MobilePushRegistrationStore(context: Context) {
     fun isRegistered(): Boolean = prefs.getBoolean("registered", false)
 
     fun saveTarget(siteId: String, contactId: String) {
-        prefs.edit().putString("site_id", siteId.trim()).putString("contact_id", contactId.trim()).apply()
+        prefs.edit()
+            .putString("site_id", siteId.trim())
+            .putString("contact_id", contactId.trim())
+            .putBoolean("registered", false)
+            .apply()
     }
 
     suspend fun registerCurrentToken(): String = withContext(Dispatchers.IO) {
@@ -45,14 +49,18 @@ class MobilePushRegistrationStore(context: Context) {
     private suspend fun registerTokenWithApi(
         baseUrl: String, apiKey: String, siteId: String, contactId: String, token: String
     ) {
-        val response = ApiFactory.create(baseUrl).registerMobilePushToken(
-            authorization = "Bearer $apiKey",
-            request = MobilePushTokenRequest(siteId, contactId, token)
-        )
-        if (!response.isSuccessful) {
+        try {
+            val response = ApiFactory.create(baseUrl).registerMobilePushToken(
+                authorization = "Bearer $apiKey",
+                request = MobilePushTokenRequest(siteId, contactId, token)
+            )
+            if (!response.isSuccessful) {
+                throw IllegalStateException("FCM registration failed (${response.code()}). Verify the API credentials and opted-in contact.")
+            }
+            prefs.edit().putBoolean("registered", true).apply()
+        } catch (error: Exception) {
             prefs.edit().putBoolean("registered", false).apply()
-            throw IllegalStateException("FCM registration failed (${response.code()}). Verify the API credentials and opted-in contact.")
+            throw error
         }
-        prefs.edit().putBoolean("registered", true).apply()
     }
 }
