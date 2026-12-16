@@ -46,18 +46,37 @@ class MobilePushRegistrationStore(context: Context) {
         registerTokenWithApi(baseUrl, apiKey, target.first, target.second, token)
     }
 
+    suspend fun unregister() = withContext(Dispatchers.IO) {
+        val session = SecureTokenStore(appContext).read()
+        val tokenId = prefs.getString("token_id", null)
+        if (session != null && tokenId != null) {
+            runCatching {
+                ApiFactory.create(session.first).deleteMobilePushToken("Bearer ${session.second}", tokenId)
+            }
+        }
+        runCatching { Tasks.await(FirebaseMessaging.getInstance().deleteToken()) }
+        prefs.edit().clear().apply()
+    }
+
     private suspend fun registerTokenWithApi(
         baseUrl: String, apiKey: String, siteId: String, contactId: String, token: String
     ) {
+        val api = ApiFactory.create(baseUrl)
         try {
-            val response = ApiFactory.create(baseUrl).registerMobilePushToken(
-                authorization = "Bearer $apiKey",
+            val authorization = "Bearer $apiKey"
+            prefs.getString("token_id", null)?.let { previousId ->
+                api.deleteMobilePushToken(authorization, previousId)
+            }
+            val response = api.registerMobilePushToken(
+                authorization = authorization,
                 request = MobilePushTokenRequest(siteId, contactId, token)
             )
             if (!response.isSuccessful) {
                 throw IllegalStateException("FCM registration failed (${response.code()}). Verify the API credentials and opted-in contact.")
             }
-            prefs.edit().putBoolean("registered", true).apply()
+            val registration = response.body()
+                ?: throw IllegalStateException("FCM registration response was empty.")
+            prefs.edit().putString("token_id", registration.id).putBoolean("registered", true).apply()
         } catch (error: Exception) {
             prefs.edit().putBoolean("registered", false).apply()
             throw error
