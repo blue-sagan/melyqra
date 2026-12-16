@@ -57,6 +57,7 @@ class MainActivity:ComponentActivity() {
    }
   }
  }
+ override fun onNewIntent(intent: android.content.Intent) { super.onNewIntent(intent); setIntent(intent); viewModel.refresh() }
 }
 
 @Composable private fun LoginScreen(initialUrl:String,loading:Boolean,error:String?,onConnect:(String,String)->Unit) {
