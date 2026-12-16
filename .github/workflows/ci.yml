@@ -216,7 +216,7 @@ jobs:
           import runpy
           module = runpy.run_path("scripts/guard-incident-smoke-test.py", run_name="guard_smoke_test_module")
           jpeg = base64.b64decode(module["TEST_JPEG"], validate=True)
-          assert jpeg.startswith(b"\\xff\\xd8") and jpeg.endswith(b"\\xff\\xd9")
+          assert jpeg.startswith(b"\xff\xd8") and jpeg.endswith(b"\xff\xd9")
           PY
           if python scripts/guard-incident-smoke-test.py; then
             echo "Smoke test unexpectedly ran without explicit safety configuration"
