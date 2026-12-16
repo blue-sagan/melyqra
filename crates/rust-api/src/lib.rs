@@ -32,6 +32,7 @@ pub struct AppState {
     inference_token: String,
     push_public_key: Option<String>,
     push_enabled: bool,
+    mobile_push_enabled: bool,
 }
 
 impl AppState {
@@ -88,6 +89,7 @@ impl AppState {
             inference_token,
             push_public_key,
             push_enabled,
+            mobile_push_enabled: env::var("FCM_PROJECT_ID").is_ok_and(|value| !value.trim().is_empty()),
         })
     }
 }
@@ -143,6 +145,14 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/push-subscriptions/{id}",
             axum::routing::delete(delete_push_subscription),
+        )
+        .route(
+            "/api/v1/mobile-push-tokens",
+            post(register_mobile_push_token),
+        )
+        .route(
+            "/api/v1/mobile-push-tokens/{id}",
+            axum::routing::delete(delete_mobile_push_token),
         )
         .route(
             "/api/v1/escalation/settings",
@@ -401,6 +411,74 @@ async fn delete_push_subscription(
         .execute(&mut *tx)
         .await
         .map_err(|_| ApiError::internal())?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+struct MobilePushTokenInput {
+    site_id: Uuid,
+    contact_id: Uuid,
+    token: String,
+}
+
+fn valid_fcm_token(token: &str) -> bool {
+    (20..=4096).contains(&token.len())
+        && token.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+async fn register_mobile_push_token(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<MobilePushTokenInput>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let auth = authenticate(&headers, &state).await?;
+    require_role(&auth, &["admin"])?;
+    if !state.mobile_push_enabled {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "native Android push is not configured on this server",
+        ));
+    }
+    if !valid_fcm_token(&input.token) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "FCM registration token is invalid"));
+    }
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    set_tenant_context(&mut tx, auth.tenant_id).await?;
+    let contact_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM public.escalation_contacts WHERE tenant_id=$1 AND site_id=$2 AND id=$3 AND enabled=true AND notify_push=true)"
+    )
+    .bind(auth.tenant_id).bind(input.site_id).bind(input.contact_id)
+    .fetch_one(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    if !contact_exists {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "select an enabled push escalation contact for this site"));
+    }
+    let token_hash = hex::encode(hash_secret(&input.token));
+    let token_ciphertext = encrypt_field(&state.field_cipher, input.token.as_bytes())?;
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO public.android_push_tokens(tenant_id,site_id,contact_id,token_hash,token_ciphertext)
+         VALUES($1,$2,$3,$4,$5)
+         ON CONFLICT(tenant_id,token_hash) DO UPDATE
+         SET site_id=EXCLUDED.site_id,contact_id=EXCLUDED.contact_id,token_ciphertext=EXCLUDED.token_ciphertext,updated_at=now()
+         RETURNING id"
+    )
+    .bind(auth.tenant_id).bind(input.site_id).bind(input.contact_id).bind(token_hash).bind(token_ciphertext)
+    .fetch_one(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    Ok((StatusCode::CREATED, Json(json!({"id":id,"registered":true}))))
+}
+
+async fn delete_mobile_push_token(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let auth = authenticate(&headers, &state).await?;
+    require_role(&auth, &["admin"])?;
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    set_tenant_context(&mut tx, auth.tenant_id).await?;
+    sqlx::query("DELETE FROM public.android_push_tokens WHERE tenant_id=$1 AND id=$2")
+        .bind(auth.tenant_id).bind(id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -2380,6 +2458,15 @@ mod tests {
     fn rejects_ciphertext_without_nonce_and_authentication_tag() {
         let cipher = Aes256Gcm::new_from_slice(&[7_u8; 32]).unwrap();
         assert!(decrypt_field(&cipher, &[1, 2, 3]).is_err());
+    }
+
+    #[test]
+    fn fcm_tokens_are_bounded_and_reject_whitespace_or_control_characters() {
+        assert!(valid_fcm_token(&"A".repeat(140)));
+        assert!(!valid_fcm_token("short"));
+        assert!(!valid_fcm_token(&format!("{} ", "A".repeat(140))));
+        assert!(!valid_fcm_token(&format!("{}\n", "A".repeat(140))));
+        assert!(!valid_fcm_token(&"A".repeat(4097)));
     }
 
     #[test]
