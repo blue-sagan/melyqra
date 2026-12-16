@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { api, apiBlob, clearApiKey, downloadAttendanceCsv, getApiKey, setApiKey } from "./api.js";
 import { decodeVapidPublicKey, findNewIncidents, formatIncidentNotification, shouldUseForegroundPolling } from "./device-alerts.js";
+import { buildIncidentReportHtml } from "./incident-report.js";
 
 const navigation = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
@@ -609,13 +610,40 @@ function IncidentsPage() {
       setDeliveryRows(current=>({...current,[id]:rows}));
     }catch(e){setError(errorMessage(e));}
   }
+  async function exportReport(item){
+    try{
+      const deliveries=await api(`/api/v1/incidents/${item.id}/deliveries`);
+      let evidenceDataUrl=null;
+      try{
+        const evidenceBlob=await apiBlob(`/api/v1/incidents/${item.id}/evidence`);
+        evidenceDataUrl=await new Promise((resolve,reject)=>{
+          const reader=new FileReader();
+          reader.onload=()=>resolve(reader.result);
+          reader.onerror=()=>reject(new Error("Could not read incident snapshot"));
+          reader.readAsDataURL(evidenceBlob);
+        });
+      }catch{
+        // A report remains useful when the edge node did not attach a snapshot.
+      }
+      const html=buildIncidentReportHtml(item,deliveries,new Date(),evidenceDataUrl);
+      const blob=new Blob([html],{type:"text/html;charset=utf-8"});
+      const url=URL.createObjectURL(blob);
+      const link=document.createElement("a");
+      link.href=url;
+      link.download=`melyqra-guard-incident-${item.id}.html`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }catch(e){setError(errorMessage(e));}
+  }
   return <>
     <PageHeading eyebrow="SECURITY OPERATIONS" title="Incident review" description="Review zone breaches, tripwire events and snapshots reported by connected edge nodes." action={<button className="btn secondary" onClick={refresh}><RefreshCw size={15}/> Refresh</button>}/>
     <ErrorBox error={error}/>
     <section className="panel"><div className="filter-bar"><label>Incident status<select value={status} onChange={e=>setStatus(e.target.value)}><option value="open">Open</option><option value="acknowledged">Acknowledged</option><option value="resolved">Resolved</option><option value="false_positive">False positive</option></select></label></div>
     {loading?<Loading/>:incidents.length?<div className="incident-list">{incidents.map(item=><article className="incident-card" key={item.id}>
       <div className="incident-icon"><AlertTriangle size={19}/></div><div className="incident-main"><div className="incident-title"><strong>{item.event_type.replaceAll("_"," ")}</strong><Severity value={item.severity}/><Status value={item.status}/></div><p>{item.description}</p><div className="incident-meta"><span><Clock3 size={13}/>{new Date(item.detected_at).toLocaleString()}</span><span>Confidence {(item.confidence*100).toFixed(0)}%</span><span>Camera {item.camera_id.slice(0,8)}</span></div>
-        <div className="incident-actions"><button type="button" onClick={()=>viewEvidence(item.id)} className="text-button">View snapshot <ChevronRight size={13}/></button><button type="button" onClick={()=>toggleDeliveries(item.id)} className="text-button">Delivery log</button>{item.status==="open"&&<><button className="text-button" onClick={()=>update(item.id,"acknowledged")}>Acknowledge</button><button className="text-button" onClick={()=>update(item.id,"resolved")}>Resolve</button><button className="text-button danger-text" onClick={()=>update(item.id,"false_positive")}>False positive</button></>}</div>
+        <div className="incident-actions"><button type="button" onClick={()=>viewEvidence(item.id)} className="text-button">View snapshot <ChevronRight size={13}/></button><button type="button" onClick={()=>exportReport(item)} className="text-button">Export report <Download size={13}/></button><button type="button" onClick={()=>toggleDeliveries(item.id)} className="text-button">Delivery log</button>{item.status==="open"&&<><button className="text-button" onClick={()=>update(item.id,"acknowledged")}>Acknowledge</button><button className="text-button" onClick={()=>update(item.id,"resolved")}>Resolve</button><button className="text-button danger-text" onClick={()=>update(item.id,"false_positive")}>False positive</button></>}</div>
         {deliveryOpen===item.id&&<div className="delivery-log">{(deliveryRows[item.id]||[]).length?(deliveryRows[item.id]||[]).map((delivery,index)=><div className="delivery-log-item" key={delivery.channel+index}><div><strong>{delivery.channel.replace("_"," ")}</strong><small>{delivery.attempts} attempt(s) · {delivery.delivered_at?new Date(delivery.delivered_at).toLocaleString():"not delivered"}</small>{delivery.last_error&&<small className="delivery-error">{delivery.last_error}</small>}</div><Status value={delivery.status}/></div>):<small>No delivery records yet. The escalation worker may still be processing this incident, or no channel is enabled for its contacts.</small>}</div>}
       </div></article>)}</div>:<Empty icon={ShieldCheck} title="No incidents in this view" text="New security events will be listed for operator review."/>}
     </section>
