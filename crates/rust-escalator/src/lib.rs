@@ -973,12 +973,10 @@ async fn process_item(
     // The mobile incident feed remains a fallback. Failed device deliveries are retried;
     // successful devices are not notified twice.
     if !voice_webhook_enabled(webhook_url) {
-        let reason = if push_sender.is_none() {
-            Some(
-                "background push sender is not configured; mobile feed polling remains the fallback",
-            )
-        } else if push_sent == 0 {
-            Some("no active device push subscriptions are registered for this site")
+        let reason = if push_sender.is_none() && fcm_sender.is_none() {
+            Some("background push senders are not configured; mobile feed polling remains the fallback")
+        } else if push_sent + fcm_sent == 0 {
+            Some("no active browser or Android push subscriptions are registered for this site")
         } else {
             None
         };
