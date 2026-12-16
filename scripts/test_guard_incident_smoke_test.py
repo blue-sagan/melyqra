@@ -23,7 +23,7 @@ def load_smoke_module(monkeypatch, *, allow_notifications=True):
     }
     for key, value in values.items():
         monkeypatch.setenv(key, value)
-    namespace = {"__name__": "guard_smoke_test_module"}
+    namespace = {"__name__": "guard_smoke_test_module", "__file__": str(SCRIPT)}
     exec(SCRIPT.read_text(encoding="utf-8"), namespace)
     return namespace
 
