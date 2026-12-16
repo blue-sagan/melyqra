@@ -50,7 +50,9 @@ class MobilePushRegistrationStore(context: Context) {
             request = MobilePushTokenRequest(siteId, contactId, token)
         )
         if (!response.isSuccessful) {
+            prefs.edit().putBoolean("registered", false).apply()
             throw IllegalStateException("FCM registration failed (${response.code()}). Verify the API credentials and opted-in contact.")
         }
+        prefs.edit().putBoolean("registered", true).apply()
     }
 }
