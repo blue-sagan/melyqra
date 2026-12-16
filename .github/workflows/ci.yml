@@ -77,6 +77,8 @@ jobs:
             < supabase/migrations/20261215213223_alerts_push_delivery.sql
           docker exec -i smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
             < supabase/migrations/20261216095916_android_fcm_tokens.sql
+          docker exec -i smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
+            < supabase/migrations/20261216100101_notification_fcm_fk_indexes.sql
           docker exec smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 -c "
             SELECT 1 / CASE WHEN
               (SELECT count(*) = 23 FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE')
@@ -105,6 +107,15 @@ jobs:
               WHERE n.nspname = 'public' AND t.relname = 'notification_deliveries'
                 AND pg_get_constraintdef(c.oid) ILIKE '%android_fcm%'
             ) THEN 1 ELSE 0 END;
+            SELECT 1 / CASE WHEN
+              (SELECT count(*) = 4 FROM pg_indexes
+               WHERE schemaname='public' AND indexname IN (
+                 'notification_deliveries_contact_fk_idx',
+                 'notification_deliveries_incident_fk_idx',
+                 'notification_deliveries_push_subscription_fk_idx',
+                 'android_push_tokens_tenant_contact_fk_idx'
+               ))
+              THEN 1 ELSE 0 END;
             SELECT 1 / CASE WHEN
               NOT has_function_privilege('anon', 'public.rls_auto_enable()', 'EXECUTE')
               AND NOT has_function_privilege('authenticated', 'public.rls_auto_enable()', 'EXECUTE')
