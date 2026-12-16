@@ -117,7 +117,7 @@ The dashboard is an installable Progressive Web App served from the same origin 
 - iPhone: open the dashboard in Safari, tap **Share**, then **Add to Home Screen**. Allow notifications if prompted by the installed app.
 - Desktop: use the browser install control where available.
 
-The **Mobile alerts** section explains device setup. In-app notification polling currently runs every 15 seconds while the app is open and authenticated. Background delivery while the app is closed is not available yet.
+The **Mobile alerts** section lets an administrator create opt-in escalation contacts and register each supported PWA device. The service worker receives server-delivered Web Push while the app is closed; authenticated incident-feed polling remains an in-app fallback while the dashboard is open.
 
 ## Security and privacy controls
 
@@ -154,7 +154,7 @@ GitHub Actions runs Rust format/lint/tests, Python inference tests, dashboard te
 
 - Real model packs are not stored in this repository. Object detection, face enrollment, and verified biometric attendance remain unavailable until the correct ONNX files and license manifests are supplied.
 - The face detector, embedding model, and liveness adapter follow the explicit tensor contract above; the operator must verify that supplied model preprocessing/output matches this contract before deployment.
-- Mobile notifications currently use authenticated incident-feed polling every 15 seconds while the PWA is open. The service worker is installable and prepared to display Web Push events, but background delivery while the app is closed is not enabled because a server-side push sender and per-device push-subscription endpoints have not yet been implemented. No third-party voice or SMS provider is configured or called by the dispatcher.
+- Web Push registration and server-side delivery, optional Resend email, and optional WhatsApp Cloud API template delivery are implemented in the Rust API/escalator. They are not operational in production until the API and escalator are deployed on a secure host with the matching VAPID pair, field-encryption key, and any selected provider secrets configured. No SMS provider is included; voice webhook escalation remains optional.
 - No live RTSP cameras have been connected or performance-tested from this workspace.
 - Deployment to a production host and DNS/TLS setup have not been completed by this repository build pass.
 
@@ -188,7 +188,7 @@ Create and get approval for a WhatsApp utility template with four body text para
 
 ### Delivery behavior
 
-Each channel is recorded in `public.notification_deliveries`. Successful destinations are not re-sent when another destination fails and the outbox retries. Missing provider configuration is recorded as skipped; provider errors are recorded as failed. The dashboard's authenticated incident-feed polling remains the fallback while background push is unavailable.
+Each channel is recorded in `public.notification_deliveries`. Successful destinations are not re-sent when another destination fails and the outbox retries. Missing provider configuration is recorded as skipped; provider errors are recorded as failed. The dashboard's authenticated incident-feed polling remains the fallback when no background-push subscription is registered or the sender is unavailable.
 
 Do not put provider tokens or VAPID private keys in the dashboard build, browser storage, or source control. Configure them as secrets in the backend runtime.
 
