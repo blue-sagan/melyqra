@@ -9,6 +9,8 @@ import com.melyqra.smartpremises.data.Incident
 import com.melyqra.smartpremises.data.IncidentSyncStore
 import com.melyqra.smartpremises.data.IncidentSyncWork
 import com.melyqra.smartpremises.data.IncidentUpdate
+import com.melyqra.smartpremises.data.MobilePushRegistrationStore
+import com.google.firebase.FirebaseApp
 import com.melyqra.smartpremises.data.SecureTokenStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -26,12 +28,16 @@ data class AppState(
     val incidents: List<Incident> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
-    val hasLoadedIncidents: Boolean = false
+    val hasLoadedIncidents: Boolean = false,
+    val pushSiteId: String = "",
+    val pushContactId: String = "",
+    val pushStatus: String? = null
 )
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val store = SecureTokenStore(application)
     private val incidentSyncStore = IncidentSyncStore(application)
+    private val mobilePushStore = MobilePushRegistrationStore(application)
     private val _state = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = _state.asStateFlow()
 
@@ -39,6 +45,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var refreshJob: Job? = null
 
     init {
+        mobilePushStore.target()?.let { (site, contact) ->
+            _state.value = _state.value.copy(pushSiteId = site, pushContactId = contact)
+        }
         store.read()?.let { (url, key) ->
             _state.value = _state.value.copy(baseUrl = url, apiKey = key)
             connect(url, key, persist = false)
@@ -72,6 +81,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     error = null
                 )
                 IncidentSyncWork.enqueue(getApplication())
+                if (FirebaseApp.getApps(getApplication()).isNotEmpty() && mobilePushStore.target() != null) {
+                    runCatching { mobilePushStore.registerCurrentToken() }
+                        .onSuccess { _state.value = _state.value.copy(pushStatus = it) }
+                        .onFailure { _state.value = _state.value.copy(pushStatus = it.message) }
+                }
                 refresh()
                 startPolling()
             } catch (cancelled: CancellationException) {
@@ -143,6 +157,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     error = error.message ?: "Unable to update incident"
                 )
             }
+        }
+    }
+
+    fun registerMobilePushTarget(siteId: String, contactId: String) {
+        val site = siteId.trim()
+        val contact = contactId.trim()
+        if (site.isBlank() || contact.isBlank()) {
+            _state.value = _state.value.copy(pushStatus = "Enter both site ID and escalation contact ID.")
+            return
+        }
+        mobilePushStore.saveTarget(site, contact)
+        _state.value = _state.value.copy(
+            pushSiteId = site,
+            pushContactId = contact,
+            pushStatus = "Registering this device…"
+        )
+        viewModelScope.launch {
+            runCatching { mobilePushStore.registerCurrentToken() }
+                .onSuccess { _state.value = _state.value.copy(pushStatus = it) }
+                .onFailure { _state.value = _state.value.copy(pushStatus = it.message ?: "Push registration failed.") }
         }
     }
 
