@@ -613,7 +613,19 @@ function IncidentsPage() {
   async function exportReport(item){
     try{
       const deliveries=await api(`/api/v1/incidents/${item.id}/deliveries`);
-      const html=buildIncidentReportHtml(item,deliveries);
+      let evidenceDataUrl=null;
+      try{
+        const evidenceBlob=await apiBlob(`/api/v1/incidents/${item.id}/evidence`);
+        evidenceDataUrl=await new Promise((resolve,reject)=>{
+          const reader=new FileReader();
+          reader.onload=()=>resolve(reader.result);
+          reader.onerror=()=>reject(new Error("Could not read incident snapshot"));
+          reader.readAsDataURL(evidenceBlob);
+        });
+      }catch{
+        // A report remains useful when the edge node did not attach a snapshot.
+      }
+      const html=buildIncidentReportHtml(item,deliveries,new Date(),evidenceDataUrl);
       const blob=new Blob([html],{type:"text/html;charset=utf-8"});
       const url=URL.createObjectURL(blob);
       const link=document.createElement("a");
