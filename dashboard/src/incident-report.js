@@ -38,7 +38,7 @@ th{background:#f2f6f3}.foot{margin-top:32px;color:#64736a;font-size:11px}
 </style>
 </head>
 <body><main class="sheet">
-<header><div><div class="eyebrow">MELYQRA TECH · SECURITY OPERATIONS</div><h1>Incident report</h1><div>Generated ${escapeHtml(generatedAt.toLocaleString())}</div></div><div><strong>${escapeHtml(String(incident.severity || "unknown").toUpperCase())}</strong><br>${escapeHtml(incident.status || "unknown")}</div></header>
+<header><div><div class="eyebrow">MELYQRA TECH · SECURITY OPERATIONS</div><h1>Incident report</h1><div>Generated ${escapeHtml(generatedAt.toLocaleString())}</div></div><div><strong>${escapeHtml(String(incident.severity || "unknown").toUpperCase())}</strong><br>${escapeHtml(incident.status || "unknown")}<p><button type="button" onclick="window.print()">Print / Save as PDF</button></p></div></header>
 <h2>Incident details</h2>
 <div class="grid">
 <div class="item"><span class="label">Incident ID</span><div class="value">${escapeHtml(incident.id)}</div></div>
