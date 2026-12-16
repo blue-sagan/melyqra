@@ -27,6 +27,10 @@ ZONE_ID = os.environ.get("GUARD_TEST_ZONE_ID", "")
 ALLOW_NOTIFICATIONS = os.environ.get("ALLOW_REAL_NOTIFICATIONS") == "true"
 TEST_SITE_ACK = os.environ.get("TEST_SITE_ACKNOWLEDGED") == "true"
 TEST_CONTACTS_ONLY = os.environ.get("TEST_CONTACTS_ONLY") == "true"
+REQUIRED_CHANNELS = {
+    channel for channel in ("web_push", "android_fcm", "email", "whatsapp")
+    if os.environ.get(f"REQUIRE_{channel.upper()}_DELIVERY") == "true"
+}
 TIMEOUT_SECONDS = int(os.environ.get("SMOKE_TIMEOUT_SECONDS", "120"))
 
 # A tiny valid JPEG used only as synthetic evidence; no real camera image is needed.
@@ -135,11 +139,21 @@ def main():
         raise RuntimeError("Incident was not visible to the operator API before timeout")
     if not evidence_ok:
         raise RuntimeError("Incident snapshot could not be retrieved as a JPEG")
-    if not any(row.get("status") == "sent" for row in deliveries):
+    sent_channels = {
+        row.get("channel") for row in deliveries if row.get("status") == "sent"
+    }
+    if not sent_channels:
         raise RuntimeError(
             "No successful notification delivery was recorded. Check the escalator, "
             "test contact configuration, provider credentials and delivery logs."
         )
+    missing_channels = REQUIRED_CHANNELS - sent_channels
+    if missing_channels:
+        raise RuntimeError(
+            "Required notification channel(s) did not report a successful delivery: "
+            + ", ".join(sorted(missing_channels))
+        )
+    print("PASS sent notification channel(s): " + ", ".join(sorted(sent_channels)))
     print("SMOKE TEST PASSED")
     print(json.dumps({"incident_id": incident_id, "deliveries": deliveries}, indent=2))
 
