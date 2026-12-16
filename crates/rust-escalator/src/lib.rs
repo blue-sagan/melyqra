@@ -366,7 +366,9 @@ async fn load_settings(
 
 async fn finish_item(
     pool: &PgPool,
-    item: &OutboxItem,    status: &str,    error: Option<&str>,
+    item: &OutboxItem,
+    status: &str,
+    error: Option<&str>,
 ) -> anyhow::Result<()> {
     if status == "failed" {
         sqlx::query(
@@ -705,8 +707,10 @@ async fn process_item(
                 0
             }
         }
-    } else {        0
-    };    let (email_sent, whatsapp_sent) =
+    } else {
+        0
+    };
+    let (email_sent, whatsapp_sent) =
         match send_optional_alerts(pool, client, item, site_id, &severity, &event_type).await {
             Ok(counts) => counts,
             Err(error) => {
