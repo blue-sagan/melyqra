@@ -2,11 +2,14 @@ use aes_gcm::{
     Aes256Gcm, Nonce,
     aead::{Aead, KeyInit},
 };
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Duration as ChronoDuration, NaiveTime, Utc};
 use chrono_tz::Tz;
 use reqwest::Client;
+use rsa::{RsaPrivateKey, pkcs1v15::SigningKey, pkcs8::DecodePrivateKey, signature::Signer};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::Sha256;
 use sqlx::{Row, postgres::PgPool};
 use std::{env, str::FromStr, time::Duration};
 use tracing::{info, warn};
@@ -129,6 +132,193 @@ pub fn push_sender_from_env() -> anyhow::Result<Option<PushSender>> {
     }
     info!("VAPID Web Push sender configured");
     Ok(Some(PushSender { client, cipher }))
+}
+
+#[derive(Debug, Deserialize)]
+struct FcmServiceAccount {
+    project_id: String,
+    client_email: String,
+    private_key: String,
+}
+
+pub struct FcmSender {
+    project_id: String,
+    client_email: String,
+    private_key: RsaPrivateKey,
+    cipher: Aes256Gcm,
+}
+
+pub fn fcm_sender_from_env() -> anyhow::Result<Option<FcmSender>> {
+    let account_json = env::var("FCM_SERVICE_ACCOUNT_JSON")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    let Some(account_json) = account_json else {
+        warn!("FCM service account is missing; native Android push is disabled");
+        return Ok(None);
+    };
+    let account: FcmServiceAccount = serde_json::from_str(&account_json)?;
+    let project_id = env::var("FCM_PROJECT_ID")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(account.project_id);
+    if project_id.is_empty() || account.client_email.is_empty() {
+        anyhow::bail!("FCM project ID and service-account client email are required");
+    }
+    let private_key = RsaPrivateKey::from_pkcs8_pem(&account.private_key)
+        .map_err(|_| anyhow::anyhow!("FCM service-account private key is invalid"))?;
+    let encryption_key = env::var("FIELD_ENCRYPTION_KEY")
+        .map_err(|_| anyhow::anyhow!("FIELD_ENCRYPTION_KEY is required for encrypted FCM tokens"))?;
+    let encryption_key = hex::decode(encryption_key)?;
+    if encryption_key.len() != 32 {
+        anyhow::bail!("FIELD_ENCRYPTION_KEY must be exactly 32 bytes");
+    }
+    let cipher = Aes256Gcm::new_from_slice(&encryption_key)
+        .map_err(|_| anyhow::anyhow!("FIELD_ENCRYPTION_KEY is invalid"))?;
+    info!("Firebase Cloud Messaging sender configured");
+    Ok(Some(FcmSender {
+        project_id,
+        client_email: account.client_email,
+        private_key,
+        cipher,
+    }))
+}
+
+#[derive(Serialize)]
+struct FcmJwtClaims<'a> {
+    iss: &'a str,
+    scope: &'static str,
+    aud: &'static str,
+    iat: i64,
+    exp: i64,
+}
+
+#[derive(Debug, Deserialize)]
+struct GoogleOAuthResponse {
+    access_token: String,
+}
+
+impl FcmSender {
+    async fn access_token(&self, client: &Client) -> anyhow::Result<String> {
+        let now = Utc::now().timestamp();
+        let header = serde_json::json!({"alg":"RS256","typ":"JWT"});
+        let claims = FcmJwtClaims {
+            iss: &self.client_email,
+            scope: "https://www.googleapis.com/auth/firebase.messaging",
+            aud: "https://oauth2.googleapis.com/token",
+            iat: now,
+            exp: now + 3600,
+        };
+        let unsigned = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header)?),
+            URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims)?)
+        );
+        let signing_key = SigningKey::<Sha256>::new(self.private_key.clone());
+        let signature = signing_key.sign(unsigned.as_bytes());
+        let assertion = format!("{}.{}", unsigned, URL_SAFE_NO_PAD.encode(signature.to_bytes()));
+        let response = client.post("https://oauth2.googleapis.com/token")
+            .form(&[
+                ("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"),
+                ("assertion", assertion.as_str()),
+            ])
+            .send().await?;
+        if !response.status().is_success() {
+            anyhow::bail!("Google OAuth token exchange returned HTTP {}", response.status());
+        }
+        Ok(response.json::<GoogleOAuthResponse>().await?.access_token)
+    }
+}
+
+async fn send_fcm_notifications(
+    pool: &PgPool,
+    client: &Client,
+    item: &OutboxItem,
+    site_id: Uuid,
+    severity: &str,
+    event_type: &str,
+    sender: &FcmSender,
+) -> anyhow::Result<usize> {
+    let context = sqlx::query(
+        "SELECT s.name AS site_name, c.name AS camera_name FROM public.sites s
+         JOIN public.cameras c ON c.tenant_id=s.tenant_id AND c.site_id=s.id
+         JOIN public.incidents i ON i.tenant_id=s.tenant_id AND i.site_id=s.id AND i.camera_id=c.id
+         WHERE i.tenant_id=$1 AND i.id=$2"
+    ).bind(item.tenant_id).bind(item.incident_id).fetch_one(pool).await?;
+    let site_name: String = context.try_get("site_name")?;
+    let camera_name: String = context.try_get("camera_name")?;
+    let rows = sqlx::query(
+        "SELECT t.id, t.contact_id, t.token_hash, t.token_ciphertext
+         FROM public.android_push_tokens t
+         JOIN public.escalation_contacts c ON c.tenant_id=t.tenant_id AND c.id=t.contact_id
+         WHERE t.tenant_id=$1 AND t.site_id=$2 AND c.enabled=true AND c.notify_push=true
+         ORDER BY c.sequence_order, t.created_at"
+    ).bind(item.tenant_id).bind(site_id).fetch_all(pool).await?;
+    if rows.is_empty() { return Ok(0); }
+    let access_token = sender.access_token(client).await?;
+    let url = format!("https://fcm.googleapis.com/v1/projects/{}/messages:send", sender.project_id);
+    let mut sent = 0_usize;
+    let mut failures = Vec::new();
+    for row in rows {
+        let token_id: Uuid = row.try_get("id")?;
+        let contact_id: Uuid = row.try_get("contact_id")?;
+        let token_hash: String = row.try_get("token_hash")?;
+        let delivery_id: Option<Uuid> = sqlx::query_scalar(
+            "INSERT INTO public.notification_deliveries
+             (tenant_id,incident_id,contact_id,channel,destination_key,status,attempts)
+             VALUES($1,$2,$3,'android_fcm',$4,'queued',1)
+             ON CONFLICT(tenant_id,incident_id,channel,destination_key) DO UPDATE
+             SET status='queued',attempts=notification_deliveries.attempts+1,last_error=NULL,updated_at=now()
+             WHERE notification_deliveries.status NOT IN ('sent','skipped')
+             RETURNING id"
+        ).bind(item.tenant_id).bind(item.incident_id).bind(contact_id).bind(&token_hash)
+         .fetch_optional(pool).await?;
+        let Some(delivery_id)=delivery_id else { continue; };
+        let token = decrypt_push_field(&sender.cipher, &row.try_get::<Vec<u8>,_>("token_ciphertext")?)?;
+        let message = serde_json::json!({
+            "message": {
+                "token": token,
+                "notification": {
+                    "title": format!("{} security incident", severity.to_uppercase()),
+                    "body": format!("{} · {} · {}", event_type.replace('_'," "), site_name, camera_name)
+                },
+                "data": {
+                    "incident_id": item.incident_id.to_string(),
+                    "site_id": site_id.to_string(),
+                    "severity": severity,
+                    "event_type": event_type,
+                    "route": "incidents"
+                },
+                "android": {
+                    "priority": "HIGH",
+                    "notification": {
+                        "channel_id": "security_incidents",
+                        "click_action": "OPEN_INCIDENT"
+                    }
+                }
+            }
+        });
+        let response = client.post(&url).bearer_auth(&access_token).json(&message).send().await?;
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        if status.is_success() {
+            sqlx::query("UPDATE public.notification_deliveries SET status='sent',delivered_at=now(),updated_at=now(),last_error=NULL WHERE id=$1")
+                .bind(delivery_id).execute(pool).await?;
+            sent += 1;
+        } else {
+            let safe_error = format!("FCM returned HTTP {}", status);
+            sqlx::query("UPDATE public.notification_deliveries SET status='failed',last_error=$2,updated_at=now() WHERE id=$1")
+                .bind(delivery_id).bind(&safe_error).execute(pool).await?;
+            if body.contains("UNREGISTERED") || body.contains("registration-token-not-registered") {
+                sqlx::query("DELETE FROM public.android_push_tokens WHERE tenant_id=$1 AND id=$2")
+                    .bind(item.tenant_id).bind(token_id).execute(pool).await?;
+            }
+            failures.push(safe_error);
+        }
+    }
+    if !failures.is_empty() {
+        anyhow::bail!("{} Android push delivery attempt(s) failed", failures.len());
+    }
+    Ok(sent)
 }
 
 fn decrypt_push_field(cipher: &Aes256Gcm, encrypted: &[u8]) -> anyhow::Result<String> {
@@ -669,6 +859,7 @@ async fn process_item(
     webhook_url: Option<&str>,
     webhook_token: Option<&str>,
     push_sender: Option<&PushSender>,
+    fcm_sender: Option<&FcmSender>,
     item: &OutboxItem,
 ) -> anyhow::Result<()> {
     let incident = sqlx::query(
@@ -710,6 +901,12 @@ async fn process_item(
     } else {
         0
     };
+    let fcm_sent = if let Some(sender) = fcm_sender {
+        match send_fcm_notifications(pool, client, item, site_id, &severity, &event_type, sender).await {
+            Ok(sent) => sent,
+            Err(error) => { channel_errors.push(error.to_string()); 0 }
+        }
+    } else { 0 };
     let (email_sent, whatsapp_sent) =
         match send_optional_alerts(pool, client, item, site_id, &severity, &event_type).await {
             Ok(counts) => counts,
@@ -738,7 +935,7 @@ async fn process_item(
             None
         };
         finish_item(pool, item, "completed", reason).await?;
-        info!(incident_id = %item.incident_id, push_deliveries = push_sent, email_deliveries = email_sent, whatsapp_deliveries = whatsapp_sent, "incident alert escalation processed");
+        info!(incident_id = %item.incident_id, push_deliveries = push_sent, android_fcm_deliveries = fcm_sent, email_deliveries = email_sent, whatsapp_deliveries = whatsapp_sent, "incident alert escalation processed");
         return Ok(());
     }
 
@@ -918,11 +1115,22 @@ pub async fn process_batch_with_push(
     webhook_token: Option<&str>,
     push_sender: Option<&PushSender>,
 ) -> anyhow::Result<usize> {
+    process_batch_with_push_and_fcm(pool, client, webhook_url, webhook_token, push_sender, None).await
+}
+
+pub async fn process_batch_with_push_and_fcm(
+    pool: &PgPool,
+    client: &Client,
+    webhook_url: Option<&str>,
+    webhook_token: Option<&str>,
+    push_sender: Option<&PushSender>,
+    fcm_sender: Option<&FcmSender>,
+) -> anyhow::Result<usize> {
     let items = claim_batch(pool, 10).await?;
     let count = items.len();
     for item in items {
         if let Err(error) =
-            process_item(pool, client, webhook_url, webhook_token, push_sender, &item).await
+            process_item(pool, client, webhook_url, webhook_token, push_sender, fcm_sender, &item).await
         {
             let reason = error.to_string();
             let _ = finish_item(pool, &item, "failed", Some(&reason)).await;
