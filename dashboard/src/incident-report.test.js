@@ -23,6 +23,7 @@ describe("incident report export", () => {
       delivered_at: "2026-12-16T05:01:00.000Z"
     }], new Date("2026-12-16T06:00:00.000Z"));
     expect(html).toContain("incident-123");
+    expect(html).toContain("Print / Save as PDF");
     expect(html).toContain("restricted zone entry");
     expect(html).toContain("web push");
     expect(html).toContain("sent");
