@@ -719,7 +719,9 @@ fn decode_snapshot_base64(encoded: Option<&str>) -> Result<Option<Vec<u8>>, ApiE
     let bytes = encoded
         .map(|value| STANDARD.decode(value))
         .transpose()
-        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "snapshot is not valid base64"))?;
+        .map_err(|_| {
+            ApiError::new(StatusCode::BAD_REQUEST, "snapshot is not valid base64")
+        })?;
     if bytes.as_ref().is_some_and(|value| value.len() > 4 * 1024 * 1024) {
         return Err(ApiError::new(
             StatusCode::PAYLOAD_TOO_LARGE,
