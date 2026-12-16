@@ -250,8 +250,8 @@ jobs:
             echo "Smoke test unexpectedly ran without explicit safety configuration"
             exit 1
           fi
-      - name: Run inference tests
-        run: python -m pytest inference -q
+      - name: Run inference and Guard smoke-script tests
+        run: python -m pytest inference scripts/test_guard_incident_smoke_test.py -q
 
   dashboard:
     name: Dashboard checks
