@@ -30,6 +30,7 @@ async fn main() -> Result<()> {
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
     let push_sender = rust_escalator::push_sender_from_env()?;
+    let fcm_sender = rust_escalator::fcm_sender_from_env()?;
     if push_sender.is_none() {
         warn!("background push is disabled; in-app incident polling remains the fallback");
     }
@@ -46,12 +47,13 @@ async fn main() -> Result<()> {
         "SmartPremises mobile incident dispatcher started"
     );
     loop {
-        if let Err(error) = rust_escalator::process_batch_with_push(
+        if let Err(error) = rust_escalator::process_batch_with_push_and_fcm(
             &pool,
             &client,
             None,
             None,
             push_sender.as_ref(),
+            fcm_sender.as_ref(),
         )
         .await
         {
