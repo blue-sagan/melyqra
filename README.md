@@ -184,7 +184,7 @@ Set the resulting `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` o
 2. Download `google-services.json` into `android/app/` on the build workstation. Do not commit this file.
 3. Enable the Firebase Cloud Messaging API for the project and create a dedicated service account with the Firebase Cloud Messaging API Admin permission.
 4. Set `FCM_PROJECT_ID` and `FCM_SENDER_ENABLED=true` for the API. Set `FCM_PROJECT_ID`, `FCM_SENDER_ENABLED=true`, and `FCM_SERVICE_ACCOUNT_JSON` for the escalator only. The JSON value is the complete service-account key document; never put it in the API container, Android app, or frontend.
-5. Apply the migration `20261216130000_android_fcm_tokens.sql` before enabling token registration.
+5. Apply the migration `20261216095916_android_fcm_tokens.sql` before enabling token registration.
 6. In the Android app, connect with an administrator API key, choose a site and an enabled escalation contact with push opt-in from the loaded dropdowns, then choose Enable Android push.
 
 The API encrypts token values with `FIELD_ENCRYPTION_KEY`. The escalator signs a short-lived RS256 service-account assertion, exchanges it for a Google OAuth access token, and sends FCM HTTP v1 messages. Invalid/unregistered FCM tokens are removed. FCM remains disabled until the Firebase app file and server-side credentials are configured.
