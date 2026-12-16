@@ -1,5 +1,7 @@
 ﻿package com.melyqra.smartpremises
 import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -39,12 +41,17 @@ class MainActivity:ComponentActivity() {
  private val notificationPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
  private var permissionRequested=false
  override fun onCreate(savedInstanceState:Bundle?) { super.onCreate(savedInstanceState)
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+   getSystemService(NotificationManager::class.java).createNotificationChannel(
+    NotificationChannel("smartpremises_incidents", "Security incidents", NotificationManager.IMPORTANCE_HIGH)
+   )
+  }
   setContent {
    MaterialTheme(colorScheme=lightColorScheme(primary=Forest,background=Canvas,surface=Color.White,onSurface=Ink)) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     LaunchedEffect(state.connected) { if(state.connected && Build.VERSION.SDK_INT>=33 && !permissionRequested) { permissionRequested=true;notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) } }
     Surface(Modifier.fillMaxSize(),color=Canvas) {
-     if(state.connected) IncidentHome(state,viewModel::refresh,viewModel::signOut,viewModel::updateIncident)
+     if(state.connected) IncidentHome(state,viewModel::refresh,viewModel::signOut,viewModel::updateIncident,viewModel::selectPushSite,viewModel::selectPushContact,viewModel::registerMobilePushTarget)
      else LoginScreen(state.baseUrl,state.loading,state.error,viewModel::connect)
     }
    }
@@ -76,7 +83,18 @@ class MainActivity:ComponentActivity() {
  }
 }
 
-@Composable private fun IncidentHome(state:AppState,onRefresh:()->Unit,onSignOut:()->Unit,onUpdate:(Incident,String)->Unit) {
+@Composable private fun IncidentHome(
+ state:AppState,
+ onRefresh:()->Unit,
+ onSignOut:()->Unit,
+ onUpdate:(Incident,String)->Unit,
+ onSelectPushSite:(String)->Unit,
+ onSelectPushContact:(String)->Unit,
+ onRegisterPush:()->Unit
+) {
+ var showPushSettings by remember { mutableStateOf(false) }
+ var siteMenuExpanded by remember { mutableStateOf(false) }
+ var contactMenuExpanded by remember { mutableStateOf(false) }
  Column(Modifier.fillMaxSize().background(Canvas)) {
   Column(Modifier.fillMaxWidth().background(Ink).padding(horizontal=22.dp,vertical=22.dp)) {
    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween,modifier=Modifier.fillMaxWidth()) {
@@ -94,6 +112,49 @@ class MainActivity:ComponentActivity() {
    TextButton(onClick=onSignOut) { Text("Sign out") }
   }
   if(state.error!=null) Text(state.error,color=MaterialTheme.colorScheme.error,modifier=Modifier.padding(horizontal=20.dp))
+  Row(Modifier.fillMaxWidth().padding(horizontal=20.dp, vertical=4.dp), verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.SpaceBetween) {
+   Column(Modifier.weight(1f)) {
+    Text("Native Android push", style=MaterialTheme.typography.titleSmall, fontWeight=FontWeight.SemiBold, color=Ink)
+    state.pushStatus?.let { Text(it, color=Muted, style=MaterialTheme.typography.bodySmall) }
+   }
+   TextButton(onClick={showPushSettings=true}) { Text("Configure") }
+  }
+  if (showPushSettings) {
+   AlertDialog(
+    onDismissRequest={showPushSettings=false},
+    title={Text("Native Android push")},
+    text={
+     Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+      Text("Choose the site and an escalation contact that has push notifications enabled.", color=Muted)
+      Box {
+       OutlinedButton(onClick={siteMenuExpanded=true}, modifier=Modifier.fillMaxWidth()) {
+        Text(state.sites.firstOrNull { it.id == state.pushSiteId }?.name ?: "Select site")
+       }
+       DropdownMenu(expanded=siteMenuExpanded,onDismissRequest={siteMenuExpanded=false}) {
+        state.sites.forEach { site ->
+         DropdownMenuItem(text={Text(site.name)},onClick={onSelectPushSite(site.id);siteMenuExpanded=false})
+        }
+       }
+      }
+      Box {
+       OutlinedButton(onClick={contactMenuExpanded=true},enabled=state.pushContacts.any { it.enabled && it.notifyPush },modifier=Modifier.fillMaxWidth()) {
+        Text(state.pushContacts.firstOrNull { it.id == state.pushContactId }?.let { "${it.displayName} · ${it.roleName}" } ?: "Select alert recipient")
+       }
+       DropdownMenu(expanded=contactMenuExpanded,onDismissRequest={contactMenuExpanded=false}) {
+        state.pushContacts.filter { it.enabled && it.notifyPush }.forEach { contact ->
+         DropdownMenuItem(text={Text("${contact.displayName} · ${contact.roleName}")},onClick={onSelectPushContact(contact.id);contactMenuExpanded=false})
+        }
+       }
+      }
+      if (state.sites.isEmpty()) Text("Create a site in the Guard dashboard before registering a device.",color=Muted,style=MaterialTheme.typography.bodySmall)
+      else if (state.pushContacts.none { it.enabled && it.notifyPush }) Text("No push-enabled escalation contacts exist for this site. Add one in the Guard dashboard.",color=Muted,style=MaterialTheme.typography.bodySmall)
+      state.pushStatus?.let { Text(it, color=Muted, style=MaterialTheme.typography.bodySmall) }
+     }
+    },
+    confirmButton={TextButton(onClick={onRegisterPush();showPushSettings=false},enabled=state.pushSiteId.isNotBlank() && state.pushContactId.isNotBlank()) { Text("Enable push") }},
+    dismissButton={TextButton(onClick={showPushSettings=false}) { Text("Cancel") }}
+   )
+  }
   if(state.incidents.isEmpty()) {
    Column(Modifier.fillMaxWidth().weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
     Icon(Icons.Default.Shield,null,tint=Forest,modifier=Modifier.size(54.dp));Spacer(Modifier.height(12.dp))

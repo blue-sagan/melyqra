@@ -3,6 +3,8 @@ package com.melyqra.smartpremises.data
 import android.content.Context
 
 object IncidentSyncPolicy {
+    fun shouldShowLocalNotification(fcmRegistered: Boolean): Boolean = !fcmRegistered
+
     fun newIncidentIds(previousIds: Set<String>, currentIds: List<String>, hasBaseline: Boolean): Set<String> {
         if (!hasBaseline) return emptySet()
         return currentIds.filterNot(previousIds::contains).toSet()

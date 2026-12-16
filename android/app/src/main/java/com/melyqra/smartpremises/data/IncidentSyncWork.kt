@@ -28,8 +28,10 @@ class IncidentSyncWorker(
             )
             val newIds = IncidentSyncStore(applicationContext)
                 .claimNewIncidentIds(incidents.map { it.id })
-            incidents.filter { it.id in newIds }.forEach {
-                IncidentNotifier.show(applicationContext, it)
+            if (IncidentSyncPolicy.shouldShowLocalNotification(MobilePushRegistrationStore(applicationContext).isRegistered())) {
+                incidents.filter { it.id in newIds }.forEach {
+                    IncidentNotifier.show(applicationContext, it)
+                }
             }
             Result.success()
         } catch (error: HttpException) {
