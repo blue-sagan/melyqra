@@ -154,8 +154,8 @@ pub struct FcmSender {
 }
 
 pub fn fcm_sender_from_env() -> anyhow::Result<Option<FcmSender>> {
-    let enabled = env::var("FCM_SENDER_ENABLED")
-        .is_ok_and(|value| value.eq_ignore_ascii_case("true"));
+    let enabled =
+        env::var("FCM_SENDER_ENABLED").is_ok_and(|value| value.eq_ignore_ascii_case("true"));
     if !enabled {
         warn!("FCM_SENDER_ENABLED is not true; native Android push is disabled");
         return Ok(None);
