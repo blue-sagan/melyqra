@@ -38,6 +38,7 @@ impl RollingRecorder {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
         }
+        cleanup_stale_capture_directories(&directory)?;
 
         let recorder = Self {
             directory: directory.clone(),
@@ -225,6 +226,17 @@ impl Drop for CaptureDirectory {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+fn cleanup_stale_capture_directories(directory: &Path) -> Result<()> {
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if entry.file_type()?.is_dir() && name.to_string_lossy().starts_with("capture-") {
+            fs::remove_dir_all(entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 fn recent_segments(directory: &Path, cutoff: SystemTime) -> Result<Vec<PathBuf>> {
