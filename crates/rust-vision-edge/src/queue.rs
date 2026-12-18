@@ -18,6 +18,7 @@ pub struct QueueRecord {
     pub path: String,
     pub payload: Value,
     pub snapshot: Option<Vec<u8>>,
+    pub clip: Option<Vec<u8>>,
 }
 
 pub struct OfflineQueue {
@@ -50,6 +51,7 @@ impl OfflineQueue {
                 path TEXT NOT NULL,
                 payload_json TEXT NOT NULL,
                 snapshot BLOB,
+                clip BLOB,
                 attempts INTEGER NOT NULL DEFAULT 0,
                 next_attempt_at INTEGER NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL DEFAULT (unixepoch())
@@ -57,6 +59,9 @@ impl OfflineQueue {
              CREATE INDEX IF NOT EXISTS pending_events_due_idx
              ON pending_events(next_attempt_at, id);",
         )?;
+        if let Err(error) = connection.execute("ALTER TABLE pending_events ADD COLUMN clip BLOB", []) {
+            if !error.to_string().contains("duplicate column name") { return Err(error.into()); }
+        }
         let queue = Self {
             connection: Mutex::new(connection),
             key: *key,
@@ -125,18 +130,19 @@ impl OfflineQueue {
         let transaction = connection.transaction()?;
         let rows = {
             let mut statement = transaction
-                .prepare("SELECT id, payload_json, snapshot FROM pending_events ORDER BY id")?;
+                .prepare("SELECT id, payload_json, snapshot, clip FROM pending_events ORDER BY id")?;
             let mapped = statement.query_map([], |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, Option<Vec<u8>>>(2)?,
+                    row.get::<_, Option<Vec<u8>>>(3)?,
                 ))
             })?;
             mapped.collect::<rusqlite::Result<Vec<_>>>()?
         };
         let mut migrated_plaintext = false;
-        for (id, payload, snapshot) in rows {
+        for (id, payload, snapshot, clip) in rows {
             let needs_payload_migration = !payload.starts_with(ENCRYPTED_PREFIX);
             let needs_snapshot_migration = snapshot
                 .as_ref()
@@ -154,7 +160,9 @@ impl OfflineQueue {
                 self.decrypt_bytes(&bytes[4..])?;
             }
 
-            if !needs_payload_migration && !needs_snapshot_migration {
+            let needs_clip_migration = clip.as_ref().is_some_and(|bytes| !bytes.starts_with(b"SPQ1"));
+            if let Some(bytes) = clip.as_ref().filter(|bytes| bytes.starts_with(b"SPQ1")) { self.decrypt_bytes(&bytes[4..])?; }
+            if !needs_payload_migration && !needs_snapshot_migration && !needs_clip_migration {
                 continue;
             }
             migrated_plaintext = true;
@@ -168,9 +176,13 @@ impl OfflineQueue {
                 }
                 other => other,
             };
+            let encrypted_clip = match clip {
+                Some(bytes) if !bytes.starts_with(b"SPQ1") => { let mut value=b"SPQ1".to_vec(); value.extend_from_slice(&self.encrypt_bytes(&bytes)?); Some(value) },
+                other => other,
+            };
             transaction.execute(
-                "UPDATE pending_events SET payload_json = ?2, snapshot = ?3 WHERE id = ?1",
-                params![id, encrypted_payload, encrypted_snapshot],
+                "UPDATE pending_events SET payload_json = ?2, snapshot = ?3, clip = ?4 WHERE id = ?1",
+                params![id, encrypted_payload, encrypted_snapshot, encrypted_clip],
             )?;
         }
         transaction.commit()?;
@@ -183,25 +195,24 @@ impl OfflineQueue {
     }
 
     pub fn enqueue(&self, path: &str, payload: &Value, snapshot: Option<&[u8]>) -> Result<()> {
-        if !path.starts_with("/api/v1/") {
-            anyhow::bail!("offline queue only accepts versioned API paths");
-        }
+        self.enqueue_with_clip(path, payload, snapshot, None)
+    }
+
+    pub fn enqueue_with_clip(&self, path: &str, payload: &Value, snapshot: Option<&[u8]>, clip: Option<&[u8]>) -> Result<()> {
+        if !path.starts_with("/api/v1/") { anyhow::bail!("offline queue only accepts versioned API paths"); }
+        if clip.is_some_and(|bytes| bytes.len() > 4 * 1024 * 1024) { anyhow::bail!("queued MP4 clip exceeds 4 MiB"); }
         let json = serde_json::to_string(payload)?;
         let encrypted_payload = self.encrypt_payload(&json)?;
-        let encrypted_snapshot = snapshot
-            .map(|bytes| {
-                let mut versioned = b"SPQ1".to_vec();
-                versioned.extend_from_slice(&self.encrypt_bytes(bytes)?);
-                Ok::<Vec<u8>, anyhow::Error>(versioned)
-            })
-            .transpose()?;
-        self.connection
-            .lock()
-            .map_err(|_| anyhow::anyhow!("offline queue mutex is poisoned"))?
-            .execute(
-                "INSERT INTO pending_events(path, payload_json, snapshot) VALUES (?1, ?2, ?3)",
-                params![path, encrypted_payload, encrypted_snapshot],
-            )?;
+        let encrypt_evidence = |bytes: &[u8]| -> Result<Vec<u8>> {
+            let mut versioned = b"SPQ1".to_vec();
+            versioned.extend_from_slice(&self.encrypt_bytes(bytes)?);
+            Ok(versioned)
+        };
+        let encrypted_snapshot = snapshot.map(encrypt_evidence).transpose()?;
+        let encrypted_clip = clip.map(encrypt_evidence).transpose()?;
+        self.connection.lock().map_err(|_| anyhow::anyhow!("offline queue mutex is poisoned"))?
+            .execute("INSERT INTO pending_events(path, payload_json, snapshot, clip) VALUES (?1, ?2, ?3, ?4)",
+                params![path, encrypted_payload, encrypted_snapshot, encrypted_clip])?;
         Ok(())
     }
 
@@ -211,7 +222,7 @@ impl OfflineQueue {
             .lock()
             .map_err(|_| anyhow::anyhow!("offline queue mutex is poisoned"))?;
         let mut statement = connection.prepare(
-            "SELECT id, path, payload_json, snapshot FROM pending_events
+            "SELECT id, path, payload_json, snapshot, clip FROM pending_events
              WHERE next_attempt_at <= unixepoch() ORDER BY id LIMIT ?1",
         )?;
         let rows = statement.query_map([limit.min(100) as i64], |row| {
@@ -220,11 +231,12 @@ impl OfflineQueue {
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, Option<Vec<u8>>>(3)?,
+                row.get::<_, Option<Vec<u8>>>(4)?,
             ))
         })?;
         let mut result = Vec::new();
         for row in rows {
-            let (id, path, payload, snapshot) = row?;
+            let (id, path, payload, snapshot, clip) = row?;
             let payload: Value = serde_json::from_str(&self.decrypt_payload(&payload)?)?;
             let snapshot = snapshot
                 .map(|bytes| {
@@ -235,12 +247,11 @@ impl OfflineQueue {
                     }
                 })
                 .transpose()?;
-            result.push(QueueRecord {
-                id,
-                path,
-                payload,
-                snapshot,
-            });
+            let clip = clip.map(|bytes| {
+                if let Some(encrypted) = bytes.strip_prefix(b"SPQ1") { self.decrypt_bytes(encrypted) }
+                else { anyhow::bail!("offline queue clip is not encrypted") }
+            }).transpose()?;
+            result.push(QueueRecord { id, path, payload, snapshot, clip });
         }
         Ok(result)
     }
