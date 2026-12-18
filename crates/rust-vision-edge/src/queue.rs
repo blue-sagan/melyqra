@@ -378,6 +378,19 @@ mod tests {
         let batch = queue.due_batch(1).unwrap();
         assert_eq!(batch[0].clip.as_deref(), Some(clip.as_slice()));
         assert_eq!(batch[0].snapshot.as_deref(), Some(b"jpeg".as_slice()));
+
+        let encrypted_clip: Vec<u8> = queue
+            .connection
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT clip FROM pending_events WHERE id = ?1",
+                [batch[0].id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(encrypted_clip.starts_with(b"SPQ1"));
+        assert!(!encrypted_clip.windows(clip.len()).any(|window| window == clip));
     }
 
     #[test]
