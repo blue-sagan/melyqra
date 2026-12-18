@@ -3,6 +3,7 @@ mod config;
 mod inference;
 mod pipeline;
 mod queue;
+mod recorder;
 
 use anyhow::{Context, Result};
 use config::EdgeSettings;
@@ -51,6 +52,21 @@ async fn main() -> Result<()> {
         &settings.database_path,
         &settings.queue_encryption_key,
     )?);
+
+    let recorders = Arc::new(dashmap::DashMap::new());
+    if settings.clip_recording_enabled {
+        let clip_root = std::path::Path::new(&settings.clip_directory);
+        for camera in edge_config.cameras.iter().filter(|camera| camera.enabled) {
+            let recorder = recorder::RollingRecorder::start(
+                camera.clone(),
+                settings.ffmpeg_path.clone(),
+                clip_root,
+                settings.clip_pre_roll_seconds,
+                settings.clip_post_roll_seconds,
+            )?;
+            recorders.insert(camera.id, Arc::new(recorder));
+        }
+    }
     let flush_queue = Arc::clone(&queue);
     let flush_settings = settings.clone();
     let flush_client = api.clone();
@@ -110,6 +126,7 @@ async fn main() -> Result<()> {
             site_closed,
             inference,
             queue,
+            recorders,
         ) => {
             result.context("edge frame pipeline stopped")?;
         }
