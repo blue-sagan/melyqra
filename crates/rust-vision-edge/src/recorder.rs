@@ -124,7 +124,7 @@ impl RollingRecorder {
             Ok(permit) => permit,
             Err(_) => return Ok(None),
         };
-        sleep(self.post_roll).await;
+        // Allow the segment muxer to close and finalize the last MP4 atom before copying.\n        sleep(self.post_roll + Duration::from_secs(2)).await;
         let cutoff = SystemTime::now()
             .checked_sub(self.pre_roll + self.post_roll + Duration::from_secs(3))
             .unwrap_or(SystemTime::UNIX_EPOCH);
@@ -226,6 +226,9 @@ impl Drop for CaptureDirectory {
 }
 
 fn recent_segments(directory: &Path, cutoff: SystemTime) -> Result<Vec<PathBuf>> {
+    let stable_before = SystemTime::now()
+        .checked_sub(Duration::from_secs(2))
+        .unwrap_or(SystemTime::UNIX_EPOCH);
     let mut files = Vec::new();
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
@@ -236,7 +239,7 @@ fn recent_segments(directory: &Path, cutoff: SystemTime) -> Result<Vec<PathBuf>>
             continue;
         }
         let metadata = entry.metadata()?;
-        if metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH) >= cutoff {
+        if metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH) >= cutoff\n            && metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH) <= stable_before\n        {
             files.push((metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH), entry.path()));
         }
     }
