@@ -6,7 +6,7 @@ use std::{
     process::Stdio,
     time::{Duration, SystemTime},
 };
-use tokio::{process::Command, sync::Semaphore, time::sleep};
+use tokio::{process::Command, sync::Semaphore, time::{sleep, timeout}};
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -134,62 +134,76 @@ impl RollingRecorder {
         }
 
         let id = Uuid::new_v4();
-        let list_path = self.directory.join(format!("concat-{id}.txt"));
-        let output_path = self.directory.join(format!("clip-{id}.mp4"));
-        let compact_path = self.directory.join(format!("compact-{id}.mp4"));
-        let list = segments
-            .iter()
-            .map(|path| {
-                let escaped = path.to_string_lossy().replace('\\', "\\\\").replace('\'', "\\'");
-                format!("file '{escaped}'\n")
-            })
-            .collect::<String>();
+        let capture_dir = self.directory.join(format!("capture-{id}"));
+        fs::create_dir(&capture_dir)?;
+        let _capture_guard = CaptureDirectory(capture_dir.clone());
+        let list_path = capture_dir.join("concat.txt");
+        let output_path = capture_dir.join("clip.mp4");
+        let compact_path = capture_dir.join("compact.mp4");
+
+        // Copy selected ring segments before assembling so FFmpeg cannot overwrite
+        // a wrapped segment while another FFmpeg process is reading it.
+        let mut list = String::new();
+        for (index, source) in segments.iter().enumerate() {
+            let copy_path = capture_dir.join(format!("segment-{index:02}.mp4"));
+            fs::copy(source, &copy_path)?;
+            let escaped = copy_path
+                .to_string_lossy()
+                .replace('\\', "\\\\")
+                .replace('\'', "\\'");
+            list.push_str(&format!("file '{escaped}'\\n"));
+        }
         fs::write(&list_path, list)?;
 
-        let concat = Command::new(&self.ffmpeg_path)
-            .args(["-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i"])
-            .arg(&list_path)
-            .args(["-c", "copy", "-movflags", "+faststart", "-y"])
-            .arg(&output_path)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .status()
-            .await;
-
-        let mut chosen_path = output_path.clone();
-        if !matches!(concat, Ok(status) if status.success())
-            || fs::metadata(&output_path).map(|meta| meta.len()).unwrap_or(0) > MAX_CLIP_BYTES
-        {
-            let compact = Command::new(&self.ffmpeg_path)
-                .args(["-hide_banner", "-loglevel", "error", "-i"])
+        let concat = timeout(
+            Duration::from_secs(15),
+            Command::new(&self.ffmpeg_path)
+                .args(["-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i"])
                 .arg(&list_path)
-                .args([
-                    "-vf",
-                    "scale=480:-2,fps=6",
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "ultrafast",
-                    "-b:v",
-                    "160k",
-                    "-maxrate",
-                    "180k",
-                    "-bufsize",
-                    "320k",
-                    "-an",
-                    "-movflags",
-                    "+faststart",
-                    "-y",
-                ])
-                .arg(&compact_path)
+                .args(["-c", "copy", "-movflags", "+faststart", "-y"])
+                .arg(&output_path)
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .kill_on_drop(true)
-                .status()
-                .await;
-            if !matches!(compact, Ok(status) if status.success()) {
-                cleanup(&[&list_path, &output_path, &compact_path]);
+                .status(),
+        )
+        .await;
+
+        let mut chosen_path = output_path.clone();
+        if !matches!(concat, Ok(Ok(status)) if status.success())
+            || fs::metadata(&output_path).map(|meta| meta.len()).unwrap_or(0) > MAX_CLIP_BYTES
+        {
+            let compact = timeout(
+                Duration::from_secs(15),
+                Command::new(&self.ffmpeg_path)
+                    .args(["-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i"])
+                    .arg(&list_path)
+                    .args([
+                        "-vf",
+                        "scale=480:-2,fps=6",
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "ultrafast",
+                        "-b:v",
+                        "160k",
+                        "-maxrate",
+                        "180k",
+                        "-bufsize",
+                        "320k",
+                        "-an",
+                        "-movflags",
+                        "+faststart",
+                        "-y",
+                    ])
+                    .arg(&compact_path)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .kill_on_drop(true)
+                    .status(),
+            )
+            .await;
+            if !matches!(compact, Ok(Ok(status)) if status.success()) {
                 return Ok(None);
             }
             chosen_path = compact_path.clone();
@@ -199,8 +213,15 @@ impl RollingRecorder {
             Ok(metadata) if metadata.len() <= MAX_CLIP_BYTES => Some(fs::read(&chosen_path)?),
             _ => None,
         };
-        cleanup(&[&list_path, &output_path, &compact_path]);
         Ok(result)
+    }
+}
+
+struct CaptureDirectory(PathBuf);
+
+impl Drop for CaptureDirectory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
