@@ -124,7 +124,8 @@ impl RollingRecorder {
             Ok(permit) => permit,
             Err(_) => return Ok(None),
         };
-        // Allow the segment muxer to close and finalize the last MP4 atom before copying.\n        sleep(self.post_roll + Duration::from_secs(2)).await;
+        // Allow the segment muxer to close and finalize the last MP4 atom before copying.
+        sleep(self.post_roll + Duration::from_secs(2)).await;
         let cutoff = SystemTime::now()
             .checked_sub(self.pre_roll + self.post_roll + Duration::from_secs(3))
             .unwrap_or(SystemTime::UNIX_EPOCH);
