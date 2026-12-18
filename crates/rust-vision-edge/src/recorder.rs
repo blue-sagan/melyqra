@@ -297,7 +297,8 @@ mod tests {
 
     #[test]
     fn startup_cleanup_removes_abandoned_capture_directories_only() {
-        let directory = std::env::temp_dir().join(format!("melyqra-recorder-clean-{}", Uuid::new_v4()));
+        let directory =
+            std::env::temp_dir().join(format!("melyqra-recorder-clean-{}", Uuid::new_v4()));
         let abandoned = directory.join("capture-abandoned");
         fs::create_dir_all(&abandoned).unwrap();
         fs::write(abandoned.join("partial.mp4"), b"partial").unwrap();
@@ -317,8 +318,7 @@ mod tests {
         let segment = fs::File::create(directory.join("segment-00.mp4")).unwrap();
         segment
             .set_times(
-                fs::FileTimes::new()
-                    .set_modified(SystemTime::now() - Duration::from_secs(5)),
+                fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(5)),
             )
             .unwrap();
         fs::write(directory.join("other.mp4"), b"ignored").unwrap();
