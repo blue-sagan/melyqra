@@ -2467,6 +2467,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn incident_clip_decoding_requires_valid_mp4_and_enforces_size_limit() {
+        let mp4 = STANDARD.encode([0_u8, 0, 0, 24, b'f', b't', b'y', b'p', b'i', b's', b'o', b'm']);
+        assert_eq!(decode_clip_base64(Some(&mp4)).unwrap(), Some(STANDARD.decode(mp4).unwrap()));
+        assert_eq!(decode_clip_base64(None).unwrap(), None);
+        assert!(decode_clip_base64(Some("not-base64!")).is_err());
+        let invalid_container = STANDARD.encode(b"not an mp4");
+        assert!(decode_clip_base64(Some(&invalid_container)).is_err());
+        let oversized = STANDARD.encode(vec![0_u8; 4 * 1024 * 1024 + 1]);
+        assert!(decode_clip_base64(Some(&oversized)).is_err());
+    }
+
+    #[test]
     fn snapshot_evidence_decoding_is_optional_validated_and_size_limited() {
         assert_eq!(decode_snapshot_base64(None).unwrap(), None);
         let jpeg = STANDARD.encode([0xff, 0xd8, 0xff, 0xd9]);
