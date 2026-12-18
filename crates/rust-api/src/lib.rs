@@ -137,6 +137,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/incidents/{id}", patch(update_incident))
         .route("/api/v1/incidents/{id}/evidence", get(incident_evidence))
         .route(
+            "/api/v1/incidents/{id}/evidence/clip",
+            post(upload_incident_clip),
+        )
+        .route(
             "/api/v1/incidents/{id}/deliveries",
             get(incident_deliveries),
         )
@@ -165,7 +169,7 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/escalation/contacts",
             get(list_escalation_contacts).post(create_escalation_contact),
         )
-        .layer(DefaultBodyLimit::max(12 * 1024 * 1024))
+        .layer(DefaultBodyLimit::max(6 * 1024 * 1024))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state)
@@ -732,29 +736,6 @@ fn decode_snapshot_base64(encoded: Option<&str>) -> Result<Option<Vec<u8>>, ApiE
     Ok(bytes)
 }
 
-fn decode_clip_base64(encoded: Option<&str>) -> Result<Option<Vec<u8>>, ApiError> {
-    const MAX_CLIP_BYTES: usize = 4 * 1024 * 1024;
-    let bytes = encoded
-        .map(|value| STANDARD.decode(value))
-        .transpose()
-        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "video clip is not valid base64"))?;
-    if let Some(value) = &bytes {
-        if value.len() > MAX_CLIP_BYTES {
-            return Err(ApiError::new(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "video clip exceeds 4 MiB",
-            ));
-        }
-        if value.len() < 8 || &value[4..8] != b"ftyp" {
-            return Err(ApiError::new(
-                StatusCode::BAD_REQUEST,
-                "video clip must be an MP4 file",
-            ));
-        }
-    }
-    Ok(bytes)
-}
-
 async fn ingest_event(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -775,7 +756,6 @@ async fn ingest_event(
     }
 
     let snapshot = decode_snapshot_base64(event.snapshot_base64.as_deref())?;
-    let clip = decode_clip_base64(event.clip_base64.as_deref())?;
 
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
@@ -823,16 +803,15 @@ async fn ingest_event(
         .map_err(|_| ApiError::internal())?;
     }
 
-    if snapshot.is_some() || clip.is_some() {
+    if let Some(bytes) = snapshot {
         sqlx::query(
-            "INSERT INTO public.incident_evidence(tenant_id, incident_id, snapshot_bytes, clip_bytes, mime_type) \\
-             SELECT $1, $2, $3, $4, 'image/jpeg' \\
+            "INSERT INTO public.incident_evidence(tenant_id, incident_id, snapshot_bytes, mime_type) \
+             SELECT $1, $2, $3, 'image/jpeg' \
              WHERE NOT EXISTS (SELECT 1 FROM public.incident_evidence WHERE tenant_id = $1 AND incident_id = $2)"
         )
         .bind(auth.tenant_id)
         .bind(event.id)
-        .bind(snapshot)
-        .bind(clip)
+        .bind(bytes)
         .execute(&mut *tx)
         .await
         .map_err(|_| ApiError::internal())?;
@@ -1636,6 +1615,62 @@ fn incident_evidence_selection(
             "evidence kind must be snapshot or clip",
         )),
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct IncidentClipInput {
+    clip_base64: String,
+}
+
+async fn upload_incident_clip(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(input): Json<IncidentClipInput>,
+) -> Result<StatusCode, ApiError> {
+    let auth = authenticate(&headers, &state).await?;
+    require_role(&auth, &["admin", "edge"])?;
+    let clip = decode_clip_base64(Some(&input.clip_base64))?
+        .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "video clip is required"))?;
+
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    set_tenant_context(&mut tx, auth.tenant_id).await?;
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM public.incidents WHERE tenant_id = $1 AND id = $2)",
+    )
+    .bind(auth.tenant_id)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    if !exists {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "incident not found"));
+    }
+
+    let updated = sqlx::query(
+        "UPDATE public.incident_evidence SET clip_bytes = $3 WHERE tenant_id = $1 AND incident_id = $2",
+    )
+    .bind(auth.tenant_id)
+    .bind(id)
+    .bind(&clip)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+
+    if updated.rows_affected() == 0 {
+        sqlx::query(
+            "INSERT INTO public.incident_evidence(tenant_id, incident_id, clip_bytes, mime_type) VALUES ($1, $2, $3, 'video/mp4')",
+        )
+        .bind(auth.tenant_id)
+        .bind(id)
+        .bind(clip)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal())?;
+    }
+
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    Ok(StatusCode::ACCEPTED)
 }
 
 async fn incident_evidence(
@@ -2490,23 +2525,6 @@ async fn match_attendance(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn incident_clip_decoding_requires_valid_mp4_and_enforces_size_limit() {
-        let mp4 = STANDARD.encode([
-            0_u8, 0, 0, 24, b'f', b't', b'y', b'p', b'i', b's', b'o', b'm',
-        ]);
-        assert_eq!(
-            decode_clip_base64(Some(&mp4)).unwrap(),
-            Some(STANDARD.decode(mp4).unwrap())
-        );
-        assert_eq!(decode_clip_base64(None).unwrap(), None);
-        assert!(decode_clip_base64(Some("not-base64!")).is_err());
-        let invalid_container = STANDARD.encode(b"not an mp4");
-        assert!(decode_clip_base64(Some(&invalid_container)).is_err());
-        let oversized = STANDARD.encode(vec![0_u8; 4 * 1024 * 1024 + 1]);
-        assert!(decode_clip_base64(Some(&oversized)).is_err());
-    }
 
     #[test]
     fn snapshot_evidence_decoding_is_optional_validated_and_size_limited() {
