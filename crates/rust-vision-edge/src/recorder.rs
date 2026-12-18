@@ -103,7 +103,8 @@ impl RollingRecorder {
                     }
                 };
 
-                warn!(camera_id = %camera.id, status = ?child.wait().await, "rolling clip recorder stopped; restarting");
+                let status = child.wait().await;
+                warn!(camera_id = %camera.id, ?status, "rolling clip recorder stopped; restarting");
                 sleep(Duration::from_secs(2)).await;
             }
         });
