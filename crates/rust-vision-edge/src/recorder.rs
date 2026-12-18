@@ -11,7 +11,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 const MAX_CLIP_BYTES: u64 = 4 * 1024 * 1024;
-const SEGMENT_COUNT: &str = "24";
+const SEGMENT_COUNT: &str = "36";
 
 #[derive(Clone)]
 pub struct RollingRecorder {
@@ -147,6 +147,7 @@ impl RollingRecorder {
             .arg(&output_path)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
+            .kill_on_drop(true)
             .status()
             .await;
 
@@ -178,6 +179,7 @@ impl RollingRecorder {
                 .arg(&compact_path)
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
+                .kill_on_drop(true)
                 .status()
                 .await;
             if !matches!(compact, Ok(status) if status.success()) {
