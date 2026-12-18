@@ -2,6 +2,7 @@ use crate::config::EdgeCamera;
 use anyhow::{Context, Result};
 use std::{
     fs,
+    sync::OnceLock,
     path::{Path, PathBuf},
     process::Stdio,
     time::{Duration, SystemTime},
@@ -16,6 +17,8 @@ use uuid::Uuid;
 
 const MAX_CLIP_BYTES: u64 = 4 * 1024 * 1024;
 const SEGMENT_COUNT: &str = "36";
+const MAX_CONCURRENT_CLIP_ASSEMBLIES: usize = 2;
+static GLOBAL_CLIP_CAPTURE_LIMIT: OnceLock<std::sync::Arc<Semaphore>> = OnceLock::new();
 
 #[derive(Clone)]
 pub struct RollingRecorder {
@@ -127,6 +130,13 @@ impl RollingRecorder {
     /// Returns no clip when the camera has not produced usable segments.
     pub async fn capture_clip(&self) -> Result<Option<Vec<u8>>> {
         let _permit = match self.capture_guard.clone().try_acquire_owned() {
+            Ok(permit) => permit,
+            Err(_) => return Ok(None),
+        };
+        let global_limit = GLOBAL_CLIP_CAPTURE_LIMIT
+            .get_or_init(|| std::sync::Arc::new(Semaphore::new(MAX_CONCURRENT_CLIP_ASSEMBLIES)))
+            .clone();
+        let _global_permit = match global_limit.try_acquire_owned() {
             Ok(permit) => permit,
             Err(_) => return Ok(None),
         };
