@@ -1,0 +1,239 @@
+use crate::config::EdgeCamera;
+use anyhow::{Context, Result};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::{Duration, SystemTime},
+};
+use tokio::{process::Command, time::sleep};
+use tracing::{info, warn};
+use uuid::Uuid;
+
+const MAX_CLIP_BYTES: u64 = 4 * 1024 * 1024;
+const SEGMENT_COUNT: &str = "24";
+
+#[derive(Clone)]
+pub struct RollingRecorder {
+    directory: PathBuf,
+    ffmpeg_path: String,
+    pre_roll: Duration,
+    post_roll: Duration,
+}
+
+impl RollingRecorder {
+    pub fn start(
+        camera: EdgeCamera,
+        ffmpeg_path: String,
+        root: &Path,
+        pre_roll_seconds: u64,
+        post_roll_seconds: u64,
+    ) -> Result<Self> {
+        let directory = root.join(camera.id.to_string());
+        fs::create_dir_all(&directory)
+            .with_context(|| format!("cannot create clip directory {}", directory.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
+        }
+
+        let recorder = Self {
+            directory: directory.clone(),
+            ffmpeg_path: ffmpeg_path.clone(),
+            pre_roll: Duration::from_secs(pre_roll_seconds.clamp(5, 20)),
+            post_roll: Duration::from_secs(post_roll_seconds.clamp(2, 10)),
+        };
+
+        tokio::spawn(async move {
+            loop {
+                let output_pattern = directory.join("segment-%02d.mp4");
+                let mut child = match Command::new(&ffmpeg_path)
+                    .args([
+                        "-hide_banner",
+                        "-loglevel",
+                        "error",
+                        "-rtsp_transport",
+                        "tcp",
+                        "-rw_timeout",
+                        "10000000",
+                        "-i",
+                        &camera.rtsp_url,
+                        "-an",
+                        "-vf",
+                        "scale=640:-2,fps=8",
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "ultrafast",
+                        "-tune",
+                        "zerolatency",
+                        "-b:v",
+                        "250k",
+                        "-maxrate",
+                        "300k",
+                        "-bufsize",
+                        "600k",
+                        "-g",
+                        "8",
+                        "-f",
+                        "segment",
+                        "-segment_time",
+                        "1",
+                        "-segment_wrap",
+                        SEGMENT_COUNT,
+                        "-reset_timestamps",
+                        "1",
+                        "-segment_format",
+                        "mp4",
+                    ])
+                    .arg(output_pattern)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .kill_on_drop(true)
+                    .spawn()
+                {
+                    Ok(child) => child,
+                    Err(error) => {
+                        warn!(camera_id = %camera.id, %error, "could not start rolling clip recorder");
+                        sleep(Duration::from_secs(5)).await;
+                        continue;
+                    }
+                };
+
+                warn!(camera_id = %camera.id, status = ?child.wait().await, "rolling clip recorder stopped; restarting");
+                sleep(Duration::from_secs(2)).await;
+            }
+        });
+
+        info!(
+            camera_id = %camera.id,
+            pre_roll_seconds = recorder.pre_roll.as_secs(),
+            post_roll_seconds = recorder.post_roll.as_secs(),
+            "bounded rolling video recorder started"
+        );
+        Ok(recorder)
+    }
+
+    /// Waits for post-roll, then packages the bounded rolling MP4 segments.
+    /// Returns no clip when the camera has not produced usable segments.
+    pub async fn capture_clip(&self) -> Result<Option<Vec<u8>>> {
+        sleep(self.post_roll).await;
+        let cutoff = SystemTime::now()
+            .checked_sub(self.pre_roll + self.post_roll + Duration::from_secs(3))
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        let segments = recent_segments(&self.directory, cutoff)?;
+        if segments.is_empty() {
+            return Ok(None);
+        }
+
+        let id = Uuid::new_v4();
+        let list_path = self.directory.join(format!("concat-{id}.txt"));
+        let output_path = self.directory.join(format!("clip-{id}.mp4"));
+        let compact_path = self.directory.join(format!("compact-{id}.mp4"));
+        let list = segments
+            .iter()
+            .map(|path| {
+                let escaped = path.to_string_lossy().replace('\\', "\\\\").replace('\'', "\\'");
+                format!("file '{escaped}'\n")
+            })
+            .collect::<String>();
+        fs::write(&list_path, list)?;
+
+        let concat = Command::new(&self.ffmpeg_path)
+            .args(["-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i"])
+            .arg(&list_path)
+            .args(["-c", "copy", "-movflags", "+faststart", "-y"])
+            .arg(&output_path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await;
+
+        let mut chosen_path = output_path.clone();
+        if !matches!(concat, Ok(status) if status.success())
+            || fs::metadata(&output_path).map(|meta| meta.len()).unwrap_or(0) > MAX_CLIP_BYTES
+        {
+            let compact = Command::new(&self.ffmpeg_path)
+                .args(["-hide_banner", "-loglevel", "error", "-i"])
+                .arg(&list_path)
+                .args([
+                    "-vf",
+                    "scale=480:-2,fps=6",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-b:v",
+                    "160k",
+                    "-maxrate",
+                    "180k",
+                    "-bufsize",
+                    "320k",
+                    "-an",
+                    "-movflags",
+                    "+faststart",
+                    "-y",
+                ])
+                .arg(&compact_path)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .await;
+            if !matches!(compact, Ok(status) if status.success()) {
+                cleanup(&[&list_path, &output_path, &compact_path]);
+                return Ok(None);
+            }
+            chosen_path = compact_path.clone();
+        }
+
+        let result = match fs::metadata(&chosen_path) {
+            Ok(metadata) if metadata.len() <= MAX_CLIP_BYTES => Some(fs::read(&chosen_path)?),
+            _ => None,
+        };
+        cleanup(&[&list_path, &output_path, &compact_path]);
+        Ok(result)
+    }
+}
+
+fn recent_segments(directory: &Path, cutoff: SystemTime) -> Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !file_type.is_file() || !name.starts_with("segment-") || !name.ends_with(".mp4") {
+            continue;
+        }
+        let metadata = entry.metadata()?;
+        if metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH) >= cutoff {
+            files.push((metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH), entry.path()));
+        }
+    }
+    files.sort_by_key(|(modified, _)| *modified);
+    Ok(files.into_iter().map(|(_, path)| path).collect())
+}
+
+fn cleanup(paths: &[&PathBuf]) {
+    for path in paths {
+        let _ = fs::remove_file(path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recent_segments_ignores_unrelated_files_and_old_segments() {
+        let directory = std::env::temp_dir().join(format!("melyqra-recorder-{}", Uuid::new_v4()));
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("segment-00.mp4"), b"mp4").unwrap();
+        fs::write(directory.join("other.mp4"), b"ignored").unwrap();
+        let files = recent_segments(&directory, SystemTime::UNIX_EPOCH).unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(files[0].ends_with("segment-00.mp4"));
+        fs::remove_dir_all(directory).unwrap();
+    }
+}
