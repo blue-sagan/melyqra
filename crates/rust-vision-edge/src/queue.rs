@@ -390,7 +390,11 @@ mod tests {
             )
             .unwrap();
         assert!(encrypted_clip.starts_with(b"SPQ1"));
-        assert!(!encrypted_clip.windows(clip.len()).any(|window| window == clip.as_slice()));
+        assert!(
+            !encrypted_clip
+                .windows(clip.len())
+                .any(|window| window == clip.as_slice())
+        );
     }
 
     #[test]
