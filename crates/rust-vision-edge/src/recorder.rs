@@ -195,7 +195,16 @@ impl RollingRecorder {
             let compact = timeout(
                 Duration::from_secs(15),
                 Command::new(&self.ffmpeg_path)
-                    .args(["-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i"])
+                    .args([
+                        "-hide_banner",
+                        "-loglevel",
+                        "error",
+                        "-f",
+                        "concat",
+                        "-safe",
+                        "0",
+                        "-i",
+                    ])
                     .arg(&list_path)
                     .args([
                         "-vf",
