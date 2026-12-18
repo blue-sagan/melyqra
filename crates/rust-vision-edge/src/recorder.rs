@@ -151,7 +151,7 @@ impl RollingRecorder {
                 .to_string_lossy()
                 .replace('\\', "\\\\")
                 .replace('\'', "\\'");
-            list.push_str(&format!("file '{escaped}'\\n"));
+            list.push_str(&format!("file '{escaped}'\n"));
         }
         fs::write(&list_path, list)?;
 
