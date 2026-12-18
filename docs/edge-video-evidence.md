@@ -22,6 +22,7 @@ The feature is disabled by default. Enabling it starts a second RTSP/FFmpeg sess
 - Requested pre-roll is clamped to 5–20 seconds; post-roll is clamped to 2–10 seconds.
 - Final incident clips are limited to 4 MiB. If stream-copy output is too large, the edge node makes a lower-bitrate compact copy; if that still exceeds the limit, the incident is queued with its JPEG snapshot only.
 - Clips and snapshots are encrypted at rest in the SQLite offline queue with the edge node's existing AES-256-GCM queue key.
+- The rolling MP4 segment ring is stored as temporary files inside a per-camera directory with mode `0700`; those segment files are not individually encrypted. Use host full-disk encryption or an encrypted data volume on edge nodes.
 - The edge node queues the incident and JPEG snapshot immediately, so post-roll capture never delays alert delivery. When the clip is ready, it is queued as a separate upload to `/api/v1/incidents/{id}/evidence/clip`.
 - The API validates the base64 payload, MP4 container signature, tenant ownership, and decoded-size limit before storing the clip.
 - Temporary clip assembly files are deleted after capture. The rolling segment files are overwritten by the bounded segment ring.
