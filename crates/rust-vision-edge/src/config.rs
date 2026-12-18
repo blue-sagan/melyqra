@@ -18,6 +18,10 @@ pub struct EdgeSettings {
     pub reconnect_max_seconds: u64,
     pub flush_interval_seconds: u64,
     pub config_poll_seconds: u64,
+    pub clip_recording_enabled: bool,
+    pub clip_directory: String,
+    pub clip_pre_roll_seconds: u64,
+    pub clip_post_roll_seconds: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,6 +78,12 @@ impl EdgeSettings {
             reconnect_max_seconds: parse_u64("EDGE_RECONNECT_MAX_SECONDS", 30)?,
             flush_interval_seconds: parse_u64("EDGE_FLUSH_INTERVAL_SECONDS", 3)?,
             config_poll_seconds: parse_u64("EDGE_CONFIG_POLL_SECONDS", 30)?,
+            clip_recording_enabled: env::var("EDGE_CLIP_RECORDING_ENABLED")
+                .is_ok_and(|value| value.eq_ignore_ascii_case("true")),
+            clip_directory: env::var("EDGE_CLIP_DIRECTORY")
+                .unwrap_or_else(|_| "/var/lib/smartpremises/clips".into()),
+            clip_pre_roll_seconds: parse_u64("EDGE_CLIP_PRE_ROLL_SECONDS", 15)?.clamp(5, 20),
+            clip_post_roll_seconds: parse_u64("EDGE_CLIP_POST_ROLL_SECONDS", 5)?.clamp(2, 10),
         })
     }
 }

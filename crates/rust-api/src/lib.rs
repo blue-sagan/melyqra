@@ -137,6 +137,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/incidents/{id}", patch(update_incident))
         .route("/api/v1/incidents/{id}/evidence", get(incident_evidence))
         .route(
+            "/api/v1/incidents/{id}/evidence/clip",
+            post(upload_incident_clip),
+        )
+        .route(
             "/api/v1/incidents/{id}/deliveries",
             get(incident_deliveries),
         )
@@ -1636,6 +1640,62 @@ fn incident_evidence_selection(
             "evidence kind must be snapshot or clip",
         )),
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct IncidentClipInput {
+    clip_base64: String,
+}
+
+async fn upload_incident_clip(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(input): Json<IncidentClipInput>,
+) -> Result<StatusCode, ApiError> {
+    let auth = authenticate(&headers, &state).await?;
+    require_role(&auth, &["admin", "edge"])?;
+    let clip = decode_clip_base64(Some(&input.clip_base64))?
+        .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "video clip is required"))?;
+
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    set_tenant_context(&mut tx, auth.tenant_id).await?;
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM public.incidents WHERE tenant_id = $1 AND id = $2)",
+    )
+    .bind(auth.tenant_id)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    if !exists {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "incident not found"));
+    }
+
+    let updated = sqlx::query(
+        "UPDATE public.incident_evidence SET clip_bytes = $3 WHERE tenant_id = $1 AND incident_id = $2",
+    )
+    .bind(auth.tenant_id)
+    .bind(id)
+    .bind(&clip)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+
+    if updated.rows_affected() == 0 {
+        sqlx::query(
+            "INSERT INTO public.incident_evidence(tenant_id, incident_id, clip_bytes, mime_type) VALUES ($1, $2, $3, 'video/mp4')",
+        )
+        .bind(auth.tenant_id)
+        .bind(id)
+        .bind(clip)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal())?;
+    }
+
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    Ok(StatusCode::ACCEPTED)
 }
 
 async fn incident_evidence(
