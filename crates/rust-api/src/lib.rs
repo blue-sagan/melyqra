@@ -715,6 +715,23 @@ async fn edge_config(
     })))
 }
 
+fn decode_snapshot_base64(encoded: Option<&str>) -> Result<Option<Vec<u8>>, ApiError> {
+    let bytes = encoded
+        .map(|value| STANDARD.decode(value))
+        .transpose()
+        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "snapshot is not valid base64"))?;
+    if bytes
+        .as_ref()
+        .is_some_and(|value| value.len() > 4 * 1024 * 1024)
+    {
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "snapshot exceeds 4 MiB",
+        ));
+    }
+    Ok(bytes)
+}
+
 async fn ingest_event(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -734,21 +751,7 @@ async fn ingest_event(
         ));
     }
 
-    let snapshot = event
-        .snapshot_base64
-        .as_deref()
-        .map(|encoded| STANDARD.decode(encoded))
-        .transpose()
-        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "snapshot is not valid base64"))?;
-    if snapshot
-        .as_ref()
-        .is_some_and(|bytes| bytes.len() > 4 * 1024 * 1024)
-    {
-        return Err(ApiError::new(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "snapshot exceeds 4 MiB",
-        ));
-    }
+    let snapshot = decode_snapshot_base64(event.snapshot_base64.as_deref())?;
 
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
@@ -1592,34 +1595,70 @@ async fn update_incident(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Debug, Deserialize)]
+struct IncidentEvidenceQuery {
+    kind: Option<String>,
+}
+
+fn incident_evidence_selection(
+    kind: Option<&str>,
+) -> Result<(&'static str, &'static str), ApiError> {
+    match kind.unwrap_or("snapshot") {
+        "snapshot" => Ok(("snapshot_bytes", "image/jpeg")),
+        "clip" => Ok(("clip_bytes", "video/mp4")),
+        _ => Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "evidence kind must be snapshot or clip",
+        )),
+    }
+}
+
 async fn incident_evidence(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
+    Query(query): Query<IncidentEvidenceQuery>,
 ) -> Result<Response, ApiError> {
     let auth = authenticate(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
+    let (column, content_type) = incident_evidence_selection(query.kind.as_deref())?;
+    let statement = match column {
+        "snapshot_bytes" => {
+            "SELECT snapshot_bytes AS evidence_bytes FROM public.incident_evidence WHERE tenant_id = $1 AND incident_id = $2 ORDER BY created_at DESC LIMIT 1"
+        }
+        "clip_bytes" => {
+            "SELECT clip_bytes AS evidence_bytes FROM public.incident_evidence WHERE tenant_id = $1 AND incident_id = $2 ORDER BY created_at DESC LIMIT 1"
+        }
+        _ => return Err(ApiError::internal()),
+    };
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
-    let row = sqlx::query(
-        "SELECT snapshot_bytes, clip_bytes FROM public.incident_evidence \
-         WHERE tenant_id = $1 AND incident_id = $2 ORDER BY created_at DESC LIMIT 1",
-    )
-    .bind(auth.tenant_id)
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|_| ApiError::internal())?
-    .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "incident evidence not found"))?;
+    let row = sqlx::query(statement)
+        .bind(auth.tenant_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal())?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "incident evidence not found"))?;
     let bytes: Option<Vec<u8>> = row
-        .try_get("snapshot_bytes")
+        .try_get("evidence_bytes")
         .map_err(|_| ApiError::internal())?;
-    let bytes = bytes.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "snapshot not found"))?;
+    let bytes = bytes.ok_or_else(|| {
+        ApiError::new(
+            StatusCode::NOT_FOUND,
+            if column == "clip_bytes" {
+                "video clip not found"
+            } else {
+                "snapshot not found"
+            },
+        )
+    })?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
     Ok((
         [
-            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CONTENT_TYPE, content_type),
             (header::CACHE_CONTROL, "private, no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         bytes,
     )
@@ -2426,6 +2465,36 @@ async fn match_attendance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_evidence_decoding_is_optional_validated_and_size_limited() {
+        assert_eq!(decode_snapshot_base64(None).unwrap(), None);
+        let jpeg = STANDARD.encode([0xff, 0xd8, 0xff, 0xd9]);
+        assert_eq!(
+            decode_snapshot_base64(Some(&jpeg)).unwrap(),
+            Some(vec![0xff, 0xd8, 0xff, 0xd9])
+        );
+        assert!(decode_snapshot_base64(Some("not-base64!")).is_err());
+        let oversized = STANDARD.encode(vec![0_u8; 4 * 1024 * 1024 + 1]);
+        assert!(decode_snapshot_base64(Some(&oversized)).is_err());
+    }
+
+    #[test]
+    fn incident_evidence_kind_is_restricted_to_snapshot_or_video_clip() {
+        assert_eq!(
+            incident_evidence_selection(None).unwrap(),
+            ("snapshot_bytes", "image/jpeg")
+        );
+        assert_eq!(
+            incident_evidence_selection(Some("snapshot")).unwrap(),
+            ("snapshot_bytes", "image/jpeg")
+        );
+        assert_eq!(
+            incident_evidence_selection(Some("clip")).unwrap(),
+            ("clip_bytes", "video/mp4")
+        );
+        assert!(incident_evidence_selection(Some("html")).is_err());
+    }
 
     #[test]
     fn end_of_day_includes_the_final_nanosecond() {

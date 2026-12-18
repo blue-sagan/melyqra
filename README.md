@@ -101,7 +101,7 @@ All tenant API routes require a tenant-scoped bearer API key. Bootstrap uses a s
 | `POST /api/v1/staff/{id}/exit` | Employee exit and database-triggered face-template purge |
 | `GET /api/v1/attendance`, `GET /api/v1/attendance.csv` | Attendance reports and CSV export |
 | `GET /api/v1/incidents`, `PATCH /api/v1/incidents/{id}` | Incident review and status updates |
-| `GET /api/v1/incidents/{id}/evidence` | Authenticated snapshot retrieval |
+| `GET /api/v1/incidents/{id}/evidence` | Authenticated JPEG snapshot retrieval; add `?kind=clip` for a stored MP4 clip |
 | `POST /api/v1/mobile-push-tokens`, `DELETE /api/v1/mobile-push-tokens/{id}` | Register/remove encrypted native Android FCM device tokens |
 | `GET/PUT /api/v1/escalation/settings`, `GET/POST /api/v1/escalation/contacts` | Legacy response-policy and contact configuration; not used for mobile-app notification delivery |
 | `GET /api/v1/edge/config` | Edge-only camera configuration with decrypted RTSP URLs |
@@ -120,7 +120,7 @@ The dashboard is an installable Progressive Web App served from the same origin 
 
 The **Mobile alerts** section lets an administrator create opt-in escalation contacts and register each supported PWA device. The service worker receives server-delivered Web Push while the app is closed; authenticated incident-feed polling remains an in-app fallback while the dashboard is open.
 
-## Security and privacy controls
+Incident evidence currently produced by the camera edge node is a JPEG snapshot. The API also supports retrieving an MP4 clip if one is stored, but automatic pre/post-event video recording is not enabled in the edge agent yet.\n\n## Security and privacy controls
 
 - Tenant-scoped API keys are stored as SHA-256 hashes. Raw keys are only returned at bootstrap.
 - RTSP URLs are encrypted at rest using AES-256-GCM and are never returned by the dashboard camera-list API.
