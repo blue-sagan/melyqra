@@ -1,4 +1,7 @@
-use crate::{camera::Frame, config::EdgeSettings, inference::InferenceClient, queue::OfflineQueue};
+use crate::{
+    camera::Frame, config::EdgeSettings, inference::InferenceClient, queue::OfflineQueue,
+    recorder::RollingRecorder,
+};
 use anyhow::Result;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dashmap::DashMap;
@@ -131,6 +134,7 @@ pub async fn process_frames(
     site_closed: bool,
     inference: Arc<InferenceClient>,
     queue: Arc<OfflineQueue>,
+    recorders: Arc<DashMap<Uuid, Arc<RollingRecorder>>>,
 ) -> Result<()> {
     let cooldowns = Cooldowns::default();
     let mut tracker = Tracker::default();
@@ -224,8 +228,35 @@ pub async fn process_frames(
                         "zone_name": zone.name
                     }),
                 };
+                let incident_id = event.id;
                 let payload = serde_json::to_value(event)?;
                 queue.enqueue("/api/v1/edge/events", &payload, Some(&frame.jpeg))?;
+
+                // The incident is durable immediately. Video capture is a separate
+                // queued upload so a camera/FFmpeg delay cannot delay the alert itself.
+                let recorder = recorders
+                    .get(&frame.camera.id)
+                    .map(|entry| Arc::clone(entry.value()));
+                if let Some(recorder) = recorder {
+                    let clip_queue = Arc::clone(&queue);
+                    tokio::spawn(async move {
+                        let clip = match recorder.capture_clip().await {
+                            Ok(clip) => clip,
+                            Err(error) => {
+                                warn!(%error, incident_id = %incident_id, "video clip capture failed; snapshot evidence remains available");
+                                None
+                            }
+                        };
+                        if let Some(clip) = clip {
+                            let path = format!("/api/v1/incidents/{incident_id}/evidence/clip");
+                            if let Err(error) =
+                                clip_queue.enqueue_with_clip(&path, &json!({}), None, Some(&clip))
+                            {
+                                error!(%error, incident_id = %incident_id, "could not queue delayed video evidence");
+                            }
+                        }
+                    });
+                }
                 zone_events += 1;
             }
         }
@@ -278,7 +309,8 @@ pub async fn flush_loop(client: reqwest::Client, settings: EdgeSettings, queue: 
         };
 
         for item in batch {
-            let payload = payload_with_evidence(item.payload, item.snapshot.as_deref(), item.clip.as_deref());
+            let payload =
+                payload_with_evidence(item.payload, item.snapshot.as_deref(), item.clip.as_deref());
             let response = client
                 .post(format!(
                     "{}{}",
@@ -334,9 +366,13 @@ mod tests {
     #[test]
     fn queued_snapshot_is_attached_to_the_payload_only_when_flushing() {
         let payload = json!({"event_type": "intrusion", "snapshot_base64": null});
-        let enriched = payload_with_evidence(payload, Some(&[1, 2, 3]), Some(b"\x00\x00\x00\x18ftypisom"));
+        let enriched =
+            payload_with_evidence(payload, Some(&[1, 2, 3]), Some(b"\x00\x00\x00\x18ftypisom"));
         assert_eq!(enriched["snapshot_base64"], STANDARD.encode([1, 2, 3]));
-        assert_eq!(enriched["clip_base64"], STANDARD.encode(b"\x00\x00\x00\x18ftypisom"));
+        assert_eq!(
+            enriched["clip_base64"],
+            STANDARD.encode(b"\x00\x00\x00\x18ftypisom")
+        );
     }
 
     #[test]
