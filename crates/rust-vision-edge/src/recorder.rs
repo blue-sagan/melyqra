@@ -241,7 +241,9 @@ fn recent_segments(directory: &Path, cutoff: SystemTime) -> Result<Vec<PathBuf>>
             continue;
         }
         let metadata = entry.metadata()?;
-        if metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH) >= cutoff\n            && metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH) <= stable_before\n        {
+        if metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH) >= cutoff
+            && metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH) <= stable_before
+        {
             files.push((metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH), entry.path()));
         }
     }
