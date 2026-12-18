@@ -2,9 +2,9 @@ use crate::config::EdgeCamera;
 use anyhow::{Context, Result};
 use std::{
     fs,
-    sync::OnceLock,
     path::{Path, PathBuf},
     process::Stdio,
+    sync::OnceLock,
     time::{Duration, SystemTime},
 };
 use tokio::{
