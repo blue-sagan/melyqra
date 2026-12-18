@@ -274,10 +274,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn startup_cleanup_removes_abandoned_capture_directories_only() {
+        let directory = std::env::temp_dir().join(format!("melyqra-recorder-clean-{}", Uuid::new_v4()));
+        let abandoned = directory.join("capture-abandoned");
+        fs::create_dir_all(&abandoned).unwrap();
+        fs::write(abandoned.join("partial.mp4"), b"partial").unwrap();
+        fs::write(directory.join("segment-00.mp4"), b"keep").unwrap();
+
+        cleanup_stale_capture_directories(&directory).unwrap();
+
+        assert!(!abandoned.exists());
+        assert!(directory.join("segment-00.mp4").exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn recent_segments_ignores_unrelated_files_and_old_segments() {
         let directory = std::env::temp_dir().join(format!("melyqra-recorder-{}", Uuid::new_v4()));
         fs::create_dir_all(&directory).unwrap();
-        fs::write(directory.join("segment-00.mp4"), b"mp4").unwrap();
+        let segment = fs::File::create(directory.join("segment-00.mp4")).unwrap();
+        segment
+            .set_times(
+                fs::FileTimes::new()
+                    .set_modified(SystemTime::now() - Duration::from_secs(5)),
+            )
+            .unwrap();
         fs::write(directory.join("other.mp4"), b"ignored").unwrap();
         let files = recent_segments(&directory, SystemTime::UNIX_EPOCH).unwrap();
         assert_eq!(files.len(), 1);
