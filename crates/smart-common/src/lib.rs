@@ -138,6 +138,8 @@ pub struct SecurityEvent {
     #[serde(default)]
     pub snapshot_base64: Option<String>,
     #[serde(default)]
+    pub clip_base64: Option<String>,
+    #[serde(default)]
     pub metadata: Value,
 }
 
