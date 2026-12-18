@@ -6,7 +6,7 @@ use std::{
     process::Stdio,
     time::{Duration, SystemTime},
 };
-use tokio::{process::Command, time::sleep};
+use tokio::{process::Command, sync::Semaphore, time::sleep};
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -19,6 +19,7 @@ pub struct RollingRecorder {
     ffmpeg_path: String,
     pre_roll: Duration,
     post_roll: Duration,
+    capture_guard: std::sync::Arc<Semaphore>,
 }
 
 impl RollingRecorder {
@@ -43,6 +44,7 @@ impl RollingRecorder {
             ffmpeg_path: ffmpeg_path.clone(),
             pre_roll: Duration::from_secs(pre_roll_seconds.clamp(5, 20)),
             post_roll: Duration::from_secs(post_roll_seconds.clamp(2, 10)),
+            capture_guard: std::sync::Arc::new(Semaphore::new(1)),
         };
 
         tokio::spawn(async move {
@@ -118,6 +120,10 @@ impl RollingRecorder {
     /// Waits for post-roll, then packages the bounded rolling MP4 segments.
     /// Returns no clip when the camera has not produced usable segments.
     pub async fn capture_clip(&self) -> Result<Option<Vec<u8>>> {
+        let _permit = match self.capture_guard.clone().try_acquire_owned() {
+            Ok(permit) => permit,
+            Err(_) => return Ok(None),
+        };
         sleep(self.post_roll).await;
         let cutoff = SystemTime::now()
             .checked_sub(self.pre_roll + self.post_roll + Duration::from_secs(3))
