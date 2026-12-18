@@ -225,30 +225,35 @@ pub async fn process_frames(
                         "zone_name": zone.name
                     }),
                 };
+                let incident_id = event.id;
                 let payload = serde_json::to_value(event)?;
-                let queue = Arc::clone(&queue);
-                let snapshot = frame.jpeg.clone();
+                queue.enqueue("/api/v1/edge/events", &payload, Some(&frame.jpeg))?;
+
+                // The incident is durable immediately. Video capture is a separate
+                // queued upload so a camera/FFmpeg delay cannot delay the alert itself.
                 let recorder = recorders.get(&frame.camera.id).map(|entry| Arc::clone(entry.value()));
                 if let Some(recorder) = recorder {
+                    let clip_queue = Arc::clone(&queue);
                     tokio::spawn(async move {
                         let clip = match recorder.capture_clip().await {
                             Ok(clip) => clip,
                             Err(error) => {
-                                warn!(%error, "video clip capture failed; preserving snapshot evidence");
+                                warn!(%error, incident_id = %incident_id, "video clip capture failed; snapshot evidence remains available");
                                 None
                             }
                         };
-                        if let Err(error) = queue.enqueue_with_clip(
-                            "/api/v1/edge/events",
-                            &payload,
-                            Some(&snapshot),
-                            clip.as_deref(),
-                        ) {
-                            error!(%error, "could not queue incident evidence");
+                        if let Some(clip) = clip {
+                            let path = format!("/api/v1/incidents/{incident_id}/evidence/clip");
+                            if let Err(error) = clip_queue.enqueue_with_clip(
+                                &path,
+                                &json!({}),
+                                None,
+                                Some(&clip),
+                            ) {
+                                error!(%error, incident_id = %incident_id, "could not queue delayed video evidence");
+                            }
                         }
                     });
-                } else if let Err(error) = queue.enqueue("/api/v1/edge/events", &payload, Some(&snapshot)) {
-                    return Err(error);
                 }
                 zone_events += 1;
             }
