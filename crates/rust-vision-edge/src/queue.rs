@@ -59,8 +59,12 @@ impl OfflineQueue {
              CREATE INDEX IF NOT EXISTS pending_events_due_idx
              ON pending_events(next_attempt_at, id);",
         )?;
-        if let Err(error) = connection.execute("ALTER TABLE pending_events ADD COLUMN clip BLOB", []) {
-            if !error.to_string().contains("duplicate column name") { return Err(error.into()); }
+        if let Err(error) =
+            connection.execute("ALTER TABLE pending_events ADD COLUMN clip BLOB", [])
+        {
+            if !error.to_string().contains("duplicate column name") {
+                return Err(error.into());
+            }
         }
         let queue = Self {
             connection: Mutex::new(connection),
@@ -160,8 +164,12 @@ impl OfflineQueue {
                 self.decrypt_bytes(&bytes[4..])?;
             }
 
-            let needs_clip_migration = clip.as_ref().is_some_and(|bytes| !bytes.starts_with(b"SPQ1"));
-            if let Some(bytes) = clip.as_ref().filter(|bytes| bytes.starts_with(b"SPQ1")) { self.decrypt_bytes(&bytes[4..])?; }
+            let needs_clip_migration = clip
+                .as_ref()
+                .is_some_and(|bytes| !bytes.starts_with(b"SPQ1"));
+            if let Some(bytes) = clip.as_ref().filter(|bytes| bytes.starts_with(b"SPQ1")) {
+                self.decrypt_bytes(&bytes[4..])?;
+            }
             if !needs_payload_migration && !needs_snapshot_migration && !needs_clip_migration {
                 continue;
             }
@@ -177,7 +185,11 @@ impl OfflineQueue {
                 other => other,
             };
             let encrypted_clip = match clip {
-                Some(bytes) if !bytes.starts_with(b"SPQ1") => { let mut value=b"SPQ1".to_vec(); value.extend_from_slice(&self.encrypt_bytes(&bytes)?); Some(value) },
+                Some(bytes) if !bytes.starts_with(b"SPQ1") => {
+                    let mut value = b"SPQ1".to_vec();
+                    value.extend_from_slice(&self.encrypt_bytes(&bytes)?);
+                    Some(value)
+                }
                 other => other,
             };
             transaction.execute(
@@ -198,9 +210,19 @@ impl OfflineQueue {
         self.enqueue_with_clip(path, payload, snapshot, None)
     }
 
-    pub fn enqueue_with_clip(&self, path: &str, payload: &Value, snapshot: Option<&[u8]>, clip: Option<&[u8]>) -> Result<()> {
-        if !path.starts_with("/api/v1/") { anyhow::bail!("offline queue only accepts versioned API paths"); }
-        if clip.is_some_and(|bytes| bytes.len() > 4 * 1024 * 1024) { anyhow::bail!("queued MP4 clip exceeds 4 MiB"); }
+    pub fn enqueue_with_clip(
+        &self,
+        path: &str,
+        payload: &Value,
+        snapshot: Option<&[u8]>,
+        clip: Option<&[u8]>,
+    ) -> Result<()> {
+        if !path.starts_with("/api/v1/") {
+            anyhow::bail!("offline queue only accepts versioned API paths");
+        }
+        if clip.is_some_and(|bytes| bytes.len() > 4 * 1024 * 1024) {
+            anyhow::bail!("queued MP4 clip exceeds 4 MiB");
+        }
         let json = serde_json::to_string(payload)?;
         let encrypted_payload = self.encrypt_payload(&json)?;
         let encrypt_evidence = |bytes: &[u8]| -> Result<Vec<u8>> {
@@ -210,9 +232,13 @@ impl OfflineQueue {
         };
         let encrypted_snapshot = snapshot.map(encrypt_evidence).transpose()?;
         let encrypted_clip = clip.map(encrypt_evidence).transpose()?;
-        self.connection.lock().map_err(|_| anyhow::anyhow!("offline queue mutex is poisoned"))?
-            .execute("INSERT INTO pending_events(path, payload_json, snapshot, clip) VALUES (?1, ?2, ?3, ?4)",
-                params![path, encrypted_payload, encrypted_snapshot, encrypted_clip])?;
+        self.connection
+            .lock()
+            .map_err(|_| anyhow::anyhow!("offline queue mutex is poisoned"))?
+            .execute(
+                "INSERT INTO pending_events(path, payload_json, snapshot, clip) VALUES (?1, ?2, ?3, ?4)",
+                params![path, encrypted_payload, encrypted_snapshot, encrypted_clip],
+            )?;
         Ok(())
     }
 
@@ -247,11 +273,22 @@ impl OfflineQueue {
                     }
                 })
                 .transpose()?;
-            let clip = clip.map(|bytes| {
-                if let Some(encrypted) = bytes.strip_prefix(b"SPQ1") { self.decrypt_bytes(encrypted) }
-                else { anyhow::bail!("offline queue clip is not encrypted") }
-            }).transpose()?;
-            result.push(QueueRecord { id, path, payload, snapshot, clip });
+            let clip = clip
+                .map(|bytes| {
+                    if let Some(encrypted) = bytes.strip_prefix(b"SPQ1") {
+                        self.decrypt_bytes(encrypted)
+                    } else {
+                        anyhow::bail!("offline queue clip is not encrypted")
+                    }
+                })
+                .transpose()?;
+            result.push(QueueRecord {
+                id,
+                path,
+                payload,
+                snapshot,
+                clip,
+            });
         }
         Ok(result)
     }
@@ -326,12 +363,14 @@ mod tests {
     fn queued_mp4_clip_is_encrypted_and_survives_retry_batch_reads() {
         let queue = OfflineQueue::open(":memory:", &test_key()).unwrap();
         let clip = b"\x00\x00\x00\x18ftypisom";
-        queue.enqueue_with_clip(
-            "/api/v1/edge/events",
-            &serde_json::json!({"id":"clip-event"}),
-            Some(b"jpeg"),
-            Some(clip),
-        ).unwrap();
+        queue
+            .enqueue_with_clip(
+                "/api/v1/edge/events",
+                &serde_json::json!({"id":"clip-event"}),
+                Some(b"jpeg"),
+                Some(clip),
+            )
+            .unwrap();
         let batch = queue.due_batch(1).unwrap();
         assert_eq!(batch[0].clip.as_deref(), Some(clip.as_slice()));
         assert_eq!(batch[0].snapshot.as_deref(), Some(b"jpeg".as_slice()));
