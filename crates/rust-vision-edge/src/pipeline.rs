@@ -1,4 +1,4 @@
-use crate::{camera::Frame, config::EdgeSettings, inference::InferenceClient, queue::OfflineQueue};
+use crate::{camera::Frame, config::EdgeSettings, inference::InferenceClient, queue::OfflineQueue, recorder::RollingRecorder};
 use anyhow::Result;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dashmap::DashMap;
@@ -131,6 +131,7 @@ pub async fn process_frames(
     site_closed: bool,
     inference: Arc<InferenceClient>,
     queue: Arc<OfflineQueue>,
+    recorders: Arc<DashMap<Uuid, Arc<RollingRecorder>>>,
 ) -> Result<()> {
     let cooldowns = Cooldowns::default();
     let mut tracker = Tracker::default();
@@ -225,7 +226,30 @@ pub async fn process_frames(
                     }),
                 };
                 let payload = serde_json::to_value(event)?;
-                queue.enqueue("/api/v1/edge/events", &payload, Some(&frame.jpeg))?;
+                let queue = Arc::clone(&queue);
+                let snapshot = frame.jpeg.clone();
+                let recorder = recorders.get(&frame.camera.id).map(|entry| Arc::clone(entry.value()));
+                if let Some(recorder) = recorder {
+                    tokio::spawn(async move {
+                        let clip = match recorder.capture_clip().await {
+                            Ok(clip) => clip,
+                            Err(error) => {
+                                warn!(%error, "video clip capture failed; preserving snapshot evidence");
+                                None
+                            }
+                        };
+                        if let Err(error) = queue.enqueue_with_clip(
+                            "/api/v1/edge/events",
+                            &payload,
+                            Some(&snapshot),
+                            clip.as_deref(),
+                        ) {
+                            error!(%error, "could not queue incident evidence");
+                        }
+                    });
+                } else if let Err(error) = queue.enqueue("/api/v1/edge/events", &payload, Some(&snapshot)) {
+                    return Err(error);
+                }
                 zone_events += 1;
             }
         }
