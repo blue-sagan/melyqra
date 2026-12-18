@@ -136,8 +136,9 @@ impl OfflineQueue {
             .map_err(|_| anyhow::anyhow!("offline queue mutex is poisoned"))?;
         let transaction = connection.transaction()?;
         let rows = {
-            let mut statement = transaction
-                .prepare("SELECT id, payload_json, snapshot, clip FROM pending_events ORDER BY id")?;
+            let mut statement = transaction.prepare(
+                "SELECT id, payload_json, snapshot, clip FROM pending_events ORDER BY id",
+            )?;
             let mapped = statement.query_map([], |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
