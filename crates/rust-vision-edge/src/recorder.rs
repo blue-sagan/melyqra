@@ -6,7 +6,11 @@ use std::{
     process::Stdio,
     time::{Duration, SystemTime},
 };
-use tokio::{process::Command, sync::Semaphore, time::{sleep, timeout}};
+use tokio::{
+    process::Command,
+    sync::Semaphore,
+    time::{sleep, timeout},
+};
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -161,7 +165,16 @@ impl RollingRecorder {
         let concat = timeout(
             Duration::from_secs(15),
             Command::new(&self.ffmpeg_path)
-                .args(["-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i"])
+                .args([
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "concat",
+                    "-safe",
+                    "0",
+                    "-i",
+                ])
                 .arg(&list_path)
                 .args(["-c", "copy", "-movflags", "+faststart", "-y"])
                 .arg(&output_path)
@@ -174,7 +187,10 @@ impl RollingRecorder {
 
         let mut chosen_path = output_path.clone();
         if !matches!(concat, Ok(Ok(status)) if status.success())
-            || fs::metadata(&output_path).map(|meta| meta.len()).unwrap_or(0) > MAX_CLIP_BYTES
+            || fs::metadata(&output_path)
+                .map(|meta| meta.len())
+                .unwrap_or(0)
+                > MAX_CLIP_BYTES
         {
             let compact = timeout(
                 Duration::from_secs(15),
@@ -256,7 +272,10 @@ fn recent_segments(directory: &Path, cutoff: SystemTime) -> Result<Vec<PathBuf>>
         if metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH) >= cutoff
             && metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH) <= stable_before
         {
-            files.push((metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH), entry.path()));
+            files.push((
+                metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                entry.path(),
+            ));
         }
     }
     files.sort_by_key(|(modified, _)| *modified);
