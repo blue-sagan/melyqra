@@ -291,12 +291,6 @@ fn recent_segments(directory: &Path, cutoff: SystemTime) -> Result<Vec<PathBuf>>
     Ok(files.into_iter().map(|(_, path)| path).collect())
 }
 
-fn cleanup(paths: &[&PathBuf]) {
-    for path in paths {
-        let _ = fs::remove_file(path);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
