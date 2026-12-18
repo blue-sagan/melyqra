@@ -216,6 +216,7 @@ pub async fn process_frames(
                     confidence: detection.confidence,
                     detected_at: frame.captured_at,
                     snapshot_base64: None,
+                    clip_base64: None,
                     metadata: json!({
                         "track_id": track_id,
                         "class_name": detection.class_name,
