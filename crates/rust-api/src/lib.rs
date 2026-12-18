@@ -740,10 +740,16 @@ fn decode_clip_base64(encoded: Option<&str>) -> Result<Option<Vec<u8>>, ApiError
         .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "video clip is not valid base64"))?;
     if let Some(value) = &bytes {
         if value.len() > MAX_CLIP_BYTES {
-            return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "video clip exceeds 4 MiB"));
+            return Err(ApiError::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "video clip exceeds 4 MiB",
+            ));
         }
         if value.len() < 8 || &value[4..8] != b"ftyp" {
-            return Err(ApiError::new(StatusCode::BAD_REQUEST, "video clip must be an MP4 file"));
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "video clip must be an MP4 file",
+            ));
         }
     }
     Ok(bytes)
@@ -2487,8 +2493,13 @@ mod tests {
 
     #[test]
     fn incident_clip_decoding_requires_valid_mp4_and_enforces_size_limit() {
-        let mp4 = STANDARD.encode([0_u8, 0, 0, 24, b'f', b't', b'y', b'p', b'i', b's', b'o', b'm']);
-        assert_eq!(decode_clip_base64(Some(&mp4)).unwrap(), Some(STANDARD.decode(mp4).unwrap()));
+        let mp4 = STANDARD.encode([
+            0_u8, 0, 0, 24, b'f', b't', b'y', b'p', b'i', b's', b'o', b'm',
+        ]);
+        assert_eq!(
+            decode_clip_base64(Some(&mp4)).unwrap(),
+            Some(STANDARD.decode(mp4).unwrap())
+        );
         assert_eq!(decode_clip_base64(None).unwrap(), None);
         assert!(decode_clip_base64(Some("not-base64!")).is_err());
         let invalid_container = STANDARD.encode(b"not an mp4");
