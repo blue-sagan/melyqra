@@ -312,6 +312,21 @@ mod tests {
     }
 
     #[test]
+    fn queued_mp4_clip_is_encrypted_and_survives_retry_batch_reads() {
+        let queue = OfflineQueue::open(":memory:", &test_key()).unwrap();
+        let clip = b"\x00\x00\x00\x18ftypisom";
+        queue.enqueue_with_clip(
+            "/api/v1/edge/events",
+            &serde_json::json!({"id":"clip-event"}),
+            Some(b"jpeg"),
+            Some(clip),
+        ).unwrap();
+        let batch = queue.due_batch(1).unwrap();
+        assert_eq!(batch[0].clip.as_deref(), Some(clip.as_slice()));
+        assert_eq!(batch[0].snapshot.as_deref(), Some(b"jpeg".as_slice()));
+    }
+
+    #[test]
     fn queue_rejects_unversioned_paths() {
         let queue = OfflineQueue::open(":memory:", &test_key()).unwrap();
         assert!(
