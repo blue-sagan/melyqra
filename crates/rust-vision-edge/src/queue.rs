@@ -59,12 +59,15 @@ impl OfflineQueue {
              CREATE INDEX IF NOT EXISTS pending_events_due_idx
              ON pending_events(next_attempt_at, id);",
         )?;
-        if let Err(error) =
-            connection.execute("ALTER TABLE pending_events ADD COLUMN clip BLOB", [])
-        {
-            if !error.to_string().contains("duplicate column name") {
-                return Err(error.into());
-            }
+        let has_clip_column = {
+            let mut statement = connection.prepare("PRAGMA table_info(pending_events)")?;
+            let columns = statement
+                .query_map([], |row| row.get::<_, String>(1))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            columns.iter().any(|column| column == "clip")
+        };
+        if !has_clip_column {
+            connection.execute("ALTER TABLE pending_events ADD COLUMN clip BLOB", [])?;
         }
         let queue = Self {
             connection: Mutex::new(connection),
