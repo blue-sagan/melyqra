@@ -50,8 +50,6 @@ function Login({ onLogin }) {
     setBusy(true);
     validateAccess().catch((err) => {
       if (!active) return;
-      clearApiKey();
-      setKey("");
       setError(errorMessage(err));
     }).finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
@@ -65,7 +63,6 @@ function Login({ onLogin }) {
       setApiKey(key.trim());
       await validateAccess();
     } catch (err) {
-      clearApiKey();
       setLegalRequired(false);
       setError(errorMessage(err));
     } finally {
