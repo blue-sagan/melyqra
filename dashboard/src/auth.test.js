@@ -62,6 +62,7 @@ describe("Supabase session handling", () => {
     }));
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: false,
+      status: 400,
       json: async () => ({ message: "refresh token revoked" })
     });
 
