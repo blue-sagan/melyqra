@@ -695,7 +695,7 @@ function AccountSetup({ user, onComplete, onSignOut }) {
   const [form,setForm]=useState({
     business_name:"",business_type:"Commercial premises",country:"Kenya",
     contact_name:user?.user_metadata?.full_name || user?.user_metadata?.name || "",
-    contact_email:user?.email || "",contact_phone:"",site_name:"Main premises",timezone:"Africa/Nairobi"
+    contact_email:user?.email || "",contact_phone:"",site_name:"Main premises",site_address:"",operational_details:"",timezone:"Africa/Nairobi"
   });
   const [busy,setBusy]=useState(false);const [error,setError]=useState("");
   function update(event){setForm(current=>({...current,[event.target.name]:event.target.value}));}
@@ -716,6 +716,8 @@ function AccountSetup({ user, onComplete, onSignOut }) {
       <label>Contact email<input type="email" name="contact_email" value={form.contact_email} onChange={update}/></label>
       <label>Contact phone<input type="tel" name="contact_phone" value={form.contact_phone} onChange={update} placeholder="+254…"/></label>
       <label>First premises name<input name="site_name" value={form.site_name} onChange={update} required minLength={2}/></label>
+      <label>Premises address<input name="site_address" value={form.site_address} onChange={update} required minLength={3} maxLength={250} placeholder="Street, town/city, county"/></label>
+      <label>Operational details<textarea name="operational_details" value={form.operational_details} onChange={update} rows={3} maxLength={2000} placeholder="Operating hours, entrances, site notes (optional)"/></label>
       <label>Timezone<input name="timezone" value={form.timezone} onChange={update} required/></label>
       {error && <div className="alert error">{error}</div>}
       <button className="btn primary full" disabled={busy}>{busy?<LoaderCircle className="spin" size={16}/>:<ShieldCheck size={16}/>} Create organisation & continue</button>
