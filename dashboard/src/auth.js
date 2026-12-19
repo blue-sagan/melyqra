@@ -98,6 +98,8 @@ export async function setupInitialAccount(form) {
       p_contact_email: form.contact_email,
       p_contact_phone: form.contact_phone,
       p_site_name: form.site_name,
+      p_site_address: form.site_address,
+      p_operational_details: form.operational_details,
       p_timezone: form.timezone
     })
   });
