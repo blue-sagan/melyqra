@@ -323,3 +323,11 @@ body{background:var(--bg);color:var(--text)} .sidebar{background:#0d1424;border-
 .onboarding-card textarea{width:100%;min-height:88px;resize:vertical;border:1px solid var(--line,#d7e0da);border-radius:12px;padding:12px;font:inherit;background:var(--surface,#fff);color:inherit}
 
 .login-links{display:flex;align-items:center;justify-content:center;gap:18px;flex-wrap:wrap;margin-top:14px}.login-links .login-legal-link{margin-top:0}.login-links .reset{margin:0}
+
+/* Explicit account-onboarding validation feedback */
+.onboarding-card .stack-form label{display:flex;flex-direction:column;gap:6px}
+.onboarding-card .stack-form input[aria-invalid="true"],.onboarding-card .stack-form select[aria-invalid="true"]{border-color:#dc5555;box-shadow:0 0 0 2px rgba(220,85,85,.12)}
+.onboarding-card .field-error{display:block;color:#b42318;font-size:12px;line-height:1.4;font-weight:600}
+.onboarding-card .stack-form>.alert{padding:10px 12px;line-height:1.45}
+
+.brand-console-logo{width:42px;height:42px;display:block;flex:0 0 auto;object-fit:contain;border-radius:9px;background:#0b1320;box-shadow:0 8px 24px #07131e}

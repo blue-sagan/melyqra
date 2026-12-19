@@ -24,7 +24,15 @@ async function authRequest(path, options = {}) {
     headers: { apikey: SUPABASE_KEY, "Content-Type": "application/json", ...(options.headers || {}) }
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error((payload.msg || payload.message || payload.error_description || payload.error || "Authentication request failed") + " (" + response.status + ")");
+  if (!response.ok) {
+    const message = [payload.msg, payload.message, payload.error_description, payload.error, payload.details, payload.hint]
+      .filter((part, index, all) => part && all.indexOf(part) === index)
+      .join(" — ") || "Authentication request failed.";
+    const error = new Error(message + " (HTTP " + response.status + ")");
+    error.code = payload.code;
+    error.status = response.status;
+    throw error;
+  }
   return payload;
 }
 export async function startGoogleSignIn() {
@@ -69,7 +77,7 @@ export async function getAccessToken() {
     saveSession(session);
     return session.access_token;
   } catch (error) {
-    if (String(error?.message || "").includes("(400)") || String(error?.message || "").includes("(401)")) {
+    if ([400, 401].includes(Number(error?.status)) || String(error?.message || "").includes("(400)") || String(error?.message || "").includes("(401)")) {
       saveSession(null);
     }
     return null;
@@ -86,8 +94,14 @@ export async function getMemberships() {
   const response = await fetch(SUPABASE_URL + "/rest/v1/tenant_members?select=tenant_id,role,status&status=eq.active", {
     headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + token }
   });
-  if (!response.ok) throw new Error("Could not load organisation access");
-  return response.json();
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message = [payload.message, payload.details, payload.hint]
+      .filter((part, index, all) => part && all.indexOf(part) === index)
+      .join(" — ") || "The signed-in account could not load its organisation membership.";
+    throw new Error(message + " (HTTP " + response.status + ")");
+  }
+  return payload;
 }
 export async function setupInitialAccount(form) {
   const token = await getAccessToken();
@@ -109,7 +123,17 @@ export async function setupInitialAccount(form) {
     })
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.message || payload.details || payload.hint || "Could not create your organisation");
+  if (!response.ok) {
+    const message = [payload.message, payload.details, payload.hint]
+      .filter((part, index, all) => part && all.indexOf(part) === index)
+      .join(" — ") || "The server rejected the organisation setup without giving a reason.";
+    const error = new Error(message);
+    error.code = payload.code;
+    error.details = payload.details;
+    error.hint = payload.hint;
+    error.status = response.status;
+    throw error;
+  }
   return Array.isArray(payload) ? payload[0] : payload;
 }
 export async function signOutGoogle() {
