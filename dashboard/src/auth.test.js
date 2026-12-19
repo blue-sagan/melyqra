@@ -42,6 +42,18 @@ describe("Supabase session handling", () => {
     expect(saved.expires_at).toBeGreaterThan(Math.floor(Date.now() / 1000));
   });
 
+  it("keeps a refresh token when the network is temporarily unavailable", async () => {
+    localStorage.setItem(sessionKey, JSON.stringify({
+      access_token: "expired-access-token",
+      refresh_token: "refresh-token",
+      expires_at: 1
+    }));
+    globalThis.fetch = vi.fn().mockRejectedValue(new Error("network offline"));
+
+    await expect(getAccessToken()).resolves.toBeNull();
+    expect(JSON.parse(localStorage.getItem(sessionKey)).refresh_token).toBe("refresh-token");
+  });
+
   it("clears a session when refresh is rejected", async () => {
     localStorage.setItem(sessionKey, JSON.stringify({
       access_token: "expired-access-token",
