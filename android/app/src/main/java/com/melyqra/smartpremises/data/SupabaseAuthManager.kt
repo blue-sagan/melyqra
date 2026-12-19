@@ -105,6 +105,8 @@ class SupabaseAuthManager(context: Context) {
             .put("p_contact_email", details.optString("contact_email"))
             .put("p_contact_phone", details.optString("contact_phone"))
             .put("p_site_name", details.getString("site_name"))
+            .put("p_site_address", details.getString("site_address"))
+            .put("p_operational_details", details.optString("operational_details"))
             .put("p_timezone", details.optString("timezone", "Africa/Nairobi"))
         val request = Request.Builder()
             .url(BuildConfig.SUPABASE_URL.trimEnd('/') + "/rest/v1/rpc/setup_initial_account")
