@@ -14,3 +14,11 @@ CREATE INDEX IF NOT EXISTS tenant_legal_acceptances_current_idx
 
 COMMENT ON TABLE public.tenant_legal_acceptances IS
     'Records per-administrator-key acceptance of versioned Melyqra Guard Terms of Service and acknowledgement of the Privacy Policy.';
+
+ALTER TABLE public.tenant_legal_acceptances ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tenant_legal_acceptances FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON public.tenant_legal_acceptances
+    USING (tenant_id = app_current_tenant_id())
+    WITH CHECK (tenant_id = app_current_tenant_id());
+
+REVOKE ALL ON public.tenant_legal_acceptances FROM anon, authenticated;
