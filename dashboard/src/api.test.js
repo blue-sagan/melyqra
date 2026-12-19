@@ -1,18 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, clearApiKey, getApiKey, setApiKey } from "./api.js";
+vi.mock("./auth.js", () => ({ getAccessToken: vi.fn() }));
+import { getAccessToken } from "./auth.js";
+import { api, clearApiKey, setApiKey } from "./api.js";
 
-describe("dashboard API key session handling", () => {
-  afterEach(() => { clearApiKey(); vi.unstubAllGlobals(); });
-  it("stores and reads the key for the current browser session", () => {
-    setApiKey("sp_live_test_key");
-    expect(getApiKey()).toBe("sp_live_test_key");
+describe("dashboard API session handling", () => {
+  afterEach(() => {
+    clearApiKey();
+    vi.mocked(getAccessToken).mockReset();
+    vi.unstubAllGlobals();
   });
-  it("clears the key on sign out", () => {
-    setApiKey("sp_live_test_key"); clearApiKey();
-    expect(getApiKey()).toBe("");
-  });
-  it("sends the session API key as a bearer token", async () => {
-    setApiKey("sp_live_test_key");
+
+  it("sends the verified Supabase access token as a bearer token", async () => {
+    vi.mocked(getAccessToken).mockResolvedValue("supabase-user-access-token");
     const fetchMock = vi.fn().mockResolvedValue({
       status: 200, ok: true,
       headers: new Headers({ "content-type": "application/json" }),
@@ -21,9 +20,24 @@ describe("dashboard API key session handling", () => {
     vi.stubGlobal("fetch", fetchMock);
     await expect(api("/api/v1/sites")).resolves.toEqual({ ok: true });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][1].headers.get("Authorization")).toBe("Bearer sp_live_test_key");
+    expect(fetchMock.mock.calls[0][1].headers.get("Authorization")).toBe("Bearer supabase-user-access-token");
   });
+
+  it("does not fall back to a legacy administrator key when the Google session is absent", async () => {
+    setApiKey("legacy-admin-key");
+    vi.mocked(getAccessToken).mockResolvedValue(null);
+    const fetchMock = vi.fn().mockResolvedValue({
+      status: 200, ok: true,
+      headers: new Headers({ "content-type": "application/json" }),
+      json: async () => ({ ok: true })
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(api("/api/v1/sites")).resolves.toEqual({ ok: true });
+    expect(fetchMock.mock.calls[0][1].headers.has("Authorization")).toBe(false);
+  });
+
   it("rejects an HTML fallback instead of treating it as a successful API login", async () => {
+    vi.mocked(getAccessToken).mockResolvedValue("supabase-user-access-token");
     const fetchMock = vi.fn().mockResolvedValue({
       status: 200, ok: true,
       headers: new Headers({ "content-type": "text/html; charset=utf-8" }),
