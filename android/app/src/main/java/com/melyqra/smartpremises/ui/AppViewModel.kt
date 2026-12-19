@@ -109,8 +109,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _state.value = _state.value.copy(loading = true, error = null)
             try {
                 val url = ApiConfig.normalizeBaseUrl(rawUrl)
-                val key = rawKey.trim()
-                require(key.isNotBlank()) { "Enter your administrator API key." }
+                val key = authManager.validSession()?.accessToken ?: rawKey.trim()
+                require(key.isNotBlank()) { "Sign in with Google to continue." }
 
                 val api = ApiFactory.create(url)
                 val response = api.sites("Bearer $key")
