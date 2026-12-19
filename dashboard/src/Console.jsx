@@ -775,7 +775,7 @@ function Modal({title,onClose,children}) {
 }
 
 export default function App() {
-  const [authenticated,setAuthenticated]=useState(Boolean(getApiKey()));
+  const [authenticated,setAuthenticated]=useState(false);
   const [page,setPage]=useState(() => new URLSearchParams(window.location.search).get("page") || "overview");
   function logout(){clearApiKey();localStorage.removeItem("melyqraGuard.deviceAlerts");setAuthenticated(false);}
   if(!authenticated)return <Login onLogin={()=>setAuthenticated(true)}/>;
