@@ -78,8 +78,10 @@ class SupabaseAuthManager(context: Context) {
                 payload.getString("refresh_token"),
                 System.currentTimeMillis() / 1000 + payload.optLong("expires_in", 3600)
             ).also { store.saveAuthSession(it.baseUrl, it.accessToken, it.refreshToken, it.expiresAt) }
-        }.getOrElse {
-            store.clear()
+        }.getOrElse { error ->
+            if (error.message?.contains("(400)") == true || error.message?.contains("(401)") == true) {
+                store.clear()
+            }
             null
         }
     }
