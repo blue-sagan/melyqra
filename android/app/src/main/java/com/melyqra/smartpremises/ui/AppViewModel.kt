@@ -14,7 +14,6 @@ import com.melyqra.smartpremises.data.MobilePushRegistrationStore
 import com.melyqra.smartpremises.data.SiteOption
 import com.melyqra.smartpremises.data.EscalationContactOption
 import com.google.firebase.FirebaseApp
-import com.melyqra.smartpremises.data.SecureTokenStore
 import com.melyqra.smartpremises.data.SupabaseAuthManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -43,7 +42,6 @@ data class AppState(
 )
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
-    private val store = SecureTokenStore(application)
     private val authManager = SupabaseAuthManager(application)
     private val incidentSyncStore = IncidentSyncStore(application)
     private val mobilePushStore = MobilePushRegistrationStore(application)
@@ -62,19 +60,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             if (session != null) {
                 _state.value = _state.value.copy(baseUrl = session.baseUrl, apiKey = session.accessToken)
                 if (session.baseUrl.isNotBlank()) {
-                    connect(session.baseUrl, session.accessToken, persist = false)
+                    connect(session.baseUrl)
                 } else if (authManager.hasActiveMembership(session)) {
                     accountSetupComplete()
                 } else {
                     beginOnboarding(session.baseUrl, session.accessToken)
                 }
             } else {
-                store.read()?.let { (url, key) ->
-                    if (!key.trimStart().startsWith("{")) {
-                        _state.value = _state.value.copy(baseUrl = url, apiKey = key)
-                        connect(url, key, persist = false)
-                    }
-                }
+                _state.value = _state.value.copy(apiKey = "", connected = false)
             }
         }
     }
@@ -104,13 +97,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun connect(rawUrl: String, rawKey: String, persist: Boolean = true) {
+    fun connect(rawUrl: String) {
         viewModelScope.launch {
             _state.value = _state.value.copy(loading = true, error = null)
             try {
                 val url = ApiConfig.normalizeBaseUrl(rawUrl)
-                val key = authManager.validSession()?.accessToken ?: rawKey.trim()
-                require(key.isNotBlank()) { "Sign in with Google to continue." }
+                val session = authManager.validSession()
+                    ?: throw IllegalStateException("Sign in with Google to continue.")
+                val key = session.accessToken
 
                 val api = ApiFactory.create(url)
                 val response = api.sites("Bearer $key")
@@ -142,7 +136,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     contacts.any { it.id == saved && it.enabled && it.notifyPush }
                 } ?: contacts.firstOrNull { it.enabled && it.notifyPush }?.id.orEmpty()
 
-                if (persist) store.save(url, key)
                 refreshJob?.cancel()
                 _state.value = _state.value.copy(
                     connected = true,
@@ -306,7 +299,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { mobilePushStore.unregister() }
             incidentSyncStore.clear()
             authManager.signOut()
-            store.clear()
             _state.value = AppState()
         }
     }
