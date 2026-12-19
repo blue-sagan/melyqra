@@ -8,8 +8,6 @@ DO $$
 DECLARE
   first_setup record;
   retry_setup record;
-  membership_count integer;
-  site_count integer;
 BEGIN
   SELECT * INTO first_setup FROM public.setup_initial_account(
     'CI Test Organisation', 'Commercial premises', 'Kenya',
@@ -30,12 +28,11 @@ BEGIN
      OR retry_setup.site_id <> first_setup.site_id THEN
     RAISE EXCEPTION 'onboarding retry was not idempotent';
   END IF;
-
 END;
-$;
+$$;
 
 RESET ROLE;
-DO $
+DO $$
 DECLARE
   tenant uuid;
   membership_count integer;
@@ -51,5 +48,5 @@ BEGIN
     RAISE EXCEPTION 'owner membership or initial site was not created exactly once';
   END IF;
 END;
-$;
+$$;
 ROLLBACK;
