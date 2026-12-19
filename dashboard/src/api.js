@@ -1,12 +1,6 @@
 import { getAccessToken } from "./auth.js";
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 
-export function setApiKey(value) {
-  sessionStorage.setItem("smartpremises.apiKey", value);
-}
-export function getApiKey() {
-  return sessionStorage.getItem("smartpremises.apiKey") || "";
-}
 export function clearApiKey() {
   sessionStorage.removeItem("smartpremises.apiKey");
 }
