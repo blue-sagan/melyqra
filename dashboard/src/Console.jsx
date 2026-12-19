@@ -4,7 +4,7 @@ import {
   Activity, AlertTriangle, ArrowDownToLine, Bell, BellRing, Camera, Check, ChevronDown, Download, Smartphone,
   ChevronRight, CircleUserRound, Clock3, DoorOpen, LayoutDashboard, LoaderCircle,
   LogOut, MapPin, Menu, Plus, RadioTower, RefreshCw, ShieldCheck, Shield,
-  Users, Video, X, CalendarDays
+  Users, Video, X, CalendarDays, FileCheck2
 } from "lucide-react";
 import { api, apiBlob, clearApiKey, downloadAttendanceCsv, getApiKey, setApiKey } from "./api.js";
 import { decodeVapidPublicKey, findNewIncidents, formatIncidentNotification, shouldUseForegroundPolling } from "./device-alerts.js";
