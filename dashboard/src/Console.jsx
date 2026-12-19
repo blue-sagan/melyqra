@@ -10,6 +10,7 @@ import { api, apiBlob, clearApiKey, downloadAttendanceCsv, getApiKey, setApiKey 
 import { decodeVapidPublicKey, findNewIncidents, formatIncidentNotification, shouldUseForegroundPolling } from "./device-alerts.js";
 import { buildIncidentReportHtml } from "./incident-report.js";
 import { incidentEvidencePath } from "./incident-evidence.js";
+import { legalAcceptancePayload } from "./legal-acceptance.js";
 
 const navigation = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
@@ -81,10 +82,7 @@ function Login({ onLogin }) {
       await api("/api/v1/legal/acceptance", {
         method: "POST",
         body: JSON.stringify({
-          terms_version: "2026-12-19",
-          privacy_version: "2026-12-15",
-          accept_terms: acceptTerms,
-          acknowledge_privacy: acknowledgePrivacy
+          ...legalAcceptancePayload(acceptTerms, acknowledgePrivacy)
         })
       });
       await api("/api/v1/sites");
