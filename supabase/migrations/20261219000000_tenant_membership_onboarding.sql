@@ -3,8 +3,8 @@
 create schema if not exists private;
 alter table public.sites add column if not exists address text;
 alter table public.sites add column if not exists operational_details text;
-drop function if exists public.setup_initial_account(text,text,text,text,text,text,text,text,text,text);
-drop function if exists private.setup_initial_account(text,text,text,text,text,text,text,text,text,text);
+drop function if exists public.setup_initial_account(text,text,text,text,text,text,text,text);
+drop function if exists private.setup_initial_account(text,text,text,text,text,text,text,text);
 revoke all on schema private from public, anon, authenticated;
 
 create table if not exists public.tenant_members (
@@ -121,9 +121,9 @@ begin
   return query select v_tenant, v_site, true;
 end;
 $$;
-revoke all on function private.setup_initial_account(text,text,text,text,text,text,text,text) from public, anon;
+revoke all on function private.setup_initial_account(text,text,text,text,text,text,text,text,text,text) from public, anon;
 grant usage on schema private to authenticated;
-grant execute on function private.setup_initial_account(text,text,text,text,text,text,text,text) to authenticated;
+grant execute on function private.setup_initial_account(text,text,text,text,text,text,text,text,text,text) to authenticated;
 
 create or replace function public.setup_initial_account(
   p_business_name text,
@@ -145,5 +145,5 @@ as $$
     p_contact_phone,p_site_name,p_site_address,p_operational_details,p_timezone
   );
 $$;
-revoke all on function public.setup_initial_account(text,text,text,text,text,text,text,text) from public, anon;
-grant execute on function public.setup_initial_account(text,text,text,text,text,text,text,text) to authenticated;
+revoke all on function public.setup_initial_account(text,text,text,text,text,text,text,text,text,text) from public, anon;
+grant execute on function public.setup_initial_account(text,text,text,text,text,text,text,text,text,text) to authenticated;
