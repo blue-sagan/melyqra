@@ -287,7 +287,7 @@ function Shell({ page, setPage, onLogout, children }) {
     <div className="app-shell">
       <aside className={`sidebar ${mobileOpen ? "open" : ""}`}>
         <div className="brand">
-          <div className="brand-mark"><ShieldCheck size={22} /></div>
+          <img className="brand-console-logo" src="/icons/melyqra-guard.svg" alt="" />
           <div><strong>Melyqra Guard</strong><span>AI CONTROL ROOM</span></div>
           <button className="icon-button mobile-close" onClick={() => setMobileOpen(false)} aria-label="Close menu"><X size={19}/></button>
         </div>
