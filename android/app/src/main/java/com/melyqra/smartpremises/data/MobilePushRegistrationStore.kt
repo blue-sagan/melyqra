@@ -60,8 +60,7 @@ class MobilePushRegistrationStore(context: Context) {
 
     private suspend fun credentials(): Pair<String, String>? {
         val authSession = SupabaseAuthManager(appContext).validSession()
-        if (authSession != null) return authSession.baseUrl to authSession.accessToken
-        return SecureTokenStore(appContext).read()?.takeIf { !it.second.trimStart().startsWith("{") }
+        return authSession?.let { it.baseUrl to it.accessToken }
     }
 
     private suspend fun registerTokenWithApi(
