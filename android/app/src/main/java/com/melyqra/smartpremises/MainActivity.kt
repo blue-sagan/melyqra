@@ -67,14 +67,14 @@ class MainActivity:ComponentActivity() {
         runCatching {
          val session=authManager.validSession() ?: throw IllegalStateException("Your Google session expired. Sign in again.")
          authManager.createInitialAccount(session,JSONObject(details))
-         if(session.baseUrl.isNotBlank()) viewModel.connect(session.baseUrl,session.accessToken,persist=false)
+         if(session.baseUrl.isNotBlank()) viewModel.connect(session.baseUrl)
          else viewModel.accountSetupComplete()
         }.onFailure { viewModel.setAuthError(it.message ?: "Unable to create your organisation.") }
        }
       },viewModel::signOut)
       state.accountSetupComplete -> AccountSetupComplete(
        state.baseUrl,
-       onConnect={ url -> preferences.edit().putString("api_base_url",url.trim()).apply(); viewModel.connect(url,state.apiKey,persist=false) },
+       onConnect={ url -> preferences.edit().putString("api_base_url",url.trim()).apply(); viewModel.connect(url) },
        onSignOut=viewModel::signOut
       )
       else -> LoginScreen(
@@ -98,7 +98,7 @@ class MainActivity:ComponentActivity() {
     val apiUrl=preferences.getString("api_base_url",BuildConfig.API_BASE_URL).orEmpty()
     val session=authManager.exchangeRedirect(callback,apiUrl)
     if(apiUrl.isBlank()) viewModel.beginOnboarding(apiUrl,session.accessToken)
-    else viewModel.connect(apiUrl,session.accessToken,persist=false)
+    else viewModel.connect(apiUrl)
    }.onFailure { viewModel.setAuthError(it.message ?: "Google sign-in failed.") }
   }
  }
