@@ -79,16 +79,18 @@ jobs:
             < supabase/migrations/20261216095916_android_fcm_tokens.sql
           docker exec -i smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
             < supabase/migrations/20261216100101_notification_fcm_fk_indexes.sql
+          docker exec -i smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
+            < supabase/migrations/20261219120000_tenant_legal_acceptance.sql
           docker exec smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 -c "
             SELECT 1 / CASE WHEN
-              (SELECT count(*) = 23 FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE')
+              (SELECT count(*) = 24 FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE')
               THEN 1 ELSE 0 END;
             SELECT 1 / CASE WHEN
-              (SELECT count(*) = 23 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+              (SELECT count(*) = 24 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relrowsecurity)
-              AND (SELECT count(*) = 19 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+              AND (SELECT count(*) = 20 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relforcerowsecurity)
-              AND (SELECT count(*) = 21 FROM pg_policies WHERE schemaname = 'public')
+              AND (SELECT count(*) = 22 FROM pg_policies WHERE schemaname = 'public')
               THEN 1 ELSE 0 END;
             SELECT 1 / CASE WHEN
               NOT has_table_privilege('anon', 'public.api_keys', 'SELECT')
@@ -99,6 +101,11 @@ jobs:
               AND NOT has_table_privilege('anon', 'public.android_push_tokens', 'SELECT')
               AND NOT has_table_privilege('authenticated', 'public.android_push_tokens', 'SELECT')
               AND NOT has_table_privilege('service_role', 'public.android_push_tokens', 'SELECT')
+              THEN 1 ELSE 0 END;
+            SELECT 1 / CASE WHEN
+              (SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = 'public.tenant_legal_acceptances'::regclass)
+              AND NOT has_table_privilege('anon', 'public.tenant_legal_acceptances', 'SELECT')
+              AND NOT has_table_privilege('authenticated', 'public.tenant_legal_acceptances', 'SELECT')
               THEN 1 ELSE 0 END;
             SELECT 1 / CASE WHEN EXISTS (
               SELECT 1 FROM pg_constraint c
