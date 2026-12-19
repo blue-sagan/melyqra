@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./Console.jsx", () => ({
-  default: () => createElement("div", { "data-testid": "client-console" }, "Client portal sign-in and dashboard")
+  default: () => "Client portal sign-in and dashboard"
 }));
 vi.mock("./MotionExperience.jsx", () => ({
   MotionExperience: ({ children }) => children
@@ -40,7 +40,6 @@ describe("public website client portal navigation", () => {
   it("routes the client portal URL to the shared authenticated console", () => {
     window.history.replaceState({}, "", "/app");
     act(() => root.render(createElement(App)));
-    expect(container.querySelector('[data-testid="client-console"]')?.textContent)
-      .toContain("Client portal sign-in and dashboard");
+    expect(container.textContent).toContain("Client portal sign-in and dashboard");
   });
 });
