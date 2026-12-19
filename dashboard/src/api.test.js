@@ -32,8 +32,8 @@ describe("dashboard API session handling", () => {
       json: async () => ({ ok: true })
     });
     vi.stubGlobal("fetch", fetchMock);
-    await expect(api("/api/v1/sites")).resolves.toEqual({ ok: true });
-    expect(fetchMock.mock.calls[0][1].headers.has("Authorization")).toBe(false);
+    await expect(api("/api/v1/sites")).rejects.toThrow("Please sign in with Google");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("rejects an HTML fallback instead of treating it as a successful API login", async () => {
