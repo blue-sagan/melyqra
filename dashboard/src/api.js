@@ -13,7 +13,7 @@ async function requireUserToken() {
 }
 
 export async function api(path, options = {}) {
-  const token = await getAccessToken();
+  const token = await requireUserToken();
   const headers = new Headers(options.headers || {});
   if (token) headers.set("Authorization", "Bearer " + token);
   if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
