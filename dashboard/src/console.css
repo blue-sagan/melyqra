@@ -315,3 +315,5 @@ body{background:var(--bg);color:var(--text)} .sidebar{background:#0d1424;border-
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 
 .brand-mark{object-fit:cover;padding:0;border:0!important;border-radius:10px!important;background:transparent!important}
+
+.login-legal-link{display:inline-block;margin-top:18px;color:#aeb9ca;font-size:12px;text-decoration:underline;text-underline-offset:3px}.login-legal-link:hover,.legal-nav-link:hover{color:#f5b942}
