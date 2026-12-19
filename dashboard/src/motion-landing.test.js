@@ -26,7 +26,6 @@ describe("Melyqra Guard motion landing experience", () => {
   });
 });
 
-
 describe("Melyqra Guard brand identity", () => {
   it("uses the production Melyqra Guard logo asset in the site brand", () => {
     expect(app).toMatch(/src=\"\/icons\/melyqra-guard\.svg\"/);
@@ -39,7 +38,7 @@ describe("Melyqra Guard legal notice publication", () => {
   const consoleSource = readFileSync("src/Console.jsx", "utf8");
   it("publishes the dedicated Kenya legal notice route and footer navigation", () => {
     expect(app).toMatch(/"legal-notice":\["Legal Notice, CCTV Surveillance & AI Analytics"/);
-    expect(app).toMatch(/\["legal-notice","Legal Notice"\]/);
+    expect(app).toMatch(/\["legal-notice","Legal & Regulatory Notice"\]/);
     expect(app).toMatch(/policies\[p\.slice\(1\)\]/);
     expect(app).toMatch(/19 December 2026/);
   });
