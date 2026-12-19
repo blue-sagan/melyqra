@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("./auth.js", () => ({ getAccessToken: vi.fn() }));
 import { getAccessToken } from "./auth.js";
-import { api, clearApiKey, setApiKey } from "./api.js";
+import { api, clearApiKey } from "./api.js";
 
 describe("dashboard API session handling", () => {
   afterEach(() => {
@@ -24,7 +24,7 @@ describe("dashboard API session handling", () => {
   });
 
   it("does not fall back to a legacy administrator key when the Google session is absent", async () => {
-    setApiKey("legacy-admin-key");
+    sessionStorage.setItem("smartpremises.apiKey", "legacy-admin-key");
     vi.mocked(getAccessToken).mockResolvedValue(null);
     const fetchMock = vi.fn().mockResolvedValue({
       status: 200, ok: true,
