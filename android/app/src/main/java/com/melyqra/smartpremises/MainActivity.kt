@@ -63,24 +63,66 @@ class MainActivity:ComponentActivity() {
 @Composable private fun LoginScreen(initialUrl:String,loading:Boolean,error:String?,onConnect:(String,String)->Unit) {
  var url by remember(initialUrl) { mutableStateOf(initialUrl) }
  var key by remember { mutableStateOf("") }
- Column(Modifier.fillMaxSize().background(Canvas).padding(24.dp),verticalArrangement=Arrangement.Center) {
+ Column(
+  Modifier.fillMaxSize().background(Canvas).padding(horizontal=24.dp, vertical=28.dp),
+  verticalArrangement=Arrangement.Center
+ ) {
   Row(verticalAlignment=Alignment.CenterVertically) {
-   Icon(Icons.Default.Security,null,tint=Forest,modifier=Modifier.size(34.dp));Spacer(Modifier.width(10.dp))
-   Column { Text("SMARTPREMISES",style=MaterialTheme.typography.labelLarge,color=Forest,fontWeight=FontWeight.Bold);Text("SECURITY OPERATIONS",style=MaterialTheme.typography.labelSmall,color=Muted) }
+   Box(
+    Modifier.size(48.dp).background(Forest.copy(alpha=0.10f),RoundedCornerShape(15.dp)),
+    contentAlignment=Alignment.Center
+   ) { Icon(Icons.Default.Shield,null,tint=Forest,modifier=Modifier.size(28.dp)) }
+   Spacer(Modifier.width(12.dp))
+   Column {
+    Text("MELYQRA GUARD",style=MaterialTheme.typography.titleMedium,color=Ink,fontWeight=FontWeight.Bold)
+    Text("SECURITY OPERATIONS",style=MaterialTheme.typography.labelSmall,color=Muted)
+   }
   }
   Spacer(Modifier.height(34.dp))
-  Text("Your premises.\nUnder watch.",style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold,color=Ink)
-  Spacer(Modifier.height(10.dp));Text("Connect to your SmartPremises control room to review security incidents.",color=Muted)
-  Spacer(Modifier.height(28.dp))
-  OutlinedTextField(url,{url=it},label={Text("API server address")},placeholder={Text("https://your-api-domain")},singleLine=true,modifier=Modifier.fillMaxWidth())
-  Spacer(Modifier.height(12.dp))
-  OutlinedTextField(key,{key=it},label={Text("Administrator API key")},placeholder={Text("sp_live_…")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
-  if(error!=null) { Spacer(Modifier.height(12.dp));Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall) }
-  Spacer(Modifier.height(18.dp))
-  Button(onClick={onConnect(url,key)},enabled=!loading && url.isNotBlank() && key.isNotBlank(),modifier=Modifier.fillMaxWidth().height(54.dp),shape=RoundedCornerShape(16.dp)) {
-   if(loading) CircularProgressIndicator(Modifier.size(18.dp),color=Color.White,strokeWidth=2.dp) else Text("Connect securely",fontWeight=FontWeight.SemiBold)
+  Text("Welcome back",style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold,color=Ink)
+  Spacer(Modifier.height(8.dp))
+  Text("Sign in to view and manage your security alerts.",color=Muted,style=MaterialTheme.typography.bodyLarge)
+  Spacer(Modifier.height(26.dp))
+  Column(
+   Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(22.dp)).padding(20.dp)
+  ) {
+   Text("Connect your account",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold,color=Ink)
+   Spacer(Modifier.height(6.dp))
+   Text("Enter the server details provided by your Guard administrator.",color=Muted,style=MaterialTheme.typography.bodySmall)
+   Spacer(Modifier.height(18.dp))
+   OutlinedTextField(
+    value=url,onValueChange={url=it},label={Text("API server address")},
+    placeholder={Text("https://your-guard-server")},singleLine=true,
+    modifier=Modifier.fillMaxWidth()
+   )
+   Spacer(Modifier.height(12.dp))
+   OutlinedTextField(
+    value=key,onValueChange={key=it},label={Text("Administrator API key")},
+    placeholder={Text("Enter access key")},singleLine=true,
+    visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth()
+   )
+   if(error!=null) {
+    Spacer(Modifier.height(12.dp))
+    Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+   }
+   Spacer(Modifier.height(18.dp))
+   Button(
+    onClick={onConnect(url,key)},enabled=!loading && url.isNotBlank() && key.isNotBlank(),
+    modifier=Modifier.fillMaxWidth().height(52.dp),shape=RoundedCornerShape(14.dp)
+   ) {
+    if(loading) CircularProgressIndicator(Modifier.size(18.dp),color=Color.White,strokeWidth=2.dp)
+    else Text("Connect securely",fontWeight=FontWeight.SemiBold)
+   }
   }
-  Spacer(Modifier.height(18.dp));Text("Your API key is encrypted with Android Keystore AES-GCM. Use HTTPS for remote servers.",color=Muted,style=MaterialTheme.typography.labelSmall)
+  Spacer(Modifier.height(16.dp))
+  Row(
+   Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+   horizontalArrangement=Arrangement.Center
+  ) {
+   Icon(Icons.Default.Security,null,tint=Forest,modifier=Modifier.size(15.dp))
+   Spacer(Modifier.width(6.dp))
+   Text("Credentials are encrypted on this device",color=Muted,style=MaterialTheme.typography.labelSmall)
+  }
  }
 }
 
