@@ -77,7 +77,7 @@ export async function getAccessToken() {
     saveSession(session);
     return session.access_token;
   } catch (error) {
-    if (String(error?.message || "").includes("(400)") || String(error?.message || "").includes("(401)")) {
+    if ([400, 401].includes(Number(error?.status)) || String(error?.message || "").includes("(400)") || String(error?.message || "").includes("(401)")) {
       saveSession(null);
     }
     return null;
