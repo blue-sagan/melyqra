@@ -6,17 +6,17 @@ const optionalCategories = [
   {
     key: "rememberDevice",
     title: "Remember this device",
-    description: "Keeps a trusted-device choice so you do not have to repeat sign-in checks as often. You can revoke it later.",
+    description: "Authorises a trusted-device feature to remember this browser when enabled. It must use a revocable token and never store your password; this option is not yet connected to the sign-in flow.",
   },
   {
     key: "preferences",
     title: "Preferences",
-    description: "Remembers choices such as display and interface settings.",
+    description: "Allows optional storage for interface choices such as display settings when those features are enabled.",
   },
   {
     key: "analytics",
     title: "Analytics",
-    description: "Allows anonymous usage measurement to help improve Melyqra Guard. Currently disabled unless you opt in.",
+    description: "Allows an analytics service to measure product usage after you opt in. No analytics tracker is currently installed.",
   },
 ];
 
@@ -78,7 +78,7 @@ export default function CookieConsent() {
       </p>
       <div className="cookie-category-list">
         <div className="cookie-category essential">
-          <div><strong>Authentication session</strong><small>Required to sign in, protect your account and keep your session active. Secure, HttpOnly and SameSite protections are applied by the authentication service where supported.</small></div>
+          <div><strong>Essential authentication storage</strong><small>Required for sign-in and protected API access. The current console stores its API session credential in sessionStorage for this browser session and clears it on sign-out; this is not currently an HttpOnly cookie. Any server-managed authentication cookie should use Secure, HttpOnly and SameSite protections.</small></div>
           <span className="cookie-required">Always on</span>
         </div>
         {customize && optionalCategories.map((item) => (
