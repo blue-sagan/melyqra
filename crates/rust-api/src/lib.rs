@@ -114,7 +114,7 @@ pub fn router(state: AppState) -> Router {
             Method::DELETE,
             Method::OPTIONS,
         ])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, axum::http::header::HeaderName::from_static("x-tenant-id")]);
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, axum::http::HeaderName::from_static("x-tenant-id")]);
 
     Router::new()
         .route("/health", get(health))
@@ -247,21 +247,49 @@ async fn authenticate(headers: &HeaderMap, state: &AppState) -> Result<AuthConte
         .bearer_auth(token)
         .send()
         .await
-        .map_err(|_| ApiError::new(StatusCode::UNAUTHORIZED, "Supabase session could not be verified"))?;
+        .map_err(|_| {
+            ApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "Supabase session could not be verified",
+            )
+        })?;
     if !response.status().is_success() {
-        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Supabase session is invalid or expired"));
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "Supabase session is invalid or expired",
+        ));
     }
-    let user: Value = response.json().await
-        .map_err(|_| ApiError::new(StatusCode::UNAUTHORIZED, "Supabase session response was invalid"))?;
-    let user_id = user.get("id").and_then(Value::as_str)
+    let user: Value = response
+        .json()
+        .await
+        .map_err(|_| {
+            ApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "Supabase session response was invalid",
+            )
+        })?;
+    let user_id = user
+        .get("id")
+        .and_then(Value::as_str)
         .and_then(|value| Uuid::parse_str(value).ok())
-        .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "Supabase user identity is missing"))?;
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "Supabase user identity is missing",
+            )
+        })?;
 
-    let selected_tenant = headers.get("x-tenant-id")
+    let selected_tenant = headers
+        .get("x-tenant-id")
         .and_then(|value| value.to_str().ok())
         .map(Uuid::parse_str)
         .transpose()
-        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "X-Tenant-ID must be a valid UUID"))?;
+        .map_err(|_| {
+            ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "X-Tenant-ID must be a valid UUID",
+            )
+        })?;
 
     let membership = if let Some(tenant_id) = selected_tenant {
         sqlx::query(
@@ -273,8 +301,14 @@ async fn authenticate(headers: &HeaderMap, state: &AppState) -> Result<AuthConte
             "SELECT tenant_id, role FROM public.tenant_members WHERE user_id=$1 AND status='active' ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'operator' THEN 2 ELSE 3 END, created_at LIMIT 1",
         )
         .bind(user_id).fetch_optional(&state.pool).await
-    }.map_err(|_| ApiError::internal())?
-      .ok_or_else(|| ApiError::new(StatusCode::FORBIDDEN, "No active organisation membership. Complete account setup or ask an organisation owner for an invitation."))?;
+    }
+    .map_err(|_| ApiError::internal())?
+    .ok_or_else(|| {
+        ApiError::new(
+            StatusCode::FORBIDDEN,
+            "No active organisation membership. Complete account setup or ask an organisation owner for an invitation.",
+        )
+    })?;
 
     let tenant_id: Uuid = membership.try_get("tenant_id").map_err(|_| ApiError::internal())?;
     let member_role: String = membership.try_get("role").map_err(|_| ApiError::internal())?;
@@ -282,7 +316,12 @@ async fn authenticate(headers: &HeaderMap, state: &AppState) -> Result<AuthConte
         "owner" | "admin" => "admin".to_owned(),
         "operator" => "operator".to_owned(),
         "viewer" => "viewer".to_owned(),
-        _ => return Err(ApiError::new(StatusCode::FORBIDDEN, "Organisation membership role is not supported")),
+        _ => {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "Organisation membership role is not supported",
+            ));
+        }
     };
     Ok(AuthContext { tenant_id, role })
 }
