@@ -13,8 +13,10 @@ function readSession() {
   try { return JSON.parse(localStorage.getItem(SESSION_KEY) || "null"); } catch { return null; }
 }
 function saveSession(session) {
-  if (session?.access_token) localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-  else localStorage.removeItem(SESSION_KEY);
+  if (session?.access_token) {
+    const normalized = { ...session, expires_at: session.expires_at || Math.floor(Date.now() / 1000) + Number(session.expires_in || 3600) };
+    localStorage.setItem(SESSION_KEY, JSON.stringify(normalized));
+  } else localStorage.removeItem(SESSION_KEY);
 }
 async function authRequest(path, options = {}) {
   const response = await fetch(SUPABASE_URL + path, {
