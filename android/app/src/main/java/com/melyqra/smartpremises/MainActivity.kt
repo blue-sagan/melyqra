@@ -152,6 +152,8 @@ class MainActivity:ComponentActivity() {
  var contactEmail by remember { mutableStateOf("") }
  var contactPhone by remember { mutableStateOf("") }
  var siteName by remember { mutableStateOf("Main premises") }
+ var siteAddress by remember { mutableStateOf("") }
+ var operationalDetails by remember { mutableStateOf("") }
  var timezone by remember { mutableStateOf("Africa/Nairobi") }
  Column(Modifier.fillMaxSize().background(Canvas).padding(20.dp)) {
   Text("ACCOUNT SETUP / 01",color=Forest,style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.Bold)
@@ -167,10 +169,12 @@ class MainActivity:ComponentActivity() {
    item { OutlinedTextField(contactEmail,{contactEmail=it},label={Text("Contact email")},singleLine=true,modifier=Modifier.fillMaxWidth()) }
    item { OutlinedTextField(contactPhone,{contactPhone=it},label={Text("Contact phone")},singleLine=true,modifier=Modifier.fillMaxWidth()) }
    item { OutlinedTextField(siteName,{siteName=it},label={Text("First premises name")},singleLine=true,modifier=Modifier.fillMaxWidth()) }
+   item { OutlinedTextField(siteAddress,{siteAddress=it},label={Text("Premises address")},placeholder={Text("Street, town/city, county")},singleLine=true,modifier=Modifier.fillMaxWidth()) }
+   item { OutlinedTextField(operationalDetails,{operationalDetails=it},label={Text("Operational details (optional)")},minLines=3,modifier=Modifier.fillMaxWidth()) }
    item { OutlinedTextField(timezone,{timezone=it},label={Text("Timezone")},singleLine=true,modifier=Modifier.fillMaxWidth()) }
   }
   if(error!=null) Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
-  Button(onClick={onSubmit(mapOf("business_name" to businessName,"business_type" to businessType,"country" to country,"contact_name" to contactName,"contact_email" to contactEmail,"contact_phone" to contactPhone,"site_name" to siteName,"timezone" to timezone))},enabled=!loading && businessName.trim().length>=2 && siteName.trim().length>=2,modifier=Modifier.fillMaxWidth().height(52.dp)) {
+  Button(onClick={onSubmit(mapOf("business_name" to businessName,"business_type" to businessType,"country" to country,"contact_name" to contactName,"contact_email" to contactEmail,"contact_phone" to contactPhone,"site_name" to siteName,"site_address" to siteAddress,"operational_details" to operationalDetails,"timezone" to timezone))},enabled=!loading && businessName.trim().length>=2 && siteName.trim().length>=2 && siteAddress.trim().length>=3,modifier=Modifier.fillMaxWidth().height(52.dp)) {
    if(loading) CircularProgressIndicator(Modifier.size(18.dp),color=Color.White,strokeWidth=2.dp) else Text("Create organisation & continue")
   }
   TextButton(onClick=onSignOut,modifier=Modifier.align(Alignment.CenterHorizontally)) { Text("Sign out") }
