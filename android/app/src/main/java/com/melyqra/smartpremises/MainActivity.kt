@@ -73,7 +73,7 @@ class MainActivity:ComponentActivity() {
        }
       },viewModel::signOut)
       state.accountSetupComplete -> AccountSetupComplete(
-       state.baseUrl,
+       state.baseUrl,state.error,
        onConnect={ url -> preferences.edit().putString("api_base_url",url.trim()).apply(); viewModel.connect(url) },
        onSignOut=viewModel::signOut
       )
@@ -181,7 +181,7 @@ class MainActivity:ComponentActivity() {
  }
 }
 
-@Composable private fun AccountSetupComplete(initialUrl:String,onConnect:(String)->Unit,onSignOut:()->Unit) {
+@Composable private fun AccountSetupComplete(initialUrl:String,error:String?,onConnect:(String)->Unit,onSignOut:()->Unit) {
  var url by remember(initialUrl) { mutableStateOf(initialUrl) }
  Column(Modifier.fillMaxSize().background(Canvas).padding(28.dp),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally) {
   Icon(Icons.Default.Shield,null,tint=Forest,modifier=Modifier.size(56.dp))
@@ -191,6 +191,7 @@ class MainActivity:ComponentActivity() {
   Text("Your Google account and organisation are ready. Enter the deployed Guard API address to load cameras and incidents.",color=Muted)
   Spacer(Modifier.height(18.dp))
   OutlinedTextField(value=url,onValueChange={url=it},label={Text("Guard API address")},placeholder={Text("https://your-guard-api")},singleLine=true,modifier=Modifier.fillMaxWidth())
+  if(error!=null) { Spacer(Modifier.height(8.dp));Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall) }
   Spacer(Modifier.height(12.dp))
   Button(onClick={onConnect(url)},enabled=url.trim().startsWith("https://") || url.trim().startsWith("http://10.0.2.2"),modifier=Modifier.fillMaxWidth()) { Text("Connect to Guard") }
   TextButton(onClick=onSignOut,modifier=Modifier.align(Alignment.CenterHorizontally)) { Text("Sign out") }
