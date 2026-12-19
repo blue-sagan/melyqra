@@ -38,4 +38,16 @@ describe("cookie consent", () => {
     expect(hasConsent({ version: 0, decidedAt: 123456, essential: true })).toBe(false);
     expect(hasConsent({ version: 1, essential: true })).toBe(false);
   });
+  it("persists optional choices locally and reads them back", () => {
+    const values = new Map();
+    const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+    writeConsent({ preferences: true }, storage);
+    expect(values.has(COOKIE_CONSENT_KEY)).toBe(true);
+    expect(readConsent(storage)).toMatchObject({ essential: true, preferences: true, analytics: false });
+  });
+
+  it("ignores malformed or outdated stored consent", () => {
+    const storage = { getItem: () => "{not-json}" };
+    expect(readConsent(storage)).toBe(null);
+  });
 });
