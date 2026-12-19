@@ -172,6 +172,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Validate OCI production Compose configuration
+        run: docker compose -f docker-compose.yml -f deploy/oci/docker-compose.yml config --quiet
+
       - name: Build Rust API image
         run: docker build --target api -t smartpremises-api:ci .
 
