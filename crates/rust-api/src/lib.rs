@@ -263,15 +263,12 @@ async fn authenticate(headers: &HeaderMap, state: &AppState) -> Result<AuthConte
             "Supabase session is invalid or expired",
         ));
     }
-    let user: Value = response
-        .json()
-        .await
-        .map_err(|_| {
-            ApiError::new(
-                StatusCode::UNAUTHORIZED,
-                "Supabase session response was invalid",
-            )
-        })?;
+    let user: Value = response.json().await.map_err(|_| {
+        ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "Supabase session response was invalid",
+        )
+    })?;
     let user_id = user
         .get("id")
         .and_then(Value::as_str)
@@ -288,12 +285,7 @@ async fn authenticate(headers: &HeaderMap, state: &AppState) -> Result<AuthConte
         .and_then(|value| value.to_str().ok())
         .map(Uuid::parse_str)
         .transpose()
-        .map_err(|_| {
-            ApiError::new(
-                StatusCode::BAD_REQUEST,
-                "X-Tenant-ID must be a valid UUID",
-            )
-        })?;
+        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "X-Tenant-ID must be a valid UUID"))?;
 
     let membership = if let Some(tenant_id) = selected_tenant {
         sqlx::query(
@@ -319,8 +311,12 @@ async fn authenticate(headers: &HeaderMap, state: &AppState) -> Result<AuthConte
         )
     })?;
 
-    let tenant_id: Uuid = membership.try_get("tenant_id").map_err(|_| ApiError::internal())?;
-    let member_role: String = membership.try_get("role").map_err(|_| ApiError::internal())?;
+    let tenant_id: Uuid = membership
+        .try_get("tenant_id")
+        .map_err(|_| ApiError::internal())?;
+    let member_role: String = membership
+        .try_get("role")
+        .map_err(|_| ApiError::internal())?;
     let role = match member_role.as_str() {
         "owner" | "admin" => "admin".to_owned(),
         "operator" => "operator".to_owned(),
