@@ -12,7 +12,7 @@ export function clearApiKey() {
 }
 
 export async function api(path, options = {}) {
-  const token = await getAccessToken() || getApiKey();
+  const token = await getAccessToken();
   const headers = new Headers(options.headers || {});
   if (token) headers.set("Authorization", "Bearer " + token);
   if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
