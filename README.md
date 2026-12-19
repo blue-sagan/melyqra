@@ -54,7 +54,7 @@ The stack expects the Supabase project to be already migrated. It does not creat
 
 The web dashboard uses Supabase Auth Google OAuth. Users select **Continue with Google**, then create their organisation and first premises from the onboarding screen. The authenticated Supabase user is made the owner inside one database transaction; the client cannot submit a user ID or assign itself a role. The operation is idempotent on retry.
 
-Configure `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` on the Rust API runtime. The dashboard uses the project's public publishable key and does not contain a service-role key. Configure the Supabase Auth redirect allowlist to include `https://melyqraguard.melyqratech.site/app` (and the matching local development callback if needed).
+Configure `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` on the Rust API runtime. The dashboard uses the project's public publishable key and does not contain a service-role key. Configure the Supabase Auth redirect allowlist to include `https://melyqraguard.melyqratech.site/app` and `melyqra.guard://auth-callback` for the native Android app (plus any local development callback you actually use).
 
 The migration `supabase/migrations/20261219000000_tenant_membership_onboarding.sql` creates tenant membership and profile records plus the restricted onboarding RPC. Human API requests are validated against Supabase Auth and then resolved through an active tenant membership. If a user belongs to multiple organisations, the API accepts an `X-Tenant-ID` header only when that membership is active.
 
@@ -106,6 +106,19 @@ Tenant API routes accept either a tenant-scoped machine API key or a verified Su
 | `POST /api/v1/edge/attendance/match` | Edge-to-API attendance matching |
 
 The inference service exposes authenticated internal endpoints `POST /v1/analyze` and `POST /v1/face-embedding`.
+
+## Native Android Google sign-in
+
+The Android app starts Google OAuth through Supabase Auth in the system browser and returns through the `melyqra.guard://auth-callback` deep link. The PKCE verifier and Supabase access/refresh session are encrypted with Android Keystore. The first signed-in user completes the same organisation and first-premises setup as the web dashboard; the database assigns the owner role from the authenticated Supabase identity.
+
+Before distributing an Android build, add `melyqra.guard://auth-callback` to Supabase **Authentication → URL Configuration → Redirect URLs**. Build with the deployed API origin supplied as a Gradle property:
+
+```bash
+cd android
+./gradlew -PGUARD_API_BASE_URL=https://your-real-api-host assembleRelease
+```
+
+Do not publish a release build with a blank API origin. The source default is intentionally blank because this repository does not yet contain a verified production API hostname.
 
 ## Mobile app installation
 
@@ -182,7 +195,7 @@ Set the resulting `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` o
 3. Enable the Firebase Cloud Messaging API for the project and create a dedicated service account with the Firebase Cloud Messaging API Admin permission.
 4. Set `FCM_PROJECT_ID` and `FCM_SENDER_ENABLED=true` for the API. Set `FCM_PROJECT_ID`, `FCM_SENDER_ENABLED=true`, and `FCM_SERVICE_ACCOUNT_JSON` for the escalator only. The JSON value is the complete service-account key document; never put it in the API container, Android app, or frontend.
 5. Apply the migration `20261216095916_android_fcm_tokens.sql` before enabling token registration.
-6. In the Android app, sign in with a human account that has active organisation membership, choose a site and an enabled escalation contact with push opt-in from the loaded dropdowns, then choose Enable Android push. The native Google OAuth callback integration is still a separate mobile release gate; the web dashboard flow is implemented in this branch.
+6. In the Android app, sign in with a human account that has active organisation membership, choose a site and an enabled escalation contact with push opt-in from the loaded dropdowns, then choose Enable Android push. Native Android sign-in uses the Supabase PKCE browser flow and stores access/refresh tokens encrypted with Android Keystore. Set the real API origin at build time with `-PGUARD_API_BASE_URL=https://<your-api-host>`; do not substitute a guessed hostname. If the API origin is omitted, users can complete organisation setup but the app cannot load incidents until a configured API build is installed.
 
 The API encrypts token values with `FIELD_ENCRYPTION_KEY`. The escalator signs a short-lived RS256 service-account assertion, exchanges it for a Google OAuth access token, and sends FCM HTTP v1 messages. Invalid/unregistered FCM tokens are removed. FCM remains disabled until the Firebase app file and server-side credentials are configured.
 
