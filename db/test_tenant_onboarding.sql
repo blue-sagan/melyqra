@@ -31,13 +31,25 @@ BEGIN
     RAISE EXCEPTION 'onboarding retry was not idempotent';
   END IF;
 
+END;
+$;
+
+RESET ROLE;
+DO $
+DECLARE
+  tenant uuid;
+  membership_count integer;
+  site_count integer;
+BEGIN
+  SELECT tenant_id INTO tenant FROM public.tenant_members
+    WHERE user_id = '11111111-1111-4111-8111-111111111111';
   SELECT count(*) INTO membership_count FROM public.tenant_members
     WHERE user_id = '11111111-1111-4111-8111-111111111111'
-      AND tenant_id = first_setup.tenant_id AND role = 'owner' AND status = 'active';
-  SELECT count(*) INTO site_count FROM public.sites WHERE tenant_id = first_setup.tenant_id;
+      AND tenant_id = tenant AND role = 'owner' AND status = 'active';
+  SELECT count(*) INTO site_count FROM public.sites WHERE tenant_id = tenant;
   IF membership_count <> 1 OR site_count <> 1 THEN
     RAISE EXCEPTION 'owner membership or initial site was not created exactly once';
   END IF;
 END;
-$$;
+$;
 ROLLBACK;
