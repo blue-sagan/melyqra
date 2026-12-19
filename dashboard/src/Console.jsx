@@ -11,6 +11,7 @@ import { decodeVapidPublicKey, findNewIncidents, formatIncidentNotification, sho
 import { buildIncidentReportHtml } from "./incident-report.js";
 import { incidentEvidencePath } from "./incident-evidence.js";
 import { finishGoogleRedirect, getCurrentUser, getMemberships, setupInitialAccount, startGoogleSignIn, signOutGoogle } from "./auth.js";
+import { describeSetupError, validateAccountSetup } from "./account-setup-validation.js";
 
 const navigation = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
@@ -682,7 +683,8 @@ function GoogleSignIn({ error, onStart, busy }) {
     <p className="eyebrow">MELYQRA TECH · SECURITY OPERATIONS</p>
     <h1>Melyqra Guard</h1>
     <p className="muted">Create your account or sign in securely with Google. You will set up your organisation after signing in.</p>
-    {error && <div className="alert error">{error}</div>}
+    {Object.keys(fieldErrors).length>0 && <div className="alert error" role="alert">Please correct the highlighted fields: {Object.keys(fieldErrors).map(name=>name.replaceAll("_"," ")).join(", ")}.</div>}
+      {error && <div className="alert error" role="alert"><strong>Submission failed:</strong> {error}</div>}
     <button className="btn primary full" disabled={busy} onClick={onStart}>
       {busy ? <LoaderCircle className="spin" size={16}/> : <ShieldCheck size={16}/>} Continue with Google
     </button>
@@ -697,28 +699,43 @@ function AccountSetup({ user, onComplete, onSignOut }) {
     contact_name:user?.user_metadata?.full_name || user?.user_metadata?.name || "",
     contact_email:user?.email || "",contact_phone:"",site_name:"Main premises",site_address:"",operational_details:"",timezone:"Africa/Nairobi"
   });
-  const [busy,setBusy]=useState(false);const [error,setError]=useState("");
-  function update(event){setForm(current=>({...current,[event.target.name]:event.target.value}));}
+  const [busy,setBusy]=useState(false);const [error,setError]=useState("");const [fieldErrors,setFieldErrors]=useState({});
+  function update(event){
+    const {name,value}=event.target;
+    setForm(current=>({...current,[name]:value}));
+    setFieldErrors(current=>({...current,[name]:undefined}));
+    setError("");
+  }
   async function submit(event){
-    event.preventDefault();setBusy(true);setError("");
+    event.preventDefault();setError("");
+    const invalid=validateAccountSetup(form);
+    setFieldErrors(invalid);
+    if(Object.keys(invalid).length){
+      const firstInvalid=event.currentTarget.querySelector("[aria-invalid='true']");
+      firstInvalid?.focus();
+      return;
+    }
+    setBusy(true);
     try{await setupInitialAccount(form);await onComplete();}
-    catch(err){setError(errorMessage(err));}
+    catch(err){setError(describeSetupError(err));}
     finally{setBusy(false);}
   }
+  function fieldError(name){return fieldErrors[name]?<span id={`setup-${name}-error`} className="field-error" role="alert">{fieldErrors[name]}</span>:null;}
+  function fieldProps(name){return {"aria-invalid":Boolean(fieldErrors[name]),"aria-describedby":fieldErrors[name]?`setup-${name}-error`:undefined};}
   return <div className="login-shell"><div className="login-card onboarding-card">
     <p className="eyebrow">ACCOUNT SETUP / 01</p><h1>Set up your organisation</h1>
     <p className="muted">Your Google account is ready. Add your organisation and first premises to open your Guard dashboard.</p>
-    <form onSubmit={submit} className="stack-form">
-      <label>Organisation / business name<input name="business_name" value={form.business_name} onChange={update} required minLength={2} maxLength={120} placeholder="e.g. Acme Properties"/></label>
+    <form onSubmit={submit} className="stack-form" noValidate>
+      <label>Organisation / business name<input name="business_name" value={form.business_name} onChange={update} {...fieldProps("business_name")} maxLength={120} placeholder="e.g. Melyqra Tech"/>{fieldError("business_name")}</label>
       <label>Business type<select name="business_type" value={form.business_type} onChange={update}><option>Commercial premises</option><option>Residential estate</option><option>Property management</option><option>Industrial facility</option><option>Retail</option><option>Hospitality</option><option>Other</option></select></label>
-      <label>Country<input name="country" value={form.country} onChange={update} required/></label>
-      <label>Contact person<input name="contact_name" value={form.contact_name} onChange={update}/></label>
-      <label>Contact email<input type="email" name="contact_email" value={form.contact_email} onChange={update}/></label>
-      <label>Contact phone<input type="tel" name="contact_phone" value={form.contact_phone} onChange={update} placeholder="+254…"/></label>
-      <label>First premises name<input name="site_name" value={form.site_name} onChange={update} required minLength={2}/></label>
-      <label>Premises address<input name="site_address" value={form.site_address} onChange={update} required minLength={3} maxLength={250} placeholder="Street, town/city, county"/></label>
+      <label>Country<input name="country" value={form.country} onChange={update} {...fieldProps("country")}/>{fieldError("country")}</label>
+      <label>Contact person<input name="contact_name" value={form.contact_name} onChange={update} {...fieldProps("contact_name")}/>{fieldError("contact_name")}</label>
+      <label>Contact email<input type="email" name="contact_email" value={form.contact_email} onChange={update} {...fieldProps("contact_email")}/>{fieldError("contact_email")}</label>
+      <label>Contact phone<input type="tel" name="contact_phone" value={form.contact_phone} onChange={update} {...fieldProps("contact_phone")} placeholder="+254712345678"/>{fieldError("contact_phone")}</label>
+      <label>First premises name<input name="site_name" value={form.site_name} onChange={update} {...fieldProps("site_name")}/>{fieldError("site_name")}</label>
+      <label>Premises address<input name="site_address" value={form.site_address} onChange={update} {...fieldProps("site_address")} maxLength={250} placeholder="Street / estate, town or city, county, Kenya"/>{fieldError("site_address")}</label>
       <label>Operational details<textarea name="operational_details" value={form.operational_details} onChange={update} rows={3} maxLength={2000} placeholder="Operating hours, entrances, site notes (optional)"/></label>
-      <label>Timezone<input name="timezone" value={form.timezone} onChange={update} required/></label>
+      <label>Timezone<input name="timezone" value={form.timezone} onChange={update} {...fieldProps("timezone")}/>{fieldError("timezone")}</label>
       {error && <div className="alert error">{error}</div>}
       <button className="btn primary full" disabled={busy}>{busy?<LoaderCircle className="spin" size={16}/>:<ShieldCheck size={16}/>} Create organisation & continue</button>
     </form>
