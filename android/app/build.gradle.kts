@@ -31,6 +31,7 @@ dependencies {
  implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
  implementation("com.google.firebase:firebase-messaging")
  implementation("androidx.activity:activity-compose:1.11.0")
+ implementation("androidx.fragment:fragment-ktx:1.8.9")
  implementation("androidx.compose.ui:ui")
  implementation("androidx.compose.ui:ui-tooling-preview")
  implementation("androidx.compose.material3:material3")
