@@ -56,7 +56,7 @@ The web dashboard uses Supabase Auth Google OAuth. Users select **Continue with 
 
 Configure `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` on the Rust API runtime. The dashboard uses the project's public publishable key and does not contain a service-role key. Configure the Supabase Auth redirect allowlist to include `https://melyqraguard.melyqratech.site/app` and `melyqra.guard://auth-callback` for the native Android app (plus any local development callback you actually use).
 
-The migration `supabase/migrations/20261219000000_tenant_membership_onboarding.sql` creates tenant membership and profile records plus the restricted onboarding RPC. Human API requests are validated against Supabase Auth and then resolved through an active tenant membership. If a user belongs to multiple organisations, the API accepts an `X-Tenant-ID` header only when that membership is active.
+The migration `supabase/migrations/20261219094249_tenant_membership_google_onboarding.sql` creates tenant membership and profile records plus the restricted onboarding RPC. Human API requests are validated against Supabase Auth and then resolved through an active tenant membership. If a user belongs to multiple organisations, the API accepts an `X-Tenant-ID` header only when that membership is active.
 
 The legacy `POST /api/v1/bootstrap/tenants` route remains for controlled machine provisioning and edge-agent setup; do not use it as the normal human signup flow.
 
