@@ -61,7 +61,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val session = authManager.validSession()
             if (session != null) {
                 _state.value = _state.value.copy(baseUrl = session.baseUrl, apiKey = session.accessToken)
-                if (session.baseUrl.isNotBlank()) connect(session.baseUrl, session.accessToken, persist = false)
+                if (session.baseUrl.isNotBlank()) {
+                    connect(session.baseUrl, session.accessToken, persist = false)
+                } else if (authManager.hasActiveMembership(session)) {
+                    accountSetupComplete()
+                } else {
+                    beginOnboarding(session.baseUrl, session.accessToken)
+                }
             } else {
                 store.read()?.let { (url, key) ->
                     if (!key.trimStart().startsWith("{")) {
@@ -71,6 +77,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    fun setAuthError(message: String) {
+        _state.value = _state.value.copy(loading = false, error = message)
     }
 
     fun beginOnboarding(baseUrl: String, accessToken: String) {
