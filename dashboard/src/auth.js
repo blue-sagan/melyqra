@@ -109,7 +109,17 @@ export async function setupInitialAccount(form) {
     })
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.message || payload.details || payload.hint || "Could not create your organisation");
+  if (!response.ok) {
+    const message = [payload.message, payload.details, payload.hint]
+      .filter((part, index, all) => part && all.indexOf(part) === index)
+      .join(" — ") || "The server rejected the organisation setup without giving a reason.";
+    const error = new Error(message);
+    error.code = payload.code;
+    error.details = payload.details;
+    error.hint = payload.hint;
+    error.status = response.status;
+    throw error;
+  }
   return Array.isArray(payload) ? payload[0] : payload;
 }
 export async function signOutGoogle() {
