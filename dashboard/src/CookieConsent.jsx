@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Check, Cookie, Settings2, ShieldCheck, X } from "lucide-react";
-import { createConsent, readConsent, writeConsent } from "./cookie-consent.js";
+import { readConsent, writeConsent } from "./cookie-consent.js";
 
 const optionalCategories = [
   {
