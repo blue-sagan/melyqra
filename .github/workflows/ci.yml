@@ -82,7 +82,7 @@ jobs:
           docker exec -i smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
             < supabase/migrations/20261216100101_notification_fcm_fk_indexes.sql
           docker exec -i smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
-            < supabase/migrations/20261219000000_tenant_membership_onboarding.sql
+            < supabase/migrations/20261219094249_tenant_membership_google_onboarding.sql
           docker exec smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 -c "
             SELECT 1 / CASE WHEN
               (SELECT count(*) = 25 FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE')
