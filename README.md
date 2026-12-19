@@ -50,18 +50,15 @@ Open the dashboard at `http://localhost:8081` and the API health endpoint at `ht
 
 The stack expects the Supabase project to be already migrated. It does not create a local PostgreSQL service or alter Supabase schema during startup.
 
-### Create the first tenant
+### Human account onboarding
 
-After the API is healthy, create a tenant and initial site using the one-time bootstrap token:
+The web dashboard uses Supabase Auth Google OAuth. Users select **Continue with Google**, then create their organisation and first premises from the onboarding screen. The authenticated Supabase user is made the owner inside one database transaction; the client cannot submit a user ID or assign itself a role. The operation is idempotent on retry.
 
-```bash
-curl -X POST http://localhost:8080/api/v1/bootstrap/tenants \
-  -H "Authorization: Bearer $BOOTSTRAP_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"name":"Demo Site Group","slug":"demo-site-group","site_name":"Main Site","timezone":"Africa/Nairobi"}'
-```
+Configure `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` on the Rust API runtime. The dashboard uses the project's public publishable key and does not contain a service-role key. Copy `dashboard/.env.example` to `dashboard/.env` for local builds and set `VITE_API_BASE_URL` to the verified HTTPS Rust API origin. Configure the same variables in the Cloudflare Pages build environment; the API origin is deliberately not guessed. Configure the Supabase Auth redirect allowlist to include `https://melyqraguard.melyqratech.site/app` and `melyqra.guard://auth-callback` for the native Android app (plus any local development callback you actually use).
 
-The response contains an administrator API key and an edge API key. They are returned once. Store them securely. Paste only the administrator key into the dashboard. Set the edge key and returned site UUID in `.env` before enabling an edge node.
+The migration `supabase/migrations/20261219094249_tenant_membership_google_onboarding.sql` creates tenant membership and profile records plus the restricted onboarding RPC. Human API requests are validated against Supabase Auth and then resolved through an active tenant membership. If a user belongs to multiple organisations, the API accepts an `X-Tenant-ID` header only when that membership is active.
+
+The legacy `POST /api/v1/bootstrap/tenants` route remains for controlled machine provisioning and edge-agent setup; do not use it as the normal human signup flow.
 
 ### Start an edge node
 
@@ -86,7 +83,7 @@ A face model must pass the hash-bound commercial license manifest checks and hav
 
 ## API routes
 
-All tenant API routes require a tenant-scoped bearer API key. Bootstrap uses a separate one-time bootstrap token.
+Tenant API routes accept either a tenant-scoped machine API key or a verified Supabase user access token with an active tenant membership. Human sessions are verified with Supabase Auth; tenant selection is checked against membership. Bootstrap uses a separate one-time bootstrap token.
 
 | Route | Purpose |
 |---|---|
@@ -110,9 +107,22 @@ All tenant API routes require a tenant-scoped bearer API key. Bootstrap uses a s
 
 The inference service exposes authenticated internal endpoints `POST /v1/analyze` and `POST /v1/face-embedding`.
 
+## Native Android Google sign-in
+
+The Android app starts Google OAuth through Supabase Auth in the system browser and returns through the `melyqra.guard://auth-callback` deep link. The PKCE verifier and Supabase access/refresh session are encrypted with Android Keystore. The first signed-in user completes the same organisation and first-premises setup as the web dashboard; the database assigns the owner role from the authenticated Supabase identity.
+
+Before distributing an Android build, add `melyqra.guard://auth-callback` to Supabase **Authentication → URL Configuration → Redirect URLs**. Build with the deployed API origin supplied as a Gradle property:
+
+```bash
+cd android
+./gradlew -PGUARD_API_BASE_URL=https://your-real-api-host assembleRelease
+```
+
+Do not publish a release build with a blank API origin. The source default is intentionally blank because this repository does not yet contain a verified production API hostname.
+
 ## Mobile app installation
 
-The dashboard is an installable Progressive Web App served from the same origin as the API. Use HTTPS in production.
+The dashboard is an installable Progressive Web App served from the same origin as the API. Use HTTPS in production. Human users authenticate with Google through Supabase Auth; incomplete accounts are routed to organisation setup before the operations console. Sessions refresh using Supabase refresh tokens.
 
 - Android: open the dashboard in Chrome, choose **Install app** when offered, then allow notifications.
 - iPhone: open the dashboard in Safari, tap **Share**, then **Add to Home Screen**. Allow notifications if prompted by the installed app.
@@ -185,7 +195,7 @@ Set the resulting `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` o
 3. Enable the Firebase Cloud Messaging API for the project and create a dedicated service account with the Firebase Cloud Messaging API Admin permission.
 4. Set `FCM_PROJECT_ID` and `FCM_SENDER_ENABLED=true` for the API. Set `FCM_PROJECT_ID`, `FCM_SENDER_ENABLED=true`, and `FCM_SERVICE_ACCOUNT_JSON` for the escalator only. The JSON value is the complete service-account key document; never put it in the API container, Android app, or frontend.
 5. Apply the migration `20261216095916_android_fcm_tokens.sql` before enabling token registration.
-6. In the Android app, connect with an administrator API key, choose a site and an enabled escalation contact with push opt-in from the loaded dropdowns, then choose Enable Android push.
+6. In the Android app, sign in with a human account that has active organisation membership, choose a site and an enabled escalation contact with push opt-in from the loaded dropdowns, then choose Enable Android push. Native Android sign-in uses the Supabase PKCE browser flow and stores access/refresh tokens encrypted with Android Keystore. Set the real API origin at build time with `-PGUARD_API_BASE_URL=https://<your-api-host>`; do not substitute a guessed hostname. If the API origin is omitted, users can complete organisation setup but the app cannot load incidents until a configured API build is installed.
 
 The API encrypts token values with `FIELD_ENCRYPTION_KEY`. The escalator signs a short-lived RS256 service-account assertion, exchanges it for a Google OAuth access token, and sends FCM HTTP v1 messages. Invalid/unregistered FCM tokens are removed. FCM remains disabled until the Firebase app file and server-side credentials are configured.
 
@@ -207,22 +217,27 @@ Do not put provider tokens or VAPID private keys in the dashboard build, browser
 
 
 
-## Cloudflare deployment path
+## Production deployment path
 
-Melyqra Guard keeps its public dashboard on Cloudflare Pages and its Rust services on Cloudflare Containers. The camera edge agent is intended to run on the customer's premises or a private site server, close to the RTSP cameras; it should not be exposed as a public camera-stream endpoint.
+Melyqra Guard uses **Cloudflare Pages for the public web dashboard** and **Oracle Cloud Infrastructure (OCI) for the Rust API, escalation worker, and private inference service**. Supabase remains the managed authentication and PostgreSQL platform. The camera edge agent runs at each customer premises or private site server, close to its RTSP cameras; camera streams are never exposed as public endpoints.
 
-### Required Cloudflare resources
+### Cloudflare Pages
 
-1. **Pages dashboard** — the `melyqra-guard` Pages project and `melyqraguard.melyqratech.site` custom domain are already provisioned. Once the API hostname is live, set the production build variable `VITE_API_BASE_URL` to that HTTPS API origin and set the API's `CORS_ALLOWED_ORIGINS` to the dashboard origin.
-2. **Rust API container** — deploy the `api` target from the repository's root `Dockerfile`, expose only HTTPS through a Cloudflare-managed hostname, and configure its PostgreSQL connection, bootstrap token, field-encryption key, inference URL, inference API token, FCM project ID and FCM_SENDER_ENABLED flag when native Android push is enabled as runtime secrets or variables.
-3. **Escalation container** — deploy the `escalator` target as a continuously running background service. It needs the same database and field-encryption key as the API. Configure the VAPID pair and subject for Web Push, plus FCM project ID, FCM_SENDER_ENABLED=true, and service-account JSON for native Android push (keep the service-account JSON on the escalator only); configure Resend and WhatsApp credentials only when those channels have been explicitly enabled and verified.
-4. **Inference container** — deploy the `inference/Dockerfile` service privately. Mount operator-supplied, license-approved model files at the configured model paths. Do not publish the inference port to the public internet.
-5. **Camera edge node** — deploy the `edge` target at the monitored site using the Compose edge profile, a dedicated read-only RTSP account, a persistent encrypted SQLite queue volume, and a unique backed-up `EDGE_QUEUE_ENCRYPTION_KEY`. Connect it to the API over HTTPS or a private tunnel.
+The `melyqra-guard` Pages project and `melyqraguard.melyqratech.site` custom domain are provisioned. The project is connected to `blue-sagan/melyqra` with `dashboard` as its root directory, `npm run build` as its build command, and `dist` as its output directory. Keep production deployments disabled until the API is healthy. After OCI is provisioned, set the production build variable `VITE_API_BASE_URL` to the verified HTTPS API origin, enable the intended production deployment workflow, and set API `CORS_ALLOWED_ORIGINS` to `https://melyqraguard.melyqratech.site`.
 
-### Account-plan and release gates
+### Oracle Cloud runtime (pending account registration)
 
-- Cloudflare Pages can host the dashboard, but the existing Rust API and escalation worker are container workloads. Cloudflare's Containers API currently rejects access for this account until the **Workers Paid** plan is enabled. No plan upgrade or billing change has been made.
-- Container images must be available to Cloudflare Containers from an accessible image registry before the applications can be created. No registry credentials, container applications, or production API hostname have been configured yet.
-- Keep database URLs, the Supabase service-role key (if used by a server component), VAPID private key, field-encryption key, bootstrap token, inference token, Resend key, and WhatsApp token out of Pages variables and browser builds. Store them only in the server-side runtime's secret store.
-- Do not point the production dashboard at a placeholder API hostname. The dashboard must not be marked live until the API health endpoint, authenticated tenant endpoints, escalation worker, and evidence retrieval have been tested against the production database.
-- The container CI job validates that all images build; it does not publish them or deploy a production service. Production deployment and camera-to-operator delivery still require the gates above and a controlled synthetic incident test.
+1. Provision an Always Free-eligible VM only if the OCI console confirms that the selected shape and capacity are free in the chosen region. Do not accept a paid shape, paid support, or an upgrade prompt without explicit approval.
+2. Use a supported Ubuntu LTS image, a reserved public IP, encrypted boot volume, and a dedicated non-root deployment user. Restrict SSH ingress to the administrator's trusted IP; expose only HTTPS publicly. Configure the host firewall and OCI network security list consistently.
+3. Deploy the root Dockerfile's `api` target and `escalator` target. Configure the API's Supabase URL and publishable key for Auth token verification, PostgreSQL connection, bootstrap token, field-encryption key, inference URL and inference API token. The escalator needs the database connection and field-encryption key plus only the notification credentials for channels that have been explicitly enabled.
+4. Deploy `inference/Dockerfile` on the same private network. Do not publish its port. Install only operator-supplied ONNX models with verified commercial-use rights and matching hash-bound license manifests.
+5. Create the Cloudflare DNS record for the API hostname only after the OCI public IP exists. Terminate TLS with a valid origin certificate and use Cloudflare SSL/TLS Full (strict). Do not publish a guessed IP or placeholder hostname.
+6. Configure `VITE_API_BASE_URL` for Pages and `GUARD_API_BASE_URL` for Android release builds to the same verified API origin. Keep all service-role keys, database passwords, bootstrap tokens, encryption keys, inference tokens, VAPID private keys, FCM service-account JSON, Resend keys, and WhatsApp tokens exclusively in server-side secrets.
+
+### Camera edge and release verification
+
+Deploy the `edge` target at each monitored site using the Compose edge profile, a dedicated read-only RTSP account, persistent encrypted SQLite queue storage, and a unique backed-up `EDGE_QUEUE_ENCRYPTION_KEY`. Connect it to the API over HTTPS or a private tunnel.
+
+Do not declare production ready until the API health endpoint, Google-authenticated tenant onboarding, tenant-scoped endpoints, evidence retrieval, and escalation worker have been tested against the production Supabase project. Complete a controlled synthetic incident test before connecting live cameras. Real camera analytics and biometric attendance additionally require operator-licensed model files, privacy impact assessment, lawful-basis review, notices, retention controls, and applicable ODPC obligations in Kenya.
+
+**Current deployment boundary:** Supabase is active and its Google onboarding migration is applied. The Cloudflare Pages project/domain exist, but production deploys are intentionally disabled while the API hostname does not exist. OCI registration, VM provisioning, API DNS, and production API deployment are the remaining infrastructure steps.

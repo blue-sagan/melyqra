@@ -33,8 +33,8 @@ class MobilePushRegistrationStore(context: Context) {
         }
         val (siteId, contactId) = target()
             ?: throw IllegalStateException("Enter the site ID and escalation contact ID for this device.")
-        val (baseUrl, apiKey) = SecureTokenStore(appContext).read()
-            ?: throw IllegalStateException("Connect the app to your Guard API first.")
+        val (baseUrl, apiKey) = credentials()
+            ?: throw IllegalStateException("Sign in with Google and connect the Guard API first.")
         val token = Tasks.await(FirebaseMessaging.getInstance().token)
         registerTokenWithApi(baseUrl, apiKey, siteId, contactId, token)
         "Android push notifications are registered for this device."
@@ -42,12 +42,12 @@ class MobilePushRegistrationStore(context: Context) {
 
     suspend fun registerToken(token: String) = withContext(Dispatchers.IO) {
         val target = target() ?: return@withContext
-        val (baseUrl, apiKey) = SecureTokenStore(appContext).read() ?: return@withContext
+        val (baseUrl, apiKey) = credentials() ?: return@withContext
         registerTokenWithApi(baseUrl, apiKey, target.first, target.second, token)
     }
 
     suspend fun unregister() = withContext(Dispatchers.IO) {
-        val session = SecureTokenStore(appContext).read()
+        val session = credentials()
         val tokenId = prefs.getString("token_id", null)
         if (session != null && tokenId != null) {
             runCatching {
@@ -56,6 +56,11 @@ class MobilePushRegistrationStore(context: Context) {
         }
         runCatching { Tasks.await(FirebaseMessaging.getInstance().deleteToken()) }
         prefs.edit().clear().apply()
+    }
+
+    private suspend fun credentials(): Pair<String, String>? {
+        val authSession = SupabaseAuthManager(appContext).validSession()
+        return authSession?.let { it.baseUrl to it.accessToken }
     }
 
     private suspend fun registerTokenWithApi(

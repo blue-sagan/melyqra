@@ -1,9 +1,11 @@
 ﻿package com.melyqra.smartpremises
 import android.Manifest
+import android.content.Intent
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
 import android.os.Bundle
+import androidx.lifecycle.lifecycleScope
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,10 +26,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.melyqra.smartpremises.data.Incident
+import com.melyqra.smartpremises.data.SupabaseAuthManager
+import kotlinx.coroutines.launch
+import org.json.JSONObject
 import com.melyqra.smartpremises.ui.AppState
 import com.melyqra.smartpremises.ui.AppViewModel
 
@@ -38,49 +43,158 @@ private val Muted=Color(0xFF718078)
 
 class MainActivity:ComponentActivity() {
  private val viewModel:AppViewModel by viewModels()
+ private val authManager by lazy { SupabaseAuthManager(applicationContext) }
+ private val preferences by lazy { getSharedPreferences("guard_settings", MODE_PRIVATE) }
  private val notificationPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
  private var permissionRequested=false
+
  override fun onCreate(savedInstanceState:Bundle?) { super.onCreate(savedInstanceState)
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
    getSystemService(NotificationManager::class.java).createNotificationChannel(
     NotificationChannel("smartpremises_incidents", "Security incidents", NotificationManager.IMPORTANCE_HIGH)
    )
   }
+  handleAuthIntent(intent)
   setContent {
    MaterialTheme(colorScheme=lightColorScheme(primary=Forest,background=Canvas,surface=Color.White,onSurface=Ink)) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     LaunchedEffect(state.connected) { if(state.connected && Build.VERSION.SDK_INT>=33 && !permissionRequested) { permissionRequested=true;notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) } }
     Surface(Modifier.fillMaxSize(),color=Canvas) {
-     if(state.connected) IncidentHome(state,viewModel::refresh,viewModel::signOut,viewModel::updateIncident,viewModel::selectPushSite,viewModel::selectPushContact,viewModel::registerMobilePushTarget)
-     else LoginScreen(state.baseUrl,state.loading,state.error,viewModel::connect)
+     when {
+      state.connected -> IncidentHome(state,viewModel::refresh,viewModel::signOut,viewModel::updateIncident,viewModel::selectPushSite,viewModel::selectPushContact,viewModel::registerMobilePushTarget)
+      state.needsOnboarding -> AccountSetupScreen(state.loading,state.error,{ details ->
+       lifecycleScope.launch {
+        runCatching {
+         val session=authManager.validSession() ?: throw IllegalStateException("Your Google session expired. Sign in again.")
+         authManager.createInitialAccount(session,JSONObject(details))
+         if(session.baseUrl.isNotBlank()) viewModel.connect(session.baseUrl)
+         else viewModel.accountSetupComplete()
+        }.onFailure { viewModel.setAuthError(it.message ?: "Unable to create your organisation.") }
+       }
+      },viewModel::signOut)
+      state.accountSetupComplete -> AccountSetupComplete(
+       state.baseUrl,state.error,
+       onConnect={ url -> preferences.edit().putString("api_base_url",url.trim()).apply(); viewModel.connect(url) },
+       onSignOut=viewModel::signOut
+      )
+      else -> LoginScreen(
+       BuildConfig.API_BASE_URL,state.loading,state.error,
+       onGoogleSignIn={ url ->
+        preferences.edit().putString("api_base_url",url.trim()).apply()
+        runCatching { startActivity(authManager.googleSignInIntent()) }
+         .onFailure { viewModel.setAuthError(it.message ?: "Unable to open Google sign-in.") }
+       }
+      )
+     }
     }
    }
   }
  }
- override fun onNewIntent(intent: android.content.Intent) { super.onNewIntent(intent); setIntent(intent); viewModel.refresh() }
+
+ private fun handleAuthIntent(intent:Intent?) {
+  val callback=intent?.data ?: return
+  lifecycleScope.launch {
+   runCatching {
+    val apiUrl=preferences.getString("api_base_url",BuildConfig.API_BASE_URL).orEmpty()
+    val session=authManager.exchangeRedirect(callback,apiUrl)
+    if(apiUrl.isBlank()) viewModel.beginOnboarding(apiUrl,session.accessToken)
+    else viewModel.connect(apiUrl)
+   }.onFailure { viewModel.setAuthError(it.message ?: "Google sign-in failed.") }
+  }
+ }
+
+ override fun onNewIntent(intent:Intent) {
+  super.onNewIntent(intent)
+  setIntent(intent)
+  if(intent.data!=null) handleAuthIntent(intent) else viewModel.refresh()
+ }
 }
 
-@Composable private fun LoginScreen(initialUrl:String,loading:Boolean,error:String?,onConnect:(String,String)->Unit) {
+@Composable private fun LoginScreen(initialUrl:String,loading:Boolean,error:String?,onGoogleSignIn:(String)->Unit) {
  var url by remember(initialUrl) { mutableStateOf(initialUrl) }
- var key by remember { mutableStateOf("") }
- Column(Modifier.fillMaxSize().background(Canvas).padding(24.dp),verticalArrangement=Arrangement.Center) {
+ var showServerSettings by remember { mutableStateOf(initialUrl.isBlank()) }
+ Column(Modifier.fillMaxSize().background(Canvas).padding(horizontal=24.dp,vertical=28.dp),verticalArrangement=Arrangement.Center) {
   Row(verticalAlignment=Alignment.CenterVertically) {
-   Icon(Icons.Default.Security,null,tint=Forest,modifier=Modifier.size(34.dp));Spacer(Modifier.width(10.dp))
-   Column { Text("SMARTPREMISES",style=MaterialTheme.typography.labelLarge,color=Forest,fontWeight=FontWeight.Bold);Text("SECURITY OPERATIONS",style=MaterialTheme.typography.labelSmall,color=Muted) }
+   Box(Modifier.size(48.dp).background(Forest.copy(alpha=0.10f),RoundedCornerShape(15.dp)),contentAlignment=Alignment.Center) {
+    Icon(Icons.Default.Shield,null,tint=Forest,modifier=Modifier.size(28.dp))
+   }
+   Spacer(Modifier.width(12.dp))
+   Column { Text("MELYQRA GUARD",style=MaterialTheme.typography.titleMedium,color=Ink,fontWeight=FontWeight.Bold);Text("SECURITY OPERATIONS",style=MaterialTheme.typography.labelSmall,color=Muted) }
   }
   Spacer(Modifier.height(34.dp))
-  Text("Your premises.\nUnder watch.",style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold,color=Ink)
-  Spacer(Modifier.height(10.dp));Text("Connect to your SmartPremises control room to review security incidents.",color=Muted)
-  Spacer(Modifier.height(28.dp))
-  OutlinedTextField(url,{url=it},label={Text("API server address")},placeholder={Text("https://your-api-domain")},singleLine=true,modifier=Modifier.fillMaxWidth())
-  Spacer(Modifier.height(12.dp))
-  OutlinedTextField(key,{key=it},label={Text("Administrator API key")},placeholder={Text("sp_live_…")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
-  if(error!=null) { Spacer(Modifier.height(12.dp));Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall) }
-  Spacer(Modifier.height(18.dp))
-  Button(onClick={onConnect(url,key)},enabled=!loading && url.isNotBlank() && key.isNotBlank(),modifier=Modifier.fillMaxWidth().height(54.dp),shape=RoundedCornerShape(16.dp)) {
-   if(loading) CircularProgressIndicator(Modifier.size(18.dp),color=Color.White,strokeWidth=2.dp) else Text("Connect securely",fontWeight=FontWeight.SemiBold)
+  Text("Welcome to Guard",style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold,color=Ink)
+  Spacer(Modifier.height(8.dp))
+  Text("Create your account or sign in with Google. You will set up your organisation after signing in.",color=Muted,style=MaterialTheme.typography.bodyLarge)
+  Spacer(Modifier.height(26.dp))
+  Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(22.dp)).padding(20.dp)) {
+   Text("Continue securely",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold,color=Ink)
+   Spacer(Modifier.height(14.dp))
+   Button(onClick={onGoogleSignIn(url)},enabled=!loading,modifier=Modifier.fillMaxWidth().height(54.dp),shape=RoundedCornerShape(14.dp)) {
+    if(loading) CircularProgressIndicator(Modifier.size(18.dp),color=Color.White,strokeWidth=2.dp) else Text("Continue with Google",fontWeight=FontWeight.SemiBold)
+   }
+   TextButton(onClick={showServerSettings=!showServerSettings},modifier=Modifier.align(Alignment.CenterHorizontally)) { Text(if(showServerSettings) "Hide server settings" else "Server settings") }
+   if(showServerSettings) {
+    OutlinedTextField(value=url,onValueChange={url=it},label={Text("Guard API address")},placeholder={Text("https://your-guard-api")},singleLine=true,modifier=Modifier.fillMaxWidth())
+    Text("The API address is supplied by your deployment administrator. Leave blank only to create your account before the API is connected.",color=Muted,style=MaterialTheme.typography.labelSmall)
+   }
   }
-  Spacer(Modifier.height(18.dp));Text("Your API key is encrypted with Android Keystore AES-GCM. Use HTTPS for remote servers.",color=Muted,style=MaterialTheme.typography.labelSmall)
+  if(error!=null) { Spacer(Modifier.height(12.dp));Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall) }
+  Spacer(Modifier.height(16.dp))
+  Text("Your session is stored using Android Keystore encryption.",color=Muted,style=MaterialTheme.typography.labelSmall)
+ }
+}
+
+@Composable private fun AccountSetupScreen(loading:Boolean,error:String?,onSubmit:(Map<String,String>)->Unit,onSignOut:()->Unit) {
+ var businessName by remember { mutableStateOf("") }
+ var businessType by remember { mutableStateOf("Commercial premises") }
+ var country by remember { mutableStateOf("Kenya") }
+ var contactName by remember { mutableStateOf("") }
+ var contactEmail by remember { mutableStateOf("") }
+ var contactPhone by remember { mutableStateOf("") }
+ var siteName by remember { mutableStateOf("Main premises") }
+ var siteAddress by remember { mutableStateOf("") }
+ var operationalDetails by remember { mutableStateOf("") }
+ var timezone by remember { mutableStateOf("Africa/Nairobi") }
+ Column(Modifier.fillMaxSize().background(Canvas).padding(20.dp)) {
+  Text("ACCOUNT SETUP / 01",color=Forest,style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.Bold)
+  Spacer(Modifier.height(8.dp))
+  Text("Set up your organisation",color=Ink,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+  Text("Add your business and first premises to finish creating your Guard account.",color=Muted,style=MaterialTheme.typography.bodyMedium)
+  Spacer(Modifier.height(14.dp))
+  LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+   item { OutlinedTextField(businessName,{businessName=it},label={Text("Organisation name")},singleLine=true,modifier=Modifier.fillMaxWidth()) }
+   item { OutlinedTextField(businessType,{businessType=it},label={Text("Business type")},singleLine=true,modifier=Modifier.fillMaxWidth()) }
+   item { OutlinedTextField(country,{country=it},label={Text("Country")},singleLine=true,modifier=Modifier.fillMaxWidth()) }
+   item { OutlinedTextField(contactName,{contactName=it},label={Text("Contact person")},singleLine=true,modifier=Modifier.fillMaxWidth()) }
+   item { OutlinedTextField(contactEmail,{contactEmail=it},label={Text("Contact email")},singleLine=true,modifier=Modifier.fillMaxWidth()) }
+   item { OutlinedTextField(contactPhone,{contactPhone=it},label={Text("Contact phone")},singleLine=true,modifier=Modifier.fillMaxWidth()) }
+   item { OutlinedTextField(siteName,{siteName=it},label={Text("First premises name")},singleLine=true,modifier=Modifier.fillMaxWidth()) }
+   item { OutlinedTextField(siteAddress,{siteAddress=it},label={Text("Premises address")},placeholder={Text("Street, town/city, county")},singleLine=true,modifier=Modifier.fillMaxWidth()) }
+   item { OutlinedTextField(operationalDetails,{operationalDetails=it},label={Text("Operational details (optional)")},minLines=3,modifier=Modifier.fillMaxWidth()) }
+   item { OutlinedTextField(timezone,{timezone=it},label={Text("Timezone")},singleLine=true,modifier=Modifier.fillMaxWidth()) }
+  }
+  if(error!=null) Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+  Button(onClick={onSubmit(mapOf("business_name" to businessName,"business_type" to businessType,"country" to country,"contact_name" to contactName,"contact_email" to contactEmail,"contact_phone" to contactPhone,"site_name" to siteName,"site_address" to siteAddress,"operational_details" to operationalDetails,"timezone" to timezone))},enabled=!loading && businessName.trim().length>=2 && siteName.trim().length>=2 && siteAddress.trim().length>=3,modifier=Modifier.fillMaxWidth().height(52.dp)) {
+   if(loading) CircularProgressIndicator(Modifier.size(18.dp),color=Color.White,strokeWidth=2.dp) else Text("Create organisation & continue")
+  }
+  TextButton(onClick=onSignOut,modifier=Modifier.align(Alignment.CenterHorizontally)) { Text("Sign out") }
+ }
+}
+
+@Composable private fun AccountSetupComplete(initialUrl:String,error:String?,onConnect:(String)->Unit,onSignOut:()->Unit) {
+ var url by remember(initialUrl) { mutableStateOf(initialUrl) }
+ Column(Modifier.fillMaxSize().background(Canvas).padding(28.dp),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally) {
+  Icon(Icons.Default.Shield,null,tint=Forest,modifier=Modifier.size(56.dp))
+  Spacer(Modifier.height(18.dp))
+  Text("Your organisation is set up",color=Ink,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+  Spacer(Modifier.height(8.dp))
+  Text("Your Google account and organisation are ready. Enter the deployed Guard API address to load cameras and incidents.",color=Muted)
+  Spacer(Modifier.height(18.dp))
+  OutlinedTextField(value=url,onValueChange={url=it},label={Text("Guard API address")},placeholder={Text("https://your-guard-api")},singleLine=true,modifier=Modifier.fillMaxWidth())
+  if(error!=null) { Spacer(Modifier.height(8.dp));Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall) }
+  Spacer(Modifier.height(12.dp))
+  Button(onClick={onConnect(url)},enabled=url.trim().startsWith("https://") || url.trim().startsWith("http://10.0.2.2"),modifier=Modifier.fillMaxWidth()) { Text("Connect to Guard") }
+  TextButton(onClick=onSignOut,modifier=Modifier.align(Alignment.CenterHorizontally)) { Text("Sign out") }
  }
 }
 

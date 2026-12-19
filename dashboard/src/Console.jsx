@@ -6,10 +6,11 @@ import {
   LogOut, MapPin, Menu, Plus, RadioTower, RefreshCw, ShieldCheck, Shield,
   Users, Video, X, CalendarDays
 } from "lucide-react";
-import { api, apiBlob, clearApiKey, downloadAttendanceCsv, getApiKey, setApiKey } from "./api.js";
+import { api, apiBlob, clearApiKey, downloadAttendanceCsv } from "./api.js";
 import { decodeVapidPublicKey, findNewIncidents, formatIncidentNotification, shouldUseForegroundPolling } from "./device-alerts.js";
 import { buildIncidentReportHtml } from "./incident-report.js";
 import { incidentEvidencePath } from "./incident-evidence.js";
+import { finishGoogleRedirect, getCurrentUser, getMemberships, setupInitialAccount, startGoogleSignIn, signOutGoogle } from "./auth.js";
 
 const navigation = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
@@ -23,50 +24,6 @@ const navigation = [
 
 function errorMessage(error) {
   return error instanceof Error ? error.message : "An unexpected error occurred";
-}
-
-function Login({ onLogin }) {
-  const [key, setKey] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  async function submit(event) {
-    event.preventDefault();
-    setError("");
-    setBusy(true);
-    try {
-      setApiKey(key.trim());
-      await api("/api/v1/sites");
-      onLogin();
-    } catch (err) {
-      clearApiKey();
-      setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="login-shell">
-      <div className="login-card">
-        <img className="brand-mark" src="/icons/melyqra-guard.svg" alt="Melyqra Guard" />
-        <p className="eyebrow">MELYQRA TECH Â· SECURITY OPERATIONS</p>
-        <h1>Melyqra Guard</h1>
-        <p className="muted">Sign in with the administrator API key created when you bootstrapped your tenant.</p>
-        <form onSubmit={submit} className="stack-form">
-          <label>Administrator API key
-            <input type="password" autoComplete="current-password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sp_live_â€¦" required />
-          </label>
-          {error && <div className="alert error">{error}</div>}
-          <button className="btn primary full" disabled={busy || !key.trim()}>
-            {busy ? <LoaderCircle className="spin" size={16} /> : <ShieldCheck size={16} />} Connect securely
-          </button>
-        </form>
-        <p className="fine-print">Your key stays in this browser session and is cleared when you sign out. Never share an administrator key with camera operators.</p>
-        <a className="login-legal-link" href="/legal-notice" target="_blank" rel="noreferrer">Legal notice · Kenya</a>
-      </div>
-    </div>
-  );
 }
 
 function MobileDeviceControls() {
@@ -701,11 +658,11 @@ function Modal({title,onClose,children}) {
   return <div className="modal-backdrop" onClick={onClose}><div className="modal" onClick={e=>e.stopPropagation()}><div className="modal-head"><h2>{title}</h2><button className="icon-button" onClick={onClose}><X size={18}/></button></div>{children}</div></div>;
 }
 
-export default function App() {
-  const [authenticated,setAuthenticated]=useState(Boolean(getApiKey()));
+function ConsoleApp({ onSignOut }) {
+  const [authenticated,setAuthenticated]=useState(true);
   const [page,setPage]=useState(() => new URLSearchParams(window.location.search).get("page") || "overview");
-  function logout(){clearApiKey();localStorage.removeItem("melyqraGuard.deviceAlerts");setAuthenticated(false);}
-  if(!authenticated)return <Login onLogin={()=>setAuthenticated(true)}/>;
+  function logout(){clearApiKey();localStorage.removeItem("melyqraGuard.deviceAlerts");setAuthenticated(false);onSignOut();}
+  if(!authenticated)return null;
   let content;
   switch(page){
     case "cameras": content=<CameraPage/>;break;
@@ -717,5 +674,76 @@ export default function App() {
     default: content=<Overview goTo={setPage}/>;
   }
   return <Shell page={page} setPage={setPage} onLogout={logout}>{content}</Shell>;
+}
+
+function GoogleSignIn({ error, onStart, busy }) {
+  return <div className="login-shell"><div className="login-card">
+    <img className="brand-mark" src="/icons/melyqra-guard.svg" alt="Melyqra Guard"/>
+    <p className="eyebrow">MELYQRA TECH · SECURITY OPERATIONS</p>
+    <h1>Melyqra Guard</h1>
+    <p className="muted">Create your account or sign in securely with Google. You will set up your organisation after signing in.</p>
+    {error && <div className="alert error">{error}</div>}
+    <button className="btn primary full" disabled={busy} onClick={onStart}>
+      {busy ? <LoaderCircle className="spin" size={16}/> : <ShieldCheck size={16}/>} Continue with Google
+    </button>
+    <p className="fine-print">Your Google account identifies you. Organisation access is granted separately through owner membership or an invitation.</p>
+    <div className="login-links"><a className="login-legal-link" href="/" >Back to Melyqra Guard website</a><a className="login-legal-link" href="/legal-notice" target="_blank" rel="noreferrer">Legal notice · Kenya</a></div>
+  </div></div>;
+}
+
+function AccountSetup({ user, onComplete, onSignOut }) {
+  const [form,setForm]=useState({
+    business_name:"",business_type:"Commercial premises",country:"Kenya",
+    contact_name:user?.user_metadata?.full_name || user?.user_metadata?.name || "",
+    contact_email:user?.email || "",contact_phone:"",site_name:"Main premises",site_address:"",operational_details:"",timezone:"Africa/Nairobi"
+  });
+  const [busy,setBusy]=useState(false);const [error,setError]=useState("");
+  function update(event){setForm(current=>({...current,[event.target.name]:event.target.value}));}
+  async function submit(event){
+    event.preventDefault();setBusy(true);setError("");
+    try{await setupInitialAccount(form);await onComplete();}
+    catch(err){setError(errorMessage(err));}
+    finally{setBusy(false);}
+  }
+  return <div className="login-shell"><div className="login-card onboarding-card">
+    <p className="eyebrow">ACCOUNT SETUP / 01</p><h1>Set up your organisation</h1>
+    <p className="muted">Your Google account is ready. Add your organisation and first premises to open your Guard dashboard.</p>
+    <form onSubmit={submit} className="stack-form">
+      <label>Organisation / business name<input name="business_name" value={form.business_name} onChange={update} required minLength={2} maxLength={120} placeholder="e.g. Acme Properties"/></label>
+      <label>Business type<select name="business_type" value={form.business_type} onChange={update}><option>Commercial premises</option><option>Residential estate</option><option>Property management</option><option>Industrial facility</option><option>Retail</option><option>Hospitality</option><option>Other</option></select></label>
+      <label>Country<input name="country" value={form.country} onChange={update} required/></label>
+      <label>Contact person<input name="contact_name" value={form.contact_name} onChange={update}/></label>
+      <label>Contact email<input type="email" name="contact_email" value={form.contact_email} onChange={update}/></label>
+      <label>Contact phone<input type="tel" name="contact_phone" value={form.contact_phone} onChange={update} placeholder="+254…"/></label>
+      <label>First premises name<input name="site_name" value={form.site_name} onChange={update} required minLength={2}/></label>
+      <label>Premises address<input name="site_address" value={form.site_address} onChange={update} required minLength={3} maxLength={250} placeholder="Street, town/city, county"/></label>
+      <label>Operational details<textarea name="operational_details" value={form.operational_details} onChange={update} rows={3} maxLength={2000} placeholder="Operating hours, entrances, site notes (optional)"/></label>
+      <label>Timezone<input name="timezone" value={form.timezone} onChange={update} required/></label>
+      {error && <div className="alert error">{error}</div>}
+      <button className="btn primary full" disabled={busy}>{busy?<LoaderCircle className="spin" size={16}/>:<ShieldCheck size={16}/>} Create organisation & continue</button>
+    </form>
+    <div className="login-links"><a className="login-legal-link" href="/">Back to Melyqra Guard website</a><button className="reset" onClick={onSignOut}>Sign out</button></div>
+  </div></div>;
+}
+
+export default function App() {
+  const [user,setUser]=useState(null);const [memberships,setMemberships]=useState([]);
+  const [loading,setLoading]=useState(true);const [busy,setBusy]=useState(false);const [error,setError]=useState("");
+  async function reloadAccount(){
+    const current=await getCurrentUser();setUser(current);
+    if(current){const rows=await getMemberships();setMemberships(rows);}
+    else setMemberships([]);
+  }
+  useEffect(()=>{let active=true;(async()=>{
+    try{await finishGoogleRedirect();const current=await getCurrentUser();if(!active)return;setUser(current);if(current)setMemberships(await getMemberships());}
+    catch(err){if(active)setError(errorMessage(err));}
+    finally{if(active)setLoading(false);}
+  })();return()=>{active=false;};},[]);
+  async function signIn(){setBusy(true);setError("");try{await startGoogleSignIn();}catch(err){setError(errorMessage(err));setBusy(false);}}
+  async function signOut(){await signOutGoogle();setUser(null);setMemberships([]);}
+  if(loading)return <div className="login-shell"><div className="login-card"><LoaderCircle className="spin"/><p className="muted">Checking your secure session…</p></div></div>;
+  if(!user)return <GoogleSignIn error={error} onStart={signIn} busy={busy}/>;
+  if(!memberships.length)return <AccountSetup user={user} onComplete={reloadAccount} onSignOut={signOut}/>;
+  return <ConsoleApp onSignOut={signOut}/>;
 }
 

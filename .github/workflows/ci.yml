@@ -71,6 +71,8 @@ jobs:
           test "$ready" -eq 1
           docker exec smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
             -c "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;"
+          docker exec smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
+            -c "CREATE SCHEMA IF NOT EXISTS auth; CREATE TABLE IF NOT EXISTS auth.users(id uuid PRIMARY KEY); CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS \$\$ SELECT NULLIF(current_setting('request.jwt.claim.sub', true), '')::uuid \$\$;"
           docker exec -i smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
             < supabase/migrations/20261214160000_smartpremises_full_schema_snapshot.sql
           docker exec -i smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
@@ -79,20 +81,33 @@ jobs:
             < supabase/migrations/20261216095916_android_fcm_tokens.sql
           docker exec -i smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
             < supabase/migrations/20261216100101_notification_fcm_fk_indexes.sql
+          docker exec -i smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
+            < supabase/migrations/20261219094249_tenant_membership_google_onboarding.sql
           docker exec smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 -c "
             SELECT 1 / CASE WHEN
-              (SELECT count(*) = 23 FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE')
+              (SELECT count(*) = 25 FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE')
               THEN 1 ELSE 0 END;
             SELECT 1 / CASE WHEN
-              (SELECT count(*) = 23 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+              (SELECT count(*) = 25 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relrowsecurity)
               AND (SELECT count(*) = 19 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relforcerowsecurity)
-              AND (SELECT count(*) = 21 FROM pg_policies WHERE schemaname = 'public')
+              AND (SELECT count(*) = 24 FROM pg_policies WHERE schemaname = 'public')
               THEN 1 ELSE 0 END;
             SELECT 1 / CASE WHEN
               NOT has_table_privilege('anon', 'public.api_keys', 'SELECT')
               AND NOT has_table_privilege('authenticated', 'public.api_keys', 'SELECT')
+              THEN 1 ELSE 0 END;
+            SELECT 1 / CASE WHEN
+              has_table_privilege('authenticated', 'public.tenant_members', 'SELECT')
+              AND NOT has_table_privilege('authenticated', 'public.tenant_members', 'INSERT')
+              AND has_table_privilege('authenticated', 'public.tenant_profiles', 'SELECT')
+              AND NOT has_table_privilege('authenticated', 'public.tenant_profiles', 'INSERT')
+              AND has_table_privilege('authenticated', 'public.tenants', 'SELECT')
+              AND has_function_privilege('authenticated', 'public.setup_initial_account(text,text,text,text,text,text,text,text,text,text)', 'EXECUTE')
+              AND NOT has_function_privilege('anon', 'public.setup_initial_account(text,text,text,text,text,text,text,text,text,text)', 'EXECUTE')
+              AND has_schema_privilege('authenticated', 'private', 'USAGE')
+              AND NOT has_schema_privilege('anon', 'private', 'USAGE')
               THEN 1 ELSE 0 END;
             SELECT 1 / CASE WHEN
               (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.android_push_tokens'::regclass)
@@ -138,6 +153,8 @@ jobs:
             ) THEN 1 ELSE 0 END;
           "
           docker exec -i smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
+            < db/test_tenant_onboarding.sql
+          docker exec -i smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
             < db/test_camera_voice_cooldown.sql
           docker exec smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
             -c "CREATE TABLE public.ci_rls_probe(id integer);"
@@ -154,6 +171,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Validate OCI production Compose configuration
+        run: |
+          cp .env.example .env
+          docker compose -f docker-compose.yml -f deploy/oci/docker-compose.yml config --quiet
 
       - name: Build Rust API image
         run: docker build --target api -t smartpremises-api:ci .
@@ -320,13 +342,20 @@ jobs:
             printf '%s' "$FIREBASE_GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
           fi
 
-      - name: Run unit tests and build debug APK
+      - name: Run unit tests and build debug and unsigned release APKs
         working-directory: android
-        run: ./gradlew --no-daemon --max-workers=2 test assembleDebug
+        run: ./gradlew --no-daemon --max-workers=2 test assembleDebug assembleRelease
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: smartpremises-android-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload unsigned release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartpremises-android-release-unsigned-apk
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
           retention-days: 14
