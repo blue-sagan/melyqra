@@ -543,6 +543,7 @@ create unique index if not exists tenant_members_one_active_owner_per_user
 alter table public.tenant_members enable row level security;
 revoke all on public.tenant_members from anon, authenticated;
 grant select on public.tenant_members to authenticated;
+drop policy if exists tenant_members_read_self on public.tenant_members;
 create policy tenant_members_read_self on public.tenant_members
   for select to authenticated using (user_id = (select auth.uid()));
 
@@ -558,6 +559,7 @@ create table if not exists public.tenant_profiles (
 );
 alter table public.tenant_profiles enable row level security;
 grant select on public.tenants to authenticated;
+drop policy if exists tenants_member_read on public.tenants;
 create policy tenants_member_read on public.tenants
   for select to authenticated using (
     exists (
@@ -569,6 +571,7 @@ create policy tenants_member_read on public.tenants
   );
 revoke all on public.tenant_profiles from anon, authenticated;
 grant select on public.tenant_profiles to authenticated;
+drop policy if exists tenant_profiles_member_read on public.tenant_profiles;
 create policy tenant_profiles_member_read on public.tenant_profiles
   for select to authenticated using (
     exists (
@@ -667,3 +670,5 @@ as $$
 $$;
 revoke all on function public.setup_initial_account(text,text,text,text,text,text,text,text,text,text) from public, anon;
 grant execute on function public.setup_initial_account(text,text,text,text,text,text,text,text,text,text) to authenticated;
+
+notify pgrst, 'reload schema';
