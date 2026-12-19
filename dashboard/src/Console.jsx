@@ -703,7 +703,7 @@ function AccountSetup({ user, onComplete, onSignOut }) {
   function update(event){
     const {name,value}=event.target;
     setForm(current=>({...current,[name]:value}));
-    setFieldErrors(current=>({...current,[name]:undefined}));
+    setFieldErrors(current=>{const next={...current};delete next[name];return next;});
     setError("");
   }
   async function submit(event){
