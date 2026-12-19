@@ -14,7 +14,7 @@ BEGIN
   SELECT * INTO first_setup FROM public.setup_initial_account(
     'CI Test Organisation', 'Commercial premises', 'Kenya',
     'CI Owner', 'ci-owner@example.test', '+254700000000',
-    'CI Main Premises', 'Africa/Nairobi'
+    'CI Main Premises', '1 Test Street, Nairobi', '24-hour operations', 'Africa/Nairobi'
   );
   IF first_setup.created IS NOT TRUE THEN
     RAISE EXCEPTION 'first onboarding call did not create an organisation';
@@ -23,7 +23,7 @@ BEGIN
   SELECT * INTO retry_setup FROM public.setup_initial_account(
     'Should Be Ignored', 'Other', 'Uganda',
     'Other Owner', 'other@example.test', NULL,
-    'Other Site', 'Africa/Kampala'
+    'Other Site', '2 Other Road, Kampala', 'Ignored details', 'Africa/Kampala'
   );
   IF retry_setup.created IS NOT FALSE
      OR retry_setup.tenant_id <> first_setup.tenant_id
