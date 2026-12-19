@@ -4,12 +4,13 @@ import {
   Activity, AlertTriangle, ArrowDownToLine, Bell, BellRing, Camera, Check, ChevronDown, Download, Smartphone,
   ChevronRight, CircleUserRound, Clock3, DoorOpen, LayoutDashboard, LoaderCircle,
   LogOut, MapPin, Menu, Plus, RadioTower, RefreshCw, ShieldCheck, Shield,
-  Users, Video, X, CalendarDays
+  Users, Video, X, CalendarDays, FileCheck2
 } from "lucide-react";
 import { api, apiBlob, clearApiKey, downloadAttendanceCsv, getApiKey, setApiKey } from "./api.js";
 import { decodeVapidPublicKey, findNewIncidents, formatIncidentNotification, shouldUseForegroundPolling } from "./device-alerts.js";
 import { buildIncidentReportHtml } from "./incident-report.js";
 import { incidentEvidencePath } from "./incident-evidence.js";
+import { isLegalAcceptanceCurrent, legalAcceptancePayload } from "./legal-acceptance.js";
 
 const navigation = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
@@ -26,9 +27,33 @@ function errorMessage(error) {
 }
 
 function Login({ onLogin }) {
-  const [key, setKey] = useState("");
+  const [key, setKey] = useState(() => getApiKey());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [legalRequired, setLegalRequired] = useState(false);
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const [acknowledgePrivacy, setAcknowledgePrivacy] = useState(false);
+
+  async function validateAccess() {
+    const legal = await api("/api/v1/legal/acceptance");
+    if (!isLegalAcceptanceCurrent(legal)) {
+      setLegalRequired(true);
+      return;
+    }
+    await api("/api/v1/sites");
+    onLogin();
+  }
+
+  useEffect(() => {
+    if (!getApiKey()) return;
+    let active = true;
+    setBusy(true);
+    validateAccess().catch((err) => {
+      if (!active) return;
+      setError(errorMessage(err));
+    }).finally(() => { if (active) setBusy(false); });
+    return () => { active = false; };
+  }, []);
 
   async function submit(event) {
     event.preventDefault();
@@ -36,34 +61,79 @@ function Login({ onLogin }) {
     setBusy(true);
     try {
       setApiKey(key.trim());
-      await api("/api/v1/sites");
-      onLogin();
+      await validateAccess();
     } catch (err) {
-      clearApiKey();
+      setLegalRequired(false);
       setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
   }
 
+  async function submitLegalAcceptance(event) {
+    event.preventDefault();
+    if (!acceptTerms || !acknowledgePrivacy) return;
+    setError("");
+    setBusy(true);
+    try {
+      await api("/api/v1/legal/acceptance", {
+        method: "POST",
+        body: JSON.stringify({
+          ...legalAcceptancePayload(acceptTerms, acknowledgePrivacy)
+        })
+      });
+      await api("/api/v1/sites");
+      onLogin();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function cancelAcceptance() {
+    clearApiKey();
+    setKey("");
+    setLegalRequired(false);
+    setAcceptTerms(false);
+    setAcknowledgePrivacy(false);
+    setError("");
+  }
+
   return (
     <div className="login-shell">
       <div className="login-card">
         <img className="brand-mark" src="/icons/melyqra-guard.svg" alt="Melyqra Guard" />
-        <p className="eyebrow">MELYQRA TECH Â· SECURITY OPERATIONS</p>
+        <p className="eyebrow">MELYQRA TECH · SECURITY OPERATIONS</p>
         <h1>Melyqra Guard</h1>
-        <p className="muted">Sign in with the administrator API key created when you bootstrapped your tenant.</p>
-        <form onSubmit={submit} className="stack-form">
-          <label>Administrator API key
-            <input type="password" autoComplete="current-password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sp_live_â€¦" required />
-          </label>
-          {error && <div className="alert error">{error}</div>}
-          <button className="btn primary full" disabled={busy || !key.trim()}>
-            {busy ? <LoaderCircle className="spin" size={16} /> : <ShieldCheck size={16} />} Connect securely
-          </button>
-        </form>
-        <p className="fine-print">Your key stays in this browser session and is cleared when you sign out. Never share an administrator key with camera operators.</p>
-        <a className="login-legal-link" href="/legal-notice" target="_blank" rel="noreferrer">Legal notice · Kenya</a>
+        {legalRequired ? <>
+          <p className="muted">Before entering the operations dashboard, review and accept the current platform terms.</p>
+          <form onSubmit={submitLegalAcceptance} className="stack-form legal-acceptance-form">
+            <div className="legal-acceptance-doc"><ShieldCheck size={18}/><div><b>Terms of Service</b><small>Version 19 December 2026</small><a href="/terms" target="_blank" rel="noreferrer">Read the Terms of Service ↗</a></div></div>
+            <label className="legal-check"><input type="checkbox" checked={acceptTerms} onChange={(event) => setAcceptTerms(event.target.checked)} required/><span>I have read and agree to the <a href="/terms" target="_blank" rel="noreferrer">Terms of Service</a>.</span></label>
+            <div className="legal-acceptance-doc"><FileCheck2 size={18}/><div><b>Privacy Policy</b><small>Version 15 December 2026</small><a href="/privacy" target="_blank" rel="noreferrer">Read the Privacy Policy ↗</a></div></div>
+            <label className="legal-check"><input type="checkbox" checked={acknowledgePrivacy} onChange={(event) => setAcknowledgePrivacy(event.target.checked)} required/><span>I acknowledge that I have read the <a href="/privacy" target="_blank" rel="noreferrer">Privacy Policy</a> and understand how personal data is handled.</span></label>
+            {error && <div className="alert error">{error}</div>}
+            <button className="btn primary full" disabled={busy || !acceptTerms || !acknowledgePrivacy}>
+              {busy ? <LoaderCircle className="spin" size={16}/> : <ShieldCheck size={16}/>} Accept and continue
+            </button>
+            <button type="button" className="btn secondary full" onClick={cancelAcceptance} disabled={busy}>Decline and sign out</button>
+          </form>
+          <p className="fine-print">Your acceptance is recorded securely against this administrator API key, with the policy versions and timestamp. Declining prevents dashboard access.</p>
+        </> : <>
+          <p className="muted">Sign in with the administrator API key created when you bootstrapped your tenant.</p>
+          <form onSubmit={submit} className="stack-form">
+            <label>Administrator API key
+              <input type="password" autoComplete="current-password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sp_live_…" required />
+            </label>
+            {error && <div className="alert error">{error}</div>}
+            <button className="btn primary full" disabled={busy || !key.trim()}>
+              {busy ? <LoaderCircle className="spin" size={16} /> : <ShieldCheck size={16} />} Connect securely
+            </button>
+          </form>
+          <p className="fine-print">Your key stays in this browser session and is cleared when you sign out. Never share an administrator key with camera operators.</p>
+          <a className="login-legal-link" href="/legal-notice" target="_blank" rel="noreferrer">Legal notice · Kenya</a>
+        </>}
       </div>
     </div>
   );
@@ -702,7 +772,7 @@ function Modal({title,onClose,children}) {
 }
 
 export default function App() {
-  const [authenticated,setAuthenticated]=useState(Boolean(getApiKey()));
+  const [authenticated,setAuthenticated]=useState(false);
   const [page,setPage]=useState(() => new URLSearchParams(window.location.search).get("page") || "overview");
   function logout(){clearApiKey();localStorage.removeItem("melyqraGuard.deviceAlerts");setAuthenticated(false);}
   if(!authenticated)return <Login onLogin={()=>setAuthenticated(true)}/>;

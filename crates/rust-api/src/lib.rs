@@ -119,6 +119,10 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/api/v1/bootstrap/tenants", post(bootstrap_tenant))
+        .route(
+            "/api/v1/legal/acceptance",
+            get(get_legal_acceptance).post(accept_legal_terms),
+        )
         .route("/api/v1/edge/config", get(edge_config))
         .route("/api/v1/edge/events", post(ingest_event))
         .route("/api/v1/cameras", get(list_cameras).post(create_camera))
@@ -217,13 +221,23 @@ fn bearer_token(headers: &HeaderMap) -> Result<&str, ApiError> {
         .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "bearer token is required"))
 }
 
-async fn authenticate(headers: &HeaderMap, state: &AppState) -> Result<AuthContext, ApiError> {
+const TERMS_VERSION: &str = "2026-12-19";
+const PRIVACY_VERSION: &str = "2026-12-15";
+
+fn legal_versions_match(terms: &str, privacy: &str) -> bool {
+    terms == TERMS_VERSION && privacy == PRIVACY_VERSION
+}
+
+async fn authenticate_identity(
+    headers: &HeaderMap,
+    state: &AppState,
+) -> Result<(AuthContext, Vec<u8>), ApiError> {
     let token = bearer_token(headers)?;
     let digest = hash_secret(token);
     let row = sqlx::query(
         "SELECT tenant_id, role FROM public.api_keys WHERE key_hash = $1 AND revoked_at IS NULL",
     )
-    .bind(digest)
+    .bind(digest.clone())
     .fetch_optional(&state.pool)
     .await
     .map_err(|_| ApiError::internal())?
@@ -231,7 +245,83 @@ async fn authenticate(headers: &HeaderMap, state: &AppState) -> Result<AuthConte
 
     let tenant_id: Uuid = row.try_get("tenant_id").map_err(|_| ApiError::internal())?;
     let role: String = row.try_get("role").map_err(|_| ApiError::internal())?;
-    Ok(AuthContext { tenant_id, role })
+    Ok((AuthContext { tenant_id, role }, digest))
+}
+
+async fn authenticate(headers: &HeaderMap, state: &AppState) -> Result<AuthContext, ApiError> {
+    let (auth, key_hash) = authenticate_identity(headers, state).await?;
+    if auth.role == "admin" {
+        let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+        set_tenant_context(&mut tx, auth.tenant_id).await?;
+        let accepted: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM public.tenant_legal_acceptances WHERE tenant_id = $1 AND api_key_hash = $2 AND terms_version = $3 AND privacy_version = $4)"
+        )
+        .bind(auth.tenant_id).bind(hex::encode(key_hash)).bind(TERMS_VERSION).bind(PRIVACY_VERSION)
+        .fetch_one(&mut *tx).await.map_err(|_| ApiError::internal())?;
+        tx.commit().await.map_err(|_| ApiError::internal())?;
+        if !accepted {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "Terms of Service and Privacy Policy acceptance is required before dashboard access",
+            ));
+        }
+    }
+    Ok(auth)
+}
+
+#[derive(Debug, Deserialize)]
+struct LegalAcceptanceInput {
+    terms_version: String,
+    privacy_version: String,
+    accept_terms: bool,
+    acknowledge_privacy: bool,
+}
+
+async fn get_legal_acceptance(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let (auth, key_hash) = authenticate_identity(&headers, &state).await?;
+    require_role(&auth, &["admin"])?;
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    set_tenant_context(&mut tx, auth.tenant_id).await?;
+    let accepted: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM public.tenant_legal_acceptances WHERE tenant_id = $1 AND api_key_hash = $2 AND terms_version = $3 AND privacy_version = $4)"
+    )
+    .bind(auth.tenant_id).bind(hex::encode(key_hash)).bind(TERMS_VERSION).bind(PRIVACY_VERSION)
+    .fetch_one(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    Ok(Json(
+        json!({ "accepted": accepted, "terms_version": TERMS_VERSION, "privacy_version": PRIVACY_VERSION }),
+    ))
+}
+
+async fn accept_legal_terms(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<LegalAcceptanceInput>,
+) -> Result<StatusCode, ApiError> {
+    let (auth, key_hash) = authenticate_identity(&headers, &state).await?;
+    require_role(&auth, &["admin"])?;
+    if !input.accept_terms
+        || !input.acknowledge_privacy
+        || !legal_versions_match(&input.terms_version, &input.privacy_version)
+    {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "You must accept the current Terms of Service and acknowledge the current Privacy Policy",
+        ));
+    }
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    set_tenant_context(&mut tx, auth.tenant_id).await?;
+    sqlx::query(
+        "INSERT INTO public.tenant_legal_acceptances (tenant_id, api_key_hash, terms_version, privacy_version, accepted_at, user_agent) VALUES ($1, $2, $3, $4, now(), $5) ON CONFLICT (tenant_id, api_key_hash) DO UPDATE SET terms_version = EXCLUDED.terms_version, privacy_version = EXCLUDED.privacy_version, accepted_at = now(), user_agent = EXCLUDED.user_agent"
+    )
+    .bind(auth.tenant_id).bind(hex::encode(key_hash)).bind(TERMS_VERSION).bind(PRIVACY_VERSION)
+    .bind(headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("unknown").chars().take(512).collect::<String>())
+    .execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn require_role(auth: &AuthContext, permitted: &[&str]) -> Result<(), ApiError> {
@@ -2610,6 +2700,14 @@ mod tests {
     fn clock_out_window_accepts_times_through_end_of_day() {
         let start = chrono::NaiveTime::from_hms_opt(15, 0, 0).unwrap();
         assert!(time_in_window(end_of_day(), start, end_of_day()));
+    }
+
+    #[test]
+    fn legal_acceptance_requires_the_current_terms_and_privacy_versions() {
+        assert!(legal_versions_match("2026-12-19", "2026-12-15"));
+        assert!(!legal_versions_match("2026-12-18", "2026-12-15"));
+        assert!(!legal_versions_match("2026-12-19", "2026-12-14"));
+        assert!(!legal_versions_match("", ""));
     }
 
     #[test]

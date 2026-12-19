@@ -317,3 +317,15 @@ body{background:var(--bg);color:var(--text)} .sidebar{background:#0d1424;border-
 .brand-mark{object-fit:cover;padding:0;border:0!important;border-radius:10px!important;background:transparent!important}
 
 .login-legal-link{display:inline-block;margin-top:18px;color:#aeb9ca;font-size:12px;text-decoration:underline;text-underline-offset:3px}.login-legal-link:hover,.legal-nav-link:hover{color:#f5b942}
+
+
+/* Mandatory, versioned legal acceptance gate */
+.legal-acceptance-form { gap: 14px; }
+.legal-acceptance-doc { display:flex; align-items:center; gap:12px; padding:13px 14px; border:1px solid var(--line, #d9e0e7); border-radius:12px; background:rgba(148,163,184,.07); }
+.legal-acceptance-doc > svg { flex:0 0 auto; color:var(--accent, #d99a25); }
+.legal-acceptance-doc div { display:grid; gap:3px; }
+.legal-acceptance-doc b { color:var(--text, #e8edf2); font-size:14px; }
+.legal-acceptance-doc small { color:var(--muted, #8794a3); font-size:11px; }
+.legal-acceptance-doc a, .legal-check a { color:var(--accent, #d99a25); text-decoration:underline; text-underline-offset:3px; }
+.legal-check { display:flex; align-items:flex-start; gap:10px; color:var(--text, #e8edf2); font-size:13px; line-height:1.55; cursor:pointer; }
+.legal-check input { flex:0 0 auto; width:17px; height:17px; margin:2px 0 0; accent-color:var(--accent, #d99a25); }

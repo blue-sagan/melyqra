@@ -22,6 +22,6 @@ The production database reports these applied migrations:
 
 The SQL source files for the earlier eight production migrations are not present in this repository; their applied versions are recorded in the live Supabase migration history above. Do not assume this repository contains the original incremental migration sequence.
 
-The live production database was verified independently. It has 21 public tables, RLS enabled on all 21, 19 forced tenant-isolation policies, no direct `anon` or `authenticated` table grants, and the employee-exit/consent-withdrawal embedding cleanup triggers.
+The live production database was verified independently. It has 24 public tables, RLS enabled on all 24, 20 forced tenant-isolation policies, 22 tenant-isolation policies, no direct `anon` or `authenticated` table grants on protected data tables, and the employee-exit/consent-withdrawal embedding cleanup triggers.
 
 Do not replay production migration history against the already-migrated production database. For a new environment, use a separate Supabase dev project or branch and apply the full snapshot after reviewing it. Never use the full snapshot as an additional production migration.
