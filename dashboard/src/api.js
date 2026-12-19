@@ -2,7 +2,14 @@ import { getAccessToken } from "./auth.js";
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 
 export function clearApiKey() {
+  // Remove credentials saved by older dashboard builds; current clients never read API keys.
   sessionStorage.removeItem("smartpremises.apiKey");
+}
+
+async function requireUserToken() {
+  const token = await getAccessToken();
+  if (!token) throw new Error("Please sign in with Google to access Melyqra Guard.");
+  return token;
 }
 
 export async function api(path, options = {}) {
@@ -27,7 +34,7 @@ export async function api(path, options = {}) {
 }
 
 export async function downloadAttendanceCsv(filters = {}) {
-  const token = await getAccessToken() || getApiKey();
+  const token = await requireUserToken();
   const query = new URLSearchParams();
   Object.entries(filters).forEach(([key, value]) => value && query.set(key, value));
   const response = await fetch(API_BASE + "/api/v1/attendance.csv?" + query, {
@@ -36,9 +43,12 @@ export async function downloadAttendanceCsv(filters = {}) {
   if (!response.ok) throw new Error("Attendance export failed");
   return response.blob();
 }
+
 export async function apiBlob(path) {
-  const token = await getAccessToken() || getApiKey();
-  const response = await fetch(API_BASE + path, { headers: token ? { Authorization: "Bearer " + token } : {} });
+  const token = await requireUserToken();
+  const response = await fetch(API_BASE + path, {
+    headers: { Authorization: "Bearer " + token }
+  });
   if (!response.ok) {
     let message = "Request failed (" + response.status + ")";
     try { const payload = await response.json(); message = payload?.error || payload?.detail || message; } catch {}
