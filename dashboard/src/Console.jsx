@@ -6,7 +6,7 @@ import {
   LogOut, MapPin, Menu, Plus, RadioTower, RefreshCw, ShieldCheck, Shield,
   Users, Video, X, CalendarDays
 } from "lucide-react";
-import { api, apiBlob, clearApiKey, downloadAttendanceCsv, getApiKey, setApiKey } from "./api.js";
+import { api, apiBlob, clearApiKey, downloadAttendanceCsv } from "./api.js";
 import { decodeVapidPublicKey, findNewIncidents, formatIncidentNotification, shouldUseForegroundPolling } from "./device-alerts.js";
 import { buildIncidentReportHtml } from "./incident-report.js";
 import { incidentEvidencePath } from "./incident-evidence.js";
@@ -24,50 +24,6 @@ const navigation = [
 
 function errorMessage(error) {
   return error instanceof Error ? error.message : "An unexpected error occurred";
-}
-
-function Login({ onLogin }) {
-  const [key, setKey] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  async function submit(event) {
-    event.preventDefault();
-    setError("");
-    setBusy(true);
-    try {
-      setApiKey(key.trim());
-      await api("/api/v1/sites");
-      onLogin();
-    } catch (err) {
-      clearApiKey();
-      setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="login-shell">
-      <div className="login-card">
-        <img className="brand-mark" src="/icons/melyqra-guard.svg" alt="Melyqra Guard" />
-        <p className="eyebrow">MELYQRA TECH Â· SECURITY OPERATIONS</p>
-        <h1>Melyqra Guard</h1>
-        <p className="muted">Sign in with the administrator API key created when you bootstrapped your tenant.</p>
-        <form onSubmit={submit} className="stack-form">
-          <label>Administrator API key
-            <input type="password" autoComplete="current-password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sp_live_â€¦" required />
-          </label>
-          {error && <div className="alert error">{error}</div>}
-          <button className="btn primary full" disabled={busy || !key.trim()}>
-            {busy ? <LoaderCircle className="spin" size={16} /> : <ShieldCheck size={16} />} Connect securely
-          </button>
-        </form>
-        <p className="fine-print">Your key stays in this browser session and is cleared when you sign out. Never share an administrator key with camera operators.</p>
-        <a className="login-legal-link" href="/legal-notice" target="_blank" rel="noreferrer">Legal notice · Kenya</a>
-      </div>
-    </div>
-  );
 }
 
 function MobileDeviceControls() {
