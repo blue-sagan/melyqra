@@ -1,6 +1,10 @@
 -- Self-service organisation onboarding for Google-authenticated human users.
 -- The owner assignment is server-side and derived only from auth.uid().
 create schema if not exists private;
+alter table public.sites add column if not exists address text;
+alter table public.sites add column if not exists operational_details text;
+drop function if exists public.setup_initial_account(text,text,text,text,text,text,text,text,text,text);
+drop function if exists private.setup_initial_account(text,text,text,text,text,text,text,text,text,text);
 revoke all on schema private from public, anon, authenticated;
 
 create table if not exists public.tenant_members (
@@ -63,6 +67,8 @@ create or replace function private.setup_initial_account(
   p_contact_email text,
   p_contact_phone text,
   p_site_name text,
+  p_site_address text,
+  p_operational_details text,
   p_timezone text
 ) returns table(tenant_id uuid, site_id uuid, created boolean)
 language plpgsql security definer
@@ -81,7 +87,9 @@ begin
   if length(trim(coalesce(p_business_name,''))) not between 2 and 120
      or length(trim(coalesce(p_site_name,''))) not between 2 and 120
      or length(trim(coalesce(p_business_type,''))) not between 2 and 80
-     or length(trim(coalesce(p_country,''))) not between 2 and 80 then
+     or length(trim(coalesce(p_country,''))) not between 2 and 80
+     or length(trim(coalesce(p_site_address,''))) not between 3 and 250
+     or length(coalesce(p_operational_details,'')) > 2000 then
     raise exception 'Please provide valid organisation and premises details' using errcode = '22023';
   end if;
 
@@ -103,8 +111,8 @@ begin
   insert into public.tenants(name, slug, timezone)
     values (trim(p_business_name), v_slug, coalesce(nullif(trim(p_timezone),''),'Africa/Nairobi'))
     returning id into v_tenant;
-  insert into public.sites(tenant_id, name, timezone)
-    values (v_tenant, trim(p_site_name), coalesce(nullif(trim(p_timezone),''),'Africa/Nairobi'))
+  insert into public.sites(tenant_id, name, address, operational_details, timezone)
+    values (v_tenant, trim(p_site_name), trim(p_site_address), nullif(trim(p_operational_details),''), coalesce(nullif(trim(p_timezone),''),'Africa/Nairobi'))
     returning id into v_site;
   insert into public.tenant_members(tenant_id,user_id,role,status)
     values (v_tenant,v_user,'owner','active');
@@ -125,6 +133,8 @@ create or replace function public.setup_initial_account(
   p_contact_email text,
   p_contact_phone text,
   p_site_name text,
+  p_site_address text,
+  p_operational_details text,
   p_timezone text
 ) returns table(tenant_id uuid, site_id uuid, created boolean)
 language sql security invoker
@@ -132,7 +142,7 @@ set search_path = pg_catalog, public
 as $$
   select * from private.setup_initial_account(
     p_business_name,p_business_type,p_country,p_contact_name,p_contact_email,
-    p_contact_phone,p_site_name,p_timezone
+    p_contact_phone,p_site_name,p_site_address,p_operational_details,p_timezone
   );
 $$;
 revoke all on function public.setup_initial_account(text,text,text,text,text,text,text,text) from public, anon;
