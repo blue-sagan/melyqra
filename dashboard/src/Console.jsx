@@ -727,14 +727,14 @@ function AccountSetup({ user, onComplete, onSignOut }) {
     <p className="muted">Your Google account is ready. Add your organisation and first premises to open your Guard dashboard.</p>
     <form onSubmit={submit} className="stack-form" noValidate>
       <label>Organisation / business name<input name="business_name" value={form.business_name} onChange={update} {...fieldProps("business_name")} maxLength={120} placeholder="e.g. Melyqra Tech"/>{fieldError("business_name")}</label>
-      <label>Business type<select name="business_type" value={form.business_type} onChange={update}><option>Commercial premises</option><option>Residential estate</option><option>Property management</option><option>Industrial facility</option><option>Retail</option><option>Hospitality</option><option>Other</option></select></label>
+      <label>Business type<select name="business_type" value={form.business_type} onChange={update} {...fieldProps("business_type")}><option>Commercial premises</option><option>Residential estate</option><option>Property management</option><option>Industrial facility</option><option>Retail</option><option>Hospitality</option><option>Other</option></select>{fieldError("business_type")}</label>
       <label>Country<input name="country" value={form.country} onChange={update} {...fieldProps("country")}/>{fieldError("country")}</label>
       <label>Contact person<input name="contact_name" value={form.contact_name} onChange={update} {...fieldProps("contact_name")}/>{fieldError("contact_name")}</label>
       <label>Contact email<input type="email" name="contact_email" value={form.contact_email} onChange={update} {...fieldProps("contact_email")}/>{fieldError("contact_email")}</label>
       <label>Contact phone<input type="tel" name="contact_phone" value={form.contact_phone} onChange={update} {...fieldProps("contact_phone")} placeholder="+254712345678"/>{fieldError("contact_phone")}</label>
       <label>First premises name<input name="site_name" value={form.site_name} onChange={update} {...fieldProps("site_name")}/>{fieldError("site_name")}</label>
       <label>Premises address<input name="site_address" value={form.site_address} onChange={update} {...fieldProps("site_address")} maxLength={250} placeholder="Street / estate, town or city, county, Kenya"/>{fieldError("site_address")}</label>
-      <label>Operational details<textarea name="operational_details" value={form.operational_details} onChange={update} rows={3} maxLength={2000} placeholder="Operating hours, entrances, site notes (optional)"/></label>
+      <label>Operational details<textarea name="operational_details" value={form.operational_details} onChange={update} {...fieldProps("operational_details")} rows={3} maxLength={2000} placeholder="Operating hours, entrances, site notes (optional)"/>{fieldError("operational_details")}</label>
       <label>Timezone<input name="timezone" value={form.timezone} onChange={update} {...fieldProps("timezone")}/>{fieldError("timezone")}</label>
       {error && <div className="alert error">{error}</div>}
       <button className="btn primary full" disabled={busy}>{busy?<LoaderCircle className="spin" size={16}/>:<ShieldCheck size={16}/>} Create organisation & continue</button>
