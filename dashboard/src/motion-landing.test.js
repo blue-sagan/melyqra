@@ -34,3 +34,17 @@ describe("Melyqra Guard brand identity", () => {
     expect(app).not.toMatch(/className=\"aperture\"/);
   });
 });
+
+describe("Melyqra Guard legal notice publication", () => {
+  const consoleSource = readFileSync("src/Console.jsx", "utf8");
+  it("publishes the dedicated Kenya legal notice route and footer navigation", () => {
+    expect(app).toMatch(/"legal-notice":\["Legal Notice, CCTV Surveillance & AI Analytics"/);
+    expect(app).toMatch(/\["legal-notice","Legal Notice"\]/);
+    expect(app).toMatch(/policies\[p\.slice\(1\)\]/);
+    expect(app).toMatch(/19 December 2026/);
+  });
+  it("links the legal notice from the administrator login and workspace", () => {
+    expect(consoleSource).toMatch(/className="login-legal-link" href="\/legal-notice"/);
+    expect(consoleSource).toMatch(/className="nav-item legal-nav-link" href="\/legal-notice"/);
+  });
+});
