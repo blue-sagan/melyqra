@@ -72,7 +72,11 @@ class MainActivity:ComponentActivity() {
         }.onFailure { viewModel.setAuthError(it.message ?: "Unable to create your organisation.") }
        }
       },viewModel::signOut)
-      state.accountSetupComplete -> AccountSetupComplete(onSignOut=viewModel::signOut)
+      state.accountSetupComplete -> AccountSetupComplete(
+       state.baseUrl,
+       onConnect={ url -> preferences.edit().putString("api_base_url",url.trim()).apply(); viewModel.connect(url,state.apiKey,persist=false) },
+       onSignOut=viewModel::signOut
+      )
       else -> LoginScreen(
        BuildConfig.API_BASE_URL,state.loading,state.error,
        onGoogleSignIn={ url ->
@@ -173,15 +177,19 @@ class MainActivity:ComponentActivity() {
  }
 }
 
-@Composable private fun AccountSetupComplete(onSignOut:()->Unit) {
+@Composable private fun AccountSetupComplete(initialUrl:String,onConnect:(String)->Unit,onSignOut:()->Unit) {
+ var url by remember(initialUrl) { mutableStateOf(initialUrl) }
  Column(Modifier.fillMaxSize().background(Canvas).padding(28.dp),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally) {
   Icon(Icons.Default.Shield,null,tint=Forest,modifier=Modifier.size(56.dp))
   Spacer(Modifier.height(18.dp))
   Text("Your organisation is set up",color=Ink,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
   Spacer(Modifier.height(8.dp))
-  Text("The account has been created. This app build still needs the Guard API address before it can load cameras and incidents.",color=Muted)
-  Spacer(Modifier.height(20.dp))
-  Button(onClick=onSignOut,modifier=Modifier.fillMaxWidth()) { Text("Sign out") }
+  Text("Your Google account and organisation are ready. Enter the deployed Guard API address to load cameras and incidents.",color=Muted)
+  Spacer(Modifier.height(18.dp))
+  OutlinedTextField(value=url,onValueChange={url=it},label={Text("Guard API address")},placeholder={Text("https://your-guard-api")},singleLine=true,modifier=Modifier.fillMaxWidth())
+  Spacer(Modifier.height(12.dp))
+  Button(onClick={onConnect(url)},enabled=url.trim().startsWith("https://") || url.trim().startsWith("http://10.0.2.2"),modifier=Modifier.fillMaxWidth()) { Text("Connect to Guard") }
+  TextButton(onClick=onSignOut,modifier=Modifier.align(Alignment.CenterHorizontally)) { Text("Sign out") }
  }
 }
 
