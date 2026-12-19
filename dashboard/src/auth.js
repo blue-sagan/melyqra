@@ -24,7 +24,7 @@ async function authRequest(path, options = {}) {
     headers: { apikey: SUPABASE_KEY, "Content-Type": "application/json", ...(options.headers || {}) }
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.msg || payload.message || payload.error_description || payload.error || "Authentication request failed");
+  if (!response.ok) throw new Error((payload.msg || payload.message || payload.error_description || payload.error || "Authentication request failed") + " (" + response.status + ")");
   return payload;
 }
 export async function startGoogleSignIn() {
@@ -40,7 +40,10 @@ export async function startGoogleSignIn() {
   window.location.assign(url.toString());
 }
 export async function finishGoogleRedirect() {
-  const code = new URLSearchParams(window.location.search).get("code");
+  const params = new URLSearchParams(window.location.search);
+  const callbackError = params.get("error_description") || params.get("error");
+  if (callbackError) throw new Error(callbackError);
+  const code = params.get("code");
   if (!code) return readSession();
   const verifier = sessionStorage.getItem(VERIFIER_KEY);
   if (!verifier) throw new Error("Your sign-in session expired. Please try Google sign-in again.");
@@ -65,8 +68,10 @@ export async function getAccessToken() {
     });
     saveSession(session);
     return session.access_token;
-  } catch {
-    saveSession(null);
+  } catch (error) {
+    if (String(error?.message || "").includes("(400)") || String(error?.message || "").includes("(401)")) {
+      saveSession(null);
+    }
     return null;
   }
 }
