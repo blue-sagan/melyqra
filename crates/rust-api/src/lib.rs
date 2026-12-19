@@ -114,7 +114,11 @@ pub fn router(state: AppState) -> Router {
             Method::DELETE,
             Method::OPTIONS,
         ])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, axum::http::HeaderName::from_static("x-tenant-id")]);
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            axum::http::HeaderName::from_static("x-tenant-id"),
+        ]);
 
     Router::new()
         .route("/health", get(health))
@@ -295,12 +299,17 @@ async fn authenticate(headers: &HeaderMap, state: &AppState) -> Result<AuthConte
         sqlx::query(
             "SELECT tenant_id, role FROM public.tenant_members WHERE user_id=$1 AND tenant_id=$2 AND status='active'",
         )
-        .bind(user_id).bind(tenant_id).fetch_optional(&state.pool).await
+        .bind(user_id)
+        .bind(tenant_id)
+        .fetch_optional(&state.pool)
+        .await
     } else {
         sqlx::query(
             "SELECT tenant_id, role FROM public.tenant_members WHERE user_id=$1 AND status='active' ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'operator' THEN 2 ELSE 3 END, created_at LIMIT 1",
         )
-        .bind(user_id).fetch_optional(&state.pool).await
+        .bind(user_id)
+        .fetch_optional(&state.pool)
+        .await
     }
     .map_err(|_| ApiError::internal())?
     .ok_or_else(|| {
