@@ -27,9 +27,10 @@ export function hasConsent(value) {
   );
 }
 
-export function readConsent(storage = globalThis.localStorage) {
+export function readConsent(storage) {
   try {
-    const raw = storage?.getItem(COOKIE_CONSENT_KEY);
+    const target = storage ?? globalThis.localStorage;
+    const raw = target?.getItem(COOKIE_CONSENT_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     return hasConsent(parsed) ? createConsent(parsed, parsed.decidedAt) : null;
@@ -38,10 +39,11 @@ export function readConsent(storage = globalThis.localStorage) {
   }
 }
 
-export function writeConsent(value, storage = globalThis.localStorage) {
+export function writeConsent(value, storage) {
   const consent = createConsent(value);
   try {
-    storage?.setItem(COOKIE_CONSENT_KEY, JSON.stringify(consent));
+    const target = storage ?? globalThis.localStorage;
+    target?.setItem(COOKIE_CONSENT_KEY, JSON.stringify(consent));
   } catch {
     // Consent UI remains usable when browser storage is unavailable.
   }
