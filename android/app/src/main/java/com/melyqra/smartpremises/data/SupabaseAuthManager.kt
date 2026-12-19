@@ -78,7 +78,20 @@ class SupabaseAuthManager(context: Context) {
                 payload.getString("refresh_token"),
                 System.currentTimeMillis() / 1000 + payload.optLong("expires_in", 3600)
             ).also { store.saveAuthSession(it.baseUrl, it.accessToken, it.refreshToken, it.expiresAt) }
-        }.getOrNull()
+        }.getOrElse {
+            store.clear()
+            null
+        }
+    }
+
+    suspend fun hasActiveMembership(session: StoredAuthSession): Boolean = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url(BuildConfig.SUPABASE_URL.trimEnd('/') + "/rest/v1/tenant_members?select=tenant_id&status=eq.active&limit=1")
+            .header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+            .header("Authorization", "Bearer " + session.accessToken)
+            .get()
+            .build()
+        runCatching { executeJsonArray(request).length() > 0 }.getOrDefault(false)
     }
 
     suspend fun createInitialAccount(session: StoredAuthSession, details: JSONObject) = withContext(Dispatchers.IO) {
@@ -111,6 +124,14 @@ class SupabaseAuthManager(context: Context) {
             runCatching { executeJson(request) }
         }
         store.clear()
+    }
+
+    private fun executeJsonArray(request: Request): JSONArray {
+        client.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw IllegalStateException("Could not verify organisation membership (" + response.code + ").")
+            return JSONArray(text)
+        }
     }
 
     private fun executeJson(request: Request): JSONObject {
