@@ -553,6 +553,16 @@ create table if not exists public.tenant_profiles (
   updated_at timestamptz not null default now()
 );
 alter table public.tenant_profiles enable row level security;
+grant select on public.tenants to authenticated;
+create policy tenants_member_read on public.tenants
+  for select to authenticated using (
+    exists (
+      select 1 from public.tenant_members m
+      where m.tenant_id = tenants.id
+        and m.user_id = (select auth.uid())
+        and m.status = 'active'
+    )
+  );
 revoke all on public.tenant_profiles from anon, authenticated;
 grant select on public.tenant_profiles to authenticated;
 create policy tenant_profiles_member_read on public.tenant_profiles
