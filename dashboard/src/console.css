@@ -317,3 +317,5 @@ body{background:var(--bg);color:var(--text)} .sidebar{background:#0d1424;border-
 .brand-mark{object-fit:cover;padding:0;border:0!important;border-radius:10px!important;background:transparent!important}
 
 .login-legal-link{display:inline-block;margin-top:18px;color:#aeb9ca;font-size:12px;text-decoration:underline;text-underline-offset:3px}.login-legal-link:hover,.legal-nav-link:hover{color:#f5b942}
+
+.onboarding-card{width:min(600px,100%);max-height:calc(100vh - 32px);overflow-y:auto}.onboarding-card .stack-form{display:grid;grid-template-columns:1fr 1fr;gap:12px}.onboarding-card .stack-form>label{min-width:0}.onboarding-card .stack-form>button,.onboarding-card .stack-form>.alert{grid-column:1/-1}.onboarding-card input,.onboarding-card select{width:100%}@media(max-width:600px){.onboarding-card .stack-form{grid-template-columns:1fr}.onboarding-card{padding:24px}}
