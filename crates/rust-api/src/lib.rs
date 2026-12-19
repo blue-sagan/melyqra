@@ -119,7 +119,10 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/api/v1/bootstrap/tenants", post(bootstrap_tenant))
-        .route("/api/v1/legal/acceptance", get(get_legal_acceptance).post(accept_legal_terms))
+        .route(
+            "/api/v1/legal/acceptance",
+            get(get_legal_acceptance).post(accept_legal_terms),
+        )
         .route("/api/v1/edge/config", get(edge_config))
         .route("/api/v1/edge/events", post(ingest_event))
         .route("/api/v1/cameras", get(list_cameras).post(create_camera))
@@ -225,7 +228,10 @@ fn legal_versions_match(terms: &str, privacy: &str) -> bool {
     terms == TERMS_VERSION && privacy == PRIVACY_VERSION
 }
 
-async fn authenticate_identity(headers: &HeaderMap, state: &AppState) -> Result<(AuthContext, Vec<u8>), ApiError> {
+async fn authenticate_identity(
+    headers: &HeaderMap,
+    state: &AppState,
+) -> Result<(AuthContext, Vec<u8>), ApiError> {
     let token = bearer_token(headers)?;
     let digest = hash_secret(token);
     let row = sqlx::query(
@@ -254,7 +260,10 @@ async fn authenticate(headers: &HeaderMap, state: &AppState) -> Result<AuthConte
         .fetch_one(&mut *tx).await.map_err(|_| ApiError::internal())?;
         tx.commit().await.map_err(|_| ApiError::internal())?;
         if !accepted {
-            return Err(ApiError::new(StatusCode::FORBIDDEN, "Terms of Service and Privacy Policy acceptance is required before dashboard access"));
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "Terms of Service and Privacy Policy acceptance is required before dashboard access",
+            ));
         }
     }
     Ok(auth)
@@ -268,7 +277,10 @@ struct LegalAcceptanceInput {
     acknowledge_privacy: bool,
 }
 
-async fn get_legal_acceptance(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
+async fn get_legal_acceptance(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
     let (auth, key_hash) = authenticate_identity(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
@@ -279,14 +291,26 @@ async fn get_legal_acceptance(State(state): State<AppState>, headers: HeaderMap)
     .bind(auth.tenant_id).bind(hex::encode(key_hash)).bind(TERMS_VERSION).bind(PRIVACY_VERSION)
     .fetch_one(&mut *tx).await.map_err(|_| ApiError::internal())?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
-    Ok(Json(json!({ "accepted": accepted, "terms_version": TERMS_VERSION, "privacy_version": PRIVACY_VERSION })))
+    Ok(Json(
+        json!({ "accepted": accepted, "terms_version": TERMS_VERSION, "privacy_version": PRIVACY_VERSION }),
+    ))
 }
 
-async fn accept_legal_terms(State(state): State<AppState>, headers: HeaderMap, Json(input): Json<LegalAcceptanceInput>) -> Result<StatusCode, ApiError> {
+async fn accept_legal_terms(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<LegalAcceptanceInput>,
+) -> Result<StatusCode, ApiError> {
     let (auth, key_hash) = authenticate_identity(&headers, &state).await?;
     require_role(&auth, &["admin"])?;
-    if !input.accept_terms || !input.acknowledge_privacy || !legal_versions_match(&input.terms_version, &input.privacy_version) {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "You must accept the current Terms of Service and acknowledge the current Privacy Policy"));
+    if !input.accept_terms
+        || !input.acknowledge_privacy
+        || !legal_versions_match(&input.terms_version, &input.privacy_version)
+    {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "You must accept the current Terms of Service and acknowledge the current Privacy Policy",
+        ));
     }
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
