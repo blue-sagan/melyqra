@@ -15,6 +15,7 @@ import com.melyqra.smartpremises.data.SiteOption
 import com.melyqra.smartpremises.data.EscalationContactOption
 import com.google.firebase.FirebaseApp
 import com.melyqra.smartpremises.data.SecureTokenStore
+import com.melyqra.smartpremises.data.SupabaseAuthManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -26,6 +27,7 @@ import kotlinx.coroutines.launch
 
 data class AppState(
     val connected: Boolean = false,
+    val needsOnboarding: Boolean = false,
     val baseUrl: String = "http://10.0.2.2:8080",
     val apiKey: String = "",
     val incidents: List<Incident> = emptyList(),
@@ -41,6 +43,7 @@ data class AppState(
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val store = SecureTokenStore(application)
+    private val authManager = SupabaseAuthManager(application)
     private val incidentSyncStore = IncidentSyncStore(application)
     private val mobilePushStore = MobilePushRegistrationStore(application)
     private val _state = MutableStateFlow(AppState())
@@ -53,9 +56,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         mobilePushStore.target()?.let { (site, contact) ->
             _state.value = _state.value.copy(pushSiteId = site, pushContactId = contact)
         }
-        store.read()?.let { (url, key) ->
-            _state.value = _state.value.copy(baseUrl = url, apiKey = key)
-            connect(url, key, persist = false)
+        viewModelScope.launch {
+            val session = authManager.validSession()
+            if (session != null) {
+                _state.value = _state.value.copy(baseUrl = session.baseUrl, apiKey = session.accessToken)
+                if (session.baseUrl.isNotBlank()) connect(session.baseUrl, session.accessToken, persist = false)
+            } else {
+                store.read()?.let { (url, key) ->
+                    if (!key.trimStart().startsWith("{")) {
+                        _state.value = _state.value.copy(baseUrl = url, apiKey = key)
+                        connect(url, key, persist = false)
+                    }
+                }
+            }
         }
     }
 
@@ -70,8 +83,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val api = ApiFactory.create(url)
                 val response = api.sites("Bearer $key")
                 if (!response.isSuccessful) {
+                    val details = response.errorBody()?.string().orEmpty()
+                    if (response.code() == 403 && details.contains("No active organisation membership")) {
+                        _state.value = _state.value.copy(
+                            connected = false,
+                            needsOnboarding = true,
+                            baseUrl = url,
+                            apiKey = key,
+                            loading = false,
+                            error = null
+                        )
+                        return@launch
+                    }
                     throw IllegalStateException(
-                        "Sign-in failed (${response.code()}). Check the API address and key."
+                        "Sign-in failed (${response.code()}). ${details.take(240)}"
                     )
                 }
                 val sites = response.body().orEmpty()
@@ -89,6 +114,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 refreshJob?.cancel()
                 _state.value = _state.value.copy(
                     connected = true,
+                    needsOnboarding = false,
                     baseUrl = url,
                     apiKey = key,
                     incidents = emptyList(),
@@ -138,8 +164,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
         refreshJob = viewModelScope.launch {
             try {
+                val token = currentApiToken()
                 val incidents = ApiFactory.create(current.baseUrl).incidents(
-                    authorization = "Bearer ${current.apiKey}",
+                    authorization = "Bearer $token",
                     status = "open",
                     limit = 100
                 )
@@ -173,8 +200,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             try {
+                val token = currentApiToken()
                 val response = ApiFactory.create(current.baseUrl).updateIncident(
-                    authorization = "Bearer ${current.apiKey}",
+                    authorization = "Bearer $token",
                     id = incident.id,
                     update = IncidentUpdate(status)
                 )
@@ -205,8 +233,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
         viewModelScope.launch {
             try {
+                val token = currentApiToken()
                 val contacts = ApiFactory.create(current.baseUrl).escalationContacts(
-                    "Bearer ${current.apiKey}", siteId
+                    "Bearer $token", siteId
                 )
                 val selected = contacts.firstOrNull { it.enabled && it.notifyPush }?.id.orEmpty()
                 _state.value = _state.value.copy(pushContacts = contacts, pushContactId = selected)
@@ -244,9 +273,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching { mobilePushStore.unregister() }
             incidentSyncStore.clear()
+            authManager.signOut()
             store.clear()
             _state.value = AppState()
         }
+    }
+
+    private suspend fun currentApiToken(): String {
+        val session = authManager.validSession()
+        if (session != null) {
+            _state.value = _state.value.copy(apiKey = session.accessToken)
+            return session.accessToken
+        }
+        return _state.value.apiKey
     }
 
     private fun startPolling() {
