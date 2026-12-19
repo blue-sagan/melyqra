@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createConsent, hasConsent, normalizeConsent } from "./cookie-consent.js";
+import { COOKIE_CONSENT_KEY, createConsent, hasConsent, normalizeConsent, readConsent, writeConsent } from "./cookie-consent.js";
 
 describe("cookie consent", () => {
   it("keeps essential authentication storage enabled and optional categories off by default", () => {
