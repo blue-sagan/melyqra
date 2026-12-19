@@ -63,6 +63,7 @@ function Login({ onLogin }) {
           </button>
         </form>
         <p className="fine-print">Your key stays in this browser session and is cleared when you sign out. Never share an administrator key with camera operators.</p>
+        <a className="login-legal-link" href="/legal-notice" target="_blank" rel="noreferrer">Legal notice · Kenya</a>
       </div>
     </div>
   );
@@ -343,6 +344,7 @@ function Shell({ page, setPage, onLogout, children }) {
         </nav>
         <div className="sidebar-bottom">
           <div className="system-status"><span className="status-dot"/> API connected</div>
+          <a className="nav-item legal-nav-link" href="/legal-notice" target="_blank" rel="noreferrer"><ShieldCheck size={17}/> Legal notice</a>
           <button className="nav-item logout" onClick={onLogout}><LogOut size={17}/> Sign out</button>
           <div className="sidebar-footer">MELYQRA TECH <span>Â·</span> MELYQRA GUARD</div>
         </div>
