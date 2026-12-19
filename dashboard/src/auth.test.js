@@ -7,6 +7,7 @@ describe("Supabase session handling", () => {
   beforeEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();
+    globalThis.fetch = vi.fn();
   });
 
   it("reuses an unexpired Google session without a network request", async () => {
