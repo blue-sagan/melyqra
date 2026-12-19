@@ -26,7 +26,11 @@ describe("dashboard API session handling", () => {
   it("does not fall back to a legacy administrator key when the Google session is absent", async () => {
     sessionStorage.setItem("smartpremises.apiKey", "legacy-admin-key");
     vi.mocked(getAccessToken).mockResolvedValue(null);
-    const fetchMock = vi.fn();
+    const fetchMock = vi.fn().mockResolvedValue({
+      status: 200, ok: true,
+      headers: new Headers({ "content-type": "application/json" }),
+      json: async () => ({ ok: true })
+    });
     vi.stubGlobal("fetch", fetchMock);
     await expect(api("/api/v1/sites")).resolves.toEqual({ ok: true });
     expect(fetchMock.mock.calls[0][1].headers.has("Authorization")).toBe(false);
@@ -67,6 +71,6 @@ describe("dashboard API session handling", () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, blob: async () => blob });
     vi.stubGlobal("fetch", fetchMock);
     await expect(apiBlob("/api/v1/incidents/example/evidence")).resolves.toBe(blob);
-    expect(fetchMock.mock.calls[0][1].headers.get("Authorization")).toBe("Bearer supabase-user-access-token");
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer supabase-user-access-token");
   });
 });
