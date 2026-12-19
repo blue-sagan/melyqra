@@ -16,6 +16,12 @@ describe("public website client portal navigation", () => {
   let root;
 
   beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    globalThis.IntersectionObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
     window.history.replaceState({}, "", "/");
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -25,6 +31,8 @@ describe("public website client portal navigation", () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    delete globalThis.IntersectionObserver;
+    delete globalThis.IS_REACT_ACT_ENVIRONMENT;
   });
 
   it("shows prominent client portal links from the public landing page", () => {
