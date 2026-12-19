@@ -114,7 +114,7 @@ pub fn router(state: AppState) -> Router {
             Method::DELETE,
             Method::OPTIONS,
         ])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, axum::http::header::HeaderName::from_static("x-tenant-id")]);
 
     Router::new()
         .route("/health", get(health))
@@ -220,17 +220,70 @@ fn bearer_token(headers: &HeaderMap) -> Result<&str, ApiError> {
 async fn authenticate(headers: &HeaderMap, state: &AppState) -> Result<AuthContext, ApiError> {
     let token = bearer_token(headers)?;
     let digest = hash_secret(token);
-    let row = sqlx::query(
+    if let Some(row) = sqlx::query(
         "SELECT tenant_id, role FROM public.api_keys WHERE key_hash = $1 AND revoked_at IS NULL",
     )
     .bind(digest)
     .fetch_optional(&state.pool)
     .await
     .map_err(|_| ApiError::internal())?
-    .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "invalid or revoked API key"))?;
+    {
+        let tenant_id: Uuid = row.try_get("tenant_id").map_err(|_| ApiError::internal())?;
+        let role: String = row.try_get("role").map_err(|_| ApiError::internal())?;
+        return Ok(AuthContext { tenant_id, role });
+    }
 
-    let tenant_id: Uuid = row.try_get("tenant_id").map_err(|_| ApiError::internal())?;
-    let role: String = row.try_get("role").map_err(|_| ApiError::internal())?;
+    // Human sessions are validated by Supabase Auth itself. Never trust JWT
+    // claims decoded locally without signature, issuer and expiry validation.
+    let supabase_url = env::var("SUPABASE_URL")
+        .map_err(|_| ApiError::new(StatusCode::UNAUTHORIZED, "Supabase Auth is not configured"))?
+        .trim_end_matches('/')
+        .to_owned();
+    let publishable_key = env::var("SUPABASE_PUBLISHABLE_KEY")
+        .map_err(|_| ApiError::new(StatusCode::UNAUTHORIZED, "Supabase Auth is not configured"))?;
+    let response = reqwest::Client::new()
+        .get(format!("{supabase_url}/auth/v1/user"))
+        .header("apikey", publishable_key)
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|_| ApiError::new(StatusCode::UNAUTHORIZED, "Supabase session could not be verified"))?;
+    if !response.status().is_success() {
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Supabase session is invalid or expired"));
+    }
+    let user: Value = response.json().await
+        .map_err(|_| ApiError::new(StatusCode::UNAUTHORIZED, "Supabase session response was invalid"))?;
+    let user_id = user.get("id").and_then(Value::as_str)
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "Supabase user identity is missing"))?;
+
+    let selected_tenant = headers.get("x-tenant-id")
+        .and_then(|value| value.to_str().ok())
+        .map(Uuid::parse_str)
+        .transpose()
+        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "X-Tenant-ID must be a valid UUID"))?;
+
+    let membership = if let Some(tenant_id) = selected_tenant {
+        sqlx::query(
+            "SELECT tenant_id, role FROM public.tenant_members WHERE user_id=$1 AND tenant_id=$2 AND status='active'",
+        )
+        .bind(user_id).bind(tenant_id).fetch_optional(&state.pool).await
+    } else {
+        sqlx::query(
+            "SELECT tenant_id, role FROM public.tenant_members WHERE user_id=$1 AND status='active' ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'operator' THEN 2 ELSE 3 END, created_at LIMIT 1",
+        )
+        .bind(user_id).fetch_optional(&state.pool).await
+    }.map_err(|_| ApiError::internal())?
+      .ok_or_else(|| ApiError::new(StatusCode::FORBIDDEN, "No active organisation membership. Complete account setup or ask an organisation owner for an invitation."))?;
+
+    let tenant_id: Uuid = membership.try_get("tenant_id").map_err(|_| ApiError::internal())?;
+    let member_role: String = membership.try_get("role").map_err(|_| ApiError::internal())?;
+    let role = match member_role.as_str() {
+        "owner" | "admin" => "admin".to_owned(),
+        "operator" => "operator".to_owned(),
+        "viewer" => "viewer".to_owned(),
+        _ => return Err(ApiError::new(StatusCode::FORBIDDEN, "Organisation membership role is not supported")),
+    };
     Ok(AuthContext { tenant_id, role })
 }
 
