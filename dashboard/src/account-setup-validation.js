@@ -24,12 +24,12 @@ export function validateAccountSetup(form) {
 
   const email = String(form?.contact_email ?? "").trim();
   if (!email) errors.contact_email = "Contact email is required.";
-  else if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+  else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     errors.contact_email = "Enter a valid contact email address.";
   }
 
   const phone = String(form?.contact_phone ?? "").trim();
-  if (phone && !/^\\+[1-9]\\d{7,14}$/.test(phone.replace(/[\\s()-]/g, ""))) {
+  if (phone && !/^\+[1-9]\d{7,14}$/.test(phone.replace(/[\s()-]/g, ""))) {
     errors.contact_phone = "Enter a valid phone number with country code, for example +254712345678, or leave it blank.";
   }
 
