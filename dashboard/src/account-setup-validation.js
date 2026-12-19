@@ -23,8 +23,7 @@ export function validateAccountSetup(form) {
   }
 
   const email = String(form?.contact_email ?? "").trim();
-  if (!email) errors.contact_email = "Contact email is required.";
-  else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     errors.contact_email = "Enter a valid contact email address.";
   }
 
@@ -32,6 +31,9 @@ export function validateAccountSetup(form) {
   if (phone && !/^\+[1-9]\d{7,14}$/.test(phone.replace(/[\s()-]/g, ""))) {
     errors.contact_phone = "Enter a valid phone number with country code, for example +254712345678, or leave it blank.";
   }
+
+  const operationalDetails = String(form?.operational_details ?? "");
+  if (operationalDetails.length > 2000) errors.operational_details = "Operational details must not exceed 2,000 characters.";
 
   const timezone = String(form?.timezone ?? "").trim();
   if (timezone && !isValidTimezone(timezone)) {
