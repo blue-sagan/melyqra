@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 data class AppState(
     val connected: Boolean = false,
     val needsOnboarding: Boolean = false,
+    val accountSetupComplete: Boolean = false,
     val baseUrl: String = "http://10.0.2.2:8080",
     val apiKey: String = "",
     val incidents: List<Incident> = emptyList(),
@@ -70,6 +71,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    fun beginOnboarding(baseUrl: String, accessToken: String) {
+        _state.value = _state.value.copy(
+            connected = false,
+            needsOnboarding = true,
+            accountSetupComplete = false,
+            baseUrl = baseUrl,
+            apiKey = accessToken,
+            loading = false,
+            error = null
+        )
+    }
+
+    fun accountSetupComplete() {
+        _state.value = _state.value.copy(
+            needsOnboarding = false,
+            accountSetupComplete = true,
+            loading = false,
+            error = null
+        )
     }
 
     fun connect(rawUrl: String, rawKey: String, persist: Boolean = true) {
