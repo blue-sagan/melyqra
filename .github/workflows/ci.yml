@@ -330,13 +330,20 @@ jobs:
             printf '%s' "$FIREBASE_GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
           fi
 
-      - name: Run unit tests and build debug APK
+      - name: Run unit tests and build debug and unsigned release APKs
         working-directory: android
-        run: ./gradlew --no-daemon --max-workers=2 test assembleDebug
+        run: ./gradlew --no-daemon --max-workers=2 test assembleDebug assembleRelease
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: smartpremises-android-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload unsigned release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartpremises-android-release-unsigned-apk
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
           retention-days: 14
