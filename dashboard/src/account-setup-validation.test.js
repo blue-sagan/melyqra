@@ -35,7 +35,7 @@ describe("validateAccountSetup", () => {
     })).toEqual({
       business_name: "Organisation name must contain at least 2 characters.",
       contact_email: "Enter a valid contact email address.",
-      site_name: "Premises name must contain at least 2 characters.",
+      site_name: "Premises name is required.",
       timezone: "Choose a valid timezone, for example Africa/Nairobi."
     });
   });
