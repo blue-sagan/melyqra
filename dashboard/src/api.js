@@ -1,3 +1,4 @@
+import { getAccessToken } from "./auth.js";
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 
 export function setApiKey(value) {
@@ -11,7 +12,7 @@ export function clearApiKey() {
 }
 
 export async function api(path, options = {}) {
-  const token = getApiKey();
+  const token = await getAccessToken() || getApiKey();
   const headers = new Headers(options.headers || {});
   if (token) headers.set("Authorization", "Bearer " + token);
   if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
@@ -32,7 +33,7 @@ export async function api(path, options = {}) {
 }
 
 export async function downloadAttendanceCsv(filters = {}) {
-  const token = getApiKey();
+  const token = await getAccessToken() || getApiKey();
   const query = new URLSearchParams();
   Object.entries(filters).forEach(([key, value]) => value && query.set(key, value));
   const response = await fetch(API_BASE + "/api/v1/attendance.csv?" + query, {
@@ -42,7 +43,7 @@ export async function downloadAttendanceCsv(filters = {}) {
   return response.blob();
 }
 export async function apiBlob(path) {
-  const token = getApiKey();
+  const token = await getAccessToken() || getApiKey();
   const response = await fetch(API_BASE + path, { headers: token ? { Authorization: "Bearer " + token } : {} });
   if (!response.ok) {
     let message = "Request failed (" + response.status + ")";
