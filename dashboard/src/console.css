@@ -329,3 +329,5 @@ body{background:var(--bg);color:var(--text)} .sidebar{background:#0d1424;border-
 .onboarding-card .stack-form input[aria-invalid="true"],.onboarding-card .stack-form select[aria-invalid="true"]{border-color:#dc5555;box-shadow:0 0 0 2px rgba(220,85,85,.12)}
 .onboarding-card .field-error{display:block;color:#b42318;font-size:12px;line-height:1.4;font-weight:600}
 .onboarding-card .stack-form>.alert{padding:10px 12px;line-height:1.45}
+
+.brand-console-logo{width:42px;height:42px;display:block;flex:0 0 auto;object-fit:contain;border-radius:9px;background:#0b1320;box-shadow:0 8px 24px #07131e}
