@@ -687,7 +687,7 @@ function GoogleSignIn({ error, onStart, busy }) {
       {busy ? <LoaderCircle className="spin" size={16}/> : <ShieldCheck size={16}/>} Continue with Google
     </button>
     <p className="fine-print">Your Google account identifies you. Organisation access is granted separately through owner membership or an invitation.</p>
-    <a className="login-legal-link" href="/legal-notice" target="_blank" rel="noreferrer">Legal notice · Kenya</a>
+    <div className="login-links"><a className="login-legal-link" href="/" >Back to Melyqra Guard website</a><a className="login-legal-link" href="/legal-notice" target="_blank" rel="noreferrer">Legal notice · Kenya</a></div>
   </div></div>;
 }
 
@@ -722,7 +722,7 @@ function AccountSetup({ user, onComplete, onSignOut }) {
       {error && <div className="alert error">{error}</div>}
       <button className="btn primary full" disabled={busy}>{busy?<LoaderCircle className="spin" size={16}/>:<ShieldCheck size={16}/>} Create organisation & continue</button>
     </form>
-    <button className="reset" onClick={onSignOut}>Sign out</button>
+    <div className="login-links"><a className="login-legal-link" href="/">Back to Melyqra Guard website</a><button className="reset" onClick={onSignOut}>Sign out</button></div>
   </div></div>;
 }
 
