@@ -10,7 +10,7 @@ import { api, apiBlob, clearApiKey, downloadAttendanceCsv, getApiKey, setApiKey 
 import { decodeVapidPublicKey, findNewIncidents, formatIncidentNotification, shouldUseForegroundPolling } from "./device-alerts.js";
 import { buildIncidentReportHtml } from "./incident-report.js";
 import { incidentEvidencePath } from "./incident-evidence.js";
-import { legalAcceptancePayload } from "./legal-acceptance.js";
+import { isLegalAcceptanceCurrent, legalAcceptancePayload } from "./legal-acceptance.js";
 
 const navigation = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
@@ -36,7 +36,7 @@ function Login({ onLogin }) {
 
   async function validateAccess() {
     const legal = await api("/api/v1/legal/acceptance");
-    if (!legal.accepted) {
+    if (!isLegalAcceptanceCurrent(legal)) {
       setLegalRequired(true);
       return;
     }
