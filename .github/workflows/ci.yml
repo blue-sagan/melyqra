@@ -82,11 +82,11 @@ jobs:
               (SELECT count(*) = 21 FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE')
               THEN 1 ELSE 0 END;
             SELECT 1 / CASE WHEN
-              (SELECT count(*) = 12 FROM information_schema.columns
+              (SELECT count(*) = 13 FROM information_schema.columns
                WHERE table_schema = 'public' AND table_name = 'incident_evidence'
                  AND column_name IN ('snapshot_key', 'snapshot_sha256', 'snapshot_size_bytes',
                    'clip_key', 'clip_sha256', 'clip_size_bytes', 'archive_status',
-                   'archive_attempts', 'archive_next_attempt_at', 'archive_lease_until',
+                   'archive_attempts', 'archive_next_attempt_at', 'archive_lease_until', 'archive_lease_token',
                    'archive_last_error', 'archive_verified_at'))
               AND EXISTS (SELECT 1 FROM pg_constraint
                WHERE conname = 'incident_evidence_archive_status_check')
