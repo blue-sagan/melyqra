@@ -8,6 +8,7 @@ on:
   pull_request:
     branches:
       - main
+      - feat/smart-premises-cctv-platform
 
 permissions:
   contents: read
@@ -74,6 +75,8 @@ jobs:
             -c "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;"
           docker exec -i smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
             < supabase/migrations/20261214160000_smartpremises_full_schema_snapshot.sql
+          docker exec -i smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 \
+            < supabase/migrations/20261221090000_r2_evidence_storage.sql
           docker exec smartpremises-schema-db psql -U postgres -d smartpremises -v ON_ERROR_STOP=1 -c "
             SELECT 1 / CASE WHEN
               (SELECT count(*) = 21 FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE')
