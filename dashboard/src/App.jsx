@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { api, apiBlob, clearApiKey, downloadAttendanceCsv, getApiKey, setApiKey } from "./api.js";
 import { findNewIncidents, formatIncidentNotification } from "./device-alerts.js";
+import HoloMosaic from "./HoloMosaic.jsx";
 
 const navigation = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
@@ -45,6 +46,7 @@ function Login({ onLogin }) {
 
   return (
     <div className="login-shell">
+      <div className="login-holo" aria-hidden="true"><HoloMosaic color="#120f17" metalColor="#e8ebf1" spectrum="full" tileSize={1} gap={0.08} scatter={0.3} tilt={0.35} saturation={0.1} intensity={1.25} ripple={0.6} glitter={0.85} sheen={0.8} grain={0.08} speed={0.5} intro={true} mouseInteraction={true} flipOnClick={true} /></div>
       <div className="login-card">
         <div className="brand-mark"><ShieldCheck size={25} /></div>
         <p className="eyebrow">MELYQRA TECH · SECURITY OPERATIONS</p>
@@ -512,11 +514,40 @@ function Modal({title,onClose,children}) {
   return <div className="modal-backdrop" onClick={onClose}><div className="modal" onClick={e=>e.stopPropagation()}><div className="modal-head"><h2>{title}</h2><button className="icon-button" onClick={onClose}><X size={18}/></button></div>{children}</div></div>;
 }
 
+function PublicLanding() {
+  return <main className="public-landing">
+    <header className="landing-nav">
+      <a className="landing-brand" href="/" aria-label="Melyqra Guard home"><span className="landing-brand-mark"><ShieldCheck size={22}/></span><span><b>MELYQRA GUARD</b><small>AI PERIMETER SECURITY</small></span></a>
+      <a className="btn secondary landing-login" href="/login">Administrator sign in <ChevronRight size={15}/></a>
+    </header>
+    <section className="landing-hero">
+      <div className="landing-holo" aria-hidden="true"><HoloMosaic color="#120f17" metalColor="#e8ebf1" spectrum="full" tileSize={1} gap={0.08} scatter={0.3} tilt={0.35} saturation={0.1} intensity={1.25} ripple={0.6} glitter={0.85} sheen={0.8} grain={0.08} speed={0.5} intro={true} mouseInteraction={true} flipOnClick={true}/></div>
+      <div className="landing-hero-content">
+        <p className="eyebrow">INTELLIGENT SECURITY · BUILT FOR REAL-WORLD OPERATIONS</p>
+        <h1>See more. Respond faster. <span>Protect what matters.</span></h1>
+        <p className="landing-lede">Unify perimeter monitoring, AI-assisted camera analytics, incident response and staff operations in one security platform.</p>
+        <div className="landing-actions"><a className="btn primary" href="/login">Access security console <ChevronRight size={16}/></a><a className="landing-text-link" href="#capabilities">Explore capabilities <ArrowDownToLine size={15}/></a></div>
+        <div className="landing-proof"><span><ShieldCheck size={15}/> Privacy-conscious workflows</span><span><Activity size={15}/> Operational visibility</span><span><RadioTower size={15}/> Connected response</span></div>
+      </div>
+      <div className="landing-scroll-cue">SCROLL TO EXPLORE <span/></div>
+    </section>
+    <section className="landing-capabilities" id="capabilities">
+      <p className="eyebrow">ONE CONNECTED SECURITY WORKSPACE</p><h2>From live visibility to coordinated action.</h2>
+      <div className="landing-feature-grid">
+        <article><Camera size={21}/><h3>Camera intelligence</h3><p>Bring camera feeds, monitored zones and AI-assisted event detection into a single operational view.</p></article>
+        <article><Shield size={21}/><h3>Incident management</h3><p>Review alerts, prioritize response and maintain a clear record of security events.</p></article>
+        <article><Users size={21}/><h3>People & attendance</h3><p>Coordinate staff enrollment and attendance workflows with appropriate consent and access controls.</p></article>
+      </div>
+    </section>
+    <footer className="landing-footer"><span>© {new Date().getFullYear()} Melyqra Tech</span><span>AI-enabled perimeter security</span><a href="/login">Administrator access</a></footer>
+  </main>;
+}
+
 export default function App() {
   const [authenticated,setAuthenticated]=useState(Boolean(getApiKey()));
   const [page,setPage]=useState(() => new URLSearchParams(window.location.search).get("page") || "overview");
   function logout(){clearApiKey();localStorage.removeItem("smartpremises.deviceAlerts");setAuthenticated(false);}
-  if(!authenticated)return <Login onLogin={()=>setAuthenticated(true)}/>;
+  if(!authenticated) return window.location.pathname === "/login" ? <Login onLogin={()=>{ window.history.replaceState({}, "", "/"); setAuthenticated(true); }}/> : <PublicLanding/>;
   let content;
   switch(page){
     case "cameras": content=<CameraPage/>;break;
