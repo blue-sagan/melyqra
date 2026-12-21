@@ -137,9 +137,9 @@ fn hmac_sha256(key: &[u8], message: &[u8]) -> Result<Vec<u8>> {
     key_block[..normalized_key.len()].copy_from_slice(&normalized_key);
     let mut inner_pad = [0x36_u8; BLOCK_SIZE];
     let mut outer_pad = [0x5c_u8; BLOCK_SIZE];
-    for index in 0..BLOCK_SIZE {
-        inner_pad[index] ^= key_block[index];
-        outer_pad[index] ^= key_block[index];
+    for (index, key_byte) in key_block.iter().enumerate() {
+        inner_pad[index] ^= *key_byte;
+        outer_pad[index] ^= *key_byte;
     }
     let mut inner = Sha256::new();
     inner.update(inner_pad);
