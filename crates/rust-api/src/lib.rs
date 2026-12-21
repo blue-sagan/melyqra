@@ -1,3 +1,4 @@
+mod archive_lease;
 mod evidence_storage;
 
 use evidence_storage::R2ObjectStore;
