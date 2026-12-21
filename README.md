@@ -92,9 +92,11 @@ When R2 is configured, incoming snapshots are written under the tenant-scoped `p
 
 The `pending-archive/` prefix is intentionally outside the bucket's seven-day `incidents/` lifecycle rule. Evidence remains in the pending prefix until an authorised archive worker confirms the TeraBox copy. The worker API is tenant-scoped and uses a dedicated one-time `archive_worker_api_key` returned by tenant bootstrap:
 - `POST /api/v1/evidence/archive/claim` leases one eligible pending evidence item for five minutes.
-- `GET /api/v1/evidence/archive/{incident_id}/source` returns the leased snapshot after SHA-256 verification.
-- `POST /api/v1/evidence/archive/{incident_id}/complete` accepts the confirmed TeraBox SHA-256, copies and verifies the object under `incidents/{tenant}/{incident}/snapshot.jpg`, marks the archive verified, and removes the pending R2 copy.
-- `POST /api/v1/evidence/archive/{incident_id}/fail` records a bounded error and schedules exponential retry (capped at six hours).
+- `GET /api/v1/evidence/archive/{incident_id}/source` returns the leased snapshot after SHA-256 verification; send the claim's `lease_token` as the `X-Archive-Lease-Token` header.
+- `POST /api/v1/evidence/archive/{incident_id}/complete` accepts `sha256` and `lease_token`, copies and verifies the object under `incidents/{tenant}/{incident}/snapshot.jpg`, marks the archive verified, and removes the pending R2 copy.
+- `POST /api/v1/evidence/archive/{incident_id}/fail` accepts `error` and `lease_token`, records a bounded error, and schedules exponential retry (capped at six hours).
+
+Each claim receives a fresh, unguessable lease token. Source reads, completion, and failure reports must present the current token, so a delayed worker cannot complete or fail a job after another worker has reclaimed its expired lease.
 
 The claim endpoint uses row locking with `SKIP LOCKED` so concurrent workers do not receive the same lease. Expired leases can be reclaimed. The API exposes the archive-worker contract, but the TeraBox OAuth/API client and background worker process still require approved TeraBox developer credentials. Clip upload/capture and full cloud end-to-end verification also remain follow-up work.
 
@@ -118,6 +120,7 @@ All tenant API routes require a tenant-scoped bearer API key. Bootstrap uses a s
 | `GET /api/v1/attendance`, `GET /api/v1/attendance.csv` | Attendance reports and CSV export |
 | `GET /api/v1/incidents`, `PATCH /api/v1/incidents/{id}` | Incident review and status updates |
 | `GET /api/v1/incidents/{id}/evidence` | Authenticated snapshot retrieval |
+| `POST /api/v1/evidence/archive/claim`, `GET /api/v1/evidence/archive/{id}/source`, `POST /api/v1/evidence/archive/{id}/complete`, `POST /api/v1/evidence/archive/{id}/fail` | Tenant-scoped evidence archive worker API; requires the one-time archive worker key and current lease token |
 | `GET/PUT /api/v1/escalation/settings`, `GET/POST /api/v1/escalation/contacts` | Legacy response-policy and contact configuration; not used for mobile-app notification delivery |
 | `GET /api/v1/edge/config` | Edge-only camera configuration with decrypted RTSP URLs |
 | `POST /api/v1/edge/events` | Edge incident ingestion and outbox creation |
