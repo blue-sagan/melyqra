@@ -90,7 +90,13 @@ The Rust API can store incident snapshots in a private Cloudflare R2 bucket usin
 
 When R2 is configured, incoming snapshots are written under the tenant-scoped `pending-archive/{tenant_id}/{incident_id}/snapshot.jpg` key before the incident transaction is committed. The API records the object key, SHA-256 digest, and byte size in `incident_evidence`; the authenticated evidence endpoint retrieves the image from R2. If R2 upload fails, the API returns a retryable service-unavailable response so the edge outbox can retain and retry the event. If R2 is not configured, the existing PostgreSQL bytea storage path remains available for local development and backward compatibility.
 
-The `pending-archive/` prefix is intentionally outside the bucket's seven-day `incidents/` lifecycle rule. Evidence must remain in the pending prefix until a future archive worker confirms the TeraBox copy; only then should it be promoted to `incidents/` for the seven-day R2 retention window. The TeraBox authorisation, archive worker, promotion/deletion workflow, clip uploads, and end-to-end cloud verification are separate follow-up work and are not enabled by this change.
+The `pending-archive/` prefix is intentionally outside the bucket's seven-day `incidents/` lifecycle rule. Evidence remains in the pending prefix until an authorised archive worker confirms the TeraBox copy. The worker API is tenant-scoped and uses a dedicated one-time `archive_worker_api_key` returned by tenant bootstrap:
+- `POST /api/v1/evidence/archive/claim` leases one eligible pending evidence item for five minutes.
+- `GET /api/v1/evidence/archive/{incident_id}/source` returns the leased snapshot after SHA-256 verification.
+- `POST /api/v1/evidence/archive/{incident_id}/complete` accepts the confirmed TeraBox SHA-256, copies and verifies the object under `incidents/{tenant}/{incident}/snapshot.jpg`, marks the archive verified, and removes the pending R2 copy.
+- `POST /api/v1/evidence/archive/{incident_id}/fail` records a bounded error and schedules exponential retry (capped at six hours).
+
+The claim endpoint uses row locking with `SKIP LOCKED` so concurrent workers do not receive the same lease. Expired leases can be reclaimed. The API exposes the archive-worker contract, but the TeraBox OAuth/API client and background worker process still require approved TeraBox developer credentials. Clip upload/capture and full cloud end-to-end verification also remain follow-up work.
 
 Apply `supabase/migrations/20261221090000_r2_evidence_storage.sql` before enabling R2 in a deployed API.
 
