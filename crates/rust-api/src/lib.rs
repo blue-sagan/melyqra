@@ -115,6 +115,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/incidents", get(list_incidents))
         .route("/api/v1/incidents/{id}", patch(update_incident))
         .route("/api/v1/incidents/{id}/evidence", get(incident_evidence))
+        .route("/api/v1/evidence/archive/claim", post(claim_archive_job))
+        .route("/api/v1/evidence/archive/{id}/source", get(archive_source))
+        .route("/api/v1/evidence/archive/{id}/complete", post(complete_archive_job))
+        .route("/api/v1/evidence/archive/{id}/fail", post(fail_archive_job))
         .route(
             "/api/v1/escalation/settings",
             get(get_escalation_settings).put(save_escalation_settings),
@@ -295,6 +299,7 @@ struct BootstrapResponse {
     site_id: Uuid,
     admin_api_key: String,
     edge_api_key: String,
+    archive_worker_api_key: String,
     warning: &'static str,
 }
 
@@ -335,6 +340,7 @@ async fn bootstrap_tenant(
 
     let admin_key = new_api_key();
     let edge_key = new_api_key();
+    let archive_worker_key = new_api_key();
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     let tenant_id: Uuid = sqlx::query_scalar(
         "INSERT INTO public.tenants(name, slug, timezone) VALUES ($1, $2, $3) RETURNING id",
@@ -365,6 +371,7 @@ async fn bootstrap_tenant(
     for (key, label, role) in [
         (&admin_key, "Initial administrator", "admin"),
         (&edge_key, "Initial edge node", "edge"),
+        (&archive_worker_key, "Evidence archive worker", "worker"),
     ] {
         sqlx::query(
             "INSERT INTO public.api_keys(key_hash, tenant_id, label, role, scopes) VALUES ($1, $2, $3, $4, $5)"
@@ -387,6 +394,7 @@ async fn bootstrap_tenant(
             site_id,
             admin_api_key: admin_key,
             edge_api_key: edge_key,
+            archive_worker_api_key: archive_worker_key,
             warning: "API keys are shown once. Store them in a secrets manager; do not put them in the browser or Git.",
         }),
     ))
@@ -1421,6 +1429,210 @@ async fn incident_evidence(
         bytes,
     )
         .into_response())
+}
+
+#[derive(Debug, Deserialize)]
+struct ArchiveCompleteInput {
+    sha256: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ArchiveFailInput {
+    error: String,
+}
+
+async fn claim_archive_job(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let auth = authenticate(&headers, &state).await?;
+    require_role(&auth, &["worker"])?;
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    set_tenant_context(&mut tx, auth.tenant_id).await?;
+    let row = sqlx::query(
+        "WITH candidate AS (
+           SELECT id FROM public.incident_evidence
+           WHERE tenant_id = $1
+             AND snapshot_key IS NOT NULL
+             AND archive_status IN ('pending', 'failed')
+             AND archive_next_attempt_at <= now()
+             AND (archive_lease_until IS NULL OR archive_lease_until < now())
+           ORDER BY created_at ASC
+           FOR UPDATE SKIP LOCKED
+           LIMIT 1
+         )
+         UPDATE public.incident_evidence AS evidence
+         SET archive_lease_until = now() + interval '5 minutes',
+             archive_attempts = evidence.archive_attempts + 1,
+             archive_status = 'pending'
+         FROM candidate
+         WHERE evidence.id = candidate.id
+         RETURNING evidence.incident_id, evidence.snapshot_key,
+                   evidence.snapshot_sha256, evidence.snapshot_size_bytes",
+    )
+    .bind(auth.tenant_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    let job = if let Some(row) = row {
+        Some(json!({
+            "incident_id": row.try_get::<Uuid, _>("incident_id").map_err(|_| ApiError::internal())?,
+            "object_key": row.try_get::<String, _>("snapshot_key").map_err(|_| ApiError::internal())?,
+            "sha256": row.try_get::<Option<String>, _>("snapshot_sha256").map_err(|_| ApiError::internal())?,
+            "size_bytes": row.try_get::<Option<i64>, _>("snapshot_size_bytes").map_err(|_| ApiError::internal())?,
+            "lease_seconds": 300
+        }))
+    } else {
+        None
+    };
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    Ok(Json(json!({ "job": job })))
+}
+
+async fn archive_source(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Response, ApiError> {
+    let auth = authenticate(&headers, &state).await?;
+    require_role(&auth, &["worker"])?;
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    set_tenant_context(&mut tx, auth.tenant_id).await?;
+    let row = sqlx::query(
+        "SELECT snapshot_key, snapshot_sha256, archive_lease_until
+         FROM public.incident_evidence
+         WHERE tenant_id = $1 AND incident_id = $2",
+    )
+    .bind(auth.tenant_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?
+    .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "archive job not found"))?;
+    let key: Option<String> = row.try_get("snapshot_key").map_err(|_| ApiError::internal())?;
+    let expected: Option<String> = row.try_get("snapshot_sha256").map_err(|_| ApiError::internal())?;
+    let lease: Option<chrono::DateTime<chrono::Utc>> = row.try_get("archive_lease_until").map_err(|_| ApiError::internal())?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    if lease.is_none_or(|until| until <= chrono::Utc::now()) {
+        return Err(ApiError::new(StatusCode::CONFLICT, "archive job lease has expired"));
+    }
+    let key = key.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "archive source is unavailable"))?;
+    let store = state.evidence_store.as_ref().ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "R2 evidence storage is not configured"))?;
+    let bytes = store.get(&key).await.map_err(|_| ApiError::new(StatusCode::BAD_GATEWAY, "R2 evidence could not be retrieved"))?;
+    if expected.as_deref().is_some_and(|value| hex::encode(Sha256::digest(&bytes)) != value) {
+        return Err(ApiError::new(StatusCode::BAD_GATEWAY, "R2 evidence failed its integrity check"));
+    }
+    Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "private, no-store")], bytes).into_response())
+}
+
+async fn complete_archive_job(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(input): Json<ArchiveCompleteInput>,
+) -> Result<StatusCode, ApiError> {
+    let auth = authenticate(&headers, &state).await?;
+    require_role(&auth, &["worker"])?;
+    if input.sha256.len() != 64 || !input.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "archive SHA-256 must be 64 hexadecimal characters"));
+    }
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    set_tenant_context(&mut tx, auth.tenant_id).await?;
+    let row = sqlx::query(
+        "SELECT snapshot_key, snapshot_sha256, archive_lease_until
+         FROM public.incident_evidence
+         WHERE tenant_id = $1 AND incident_id = $2
+         FOR UPDATE",
+    )
+    .bind(auth.tenant_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?
+    .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "archive job not found"))?;
+    let source_key: Option<String> = row.try_get("snapshot_key").map_err(|_| ApiError::internal())?;
+    let expected: Option<String> = row.try_get("snapshot_sha256").map_err(|_| ApiError::internal())?;
+    let lease: Option<chrono::DateTime<chrono::Utc>> = row.try_get("archive_lease_until").map_err(|_| ApiError::internal())?;
+    if lease.is_none_or(|until| until <= chrono::Utc::now()) {
+        return Err(ApiError::new(StatusCode::CONFLICT, "archive job lease has expired"));
+    }
+    let source_key = source_key.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "archive source is unavailable"))?;
+    if source_key != pending_snapshot_key(auth.tenant_id, id) {
+        return Err(ApiError::new(StatusCode::CONFLICT, "evidence is not in the pending archive prefix"));
+    }
+    if expected.as_deref() != Some(input.sha256.to_ascii_lowercase().as_str()) {
+        return Err(ApiError::new(StatusCode::CONFLICT, "TeraBox checksum does not match the source evidence"));
+    }
+    let destination_key = retained_snapshot_key(auth.tenant_id, id);
+    let store = state.evidence_store.as_ref().ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "R2 evidence storage is not configured"))?;
+    let copied = store.copy_verified(&source_key, &destination_key).await.map_err(|_| ApiError::new(StatusCode::BAD_GATEWAY, "R2 evidence promotion failed"))?;
+    if hex::encode(Sha256::digest(&copied)) != input.sha256.to_ascii_lowercase() {
+        return Err(ApiError::new(StatusCode::BAD_GATEWAY, "promoted R2 evidence failed its integrity check"));
+    }
+    sqlx::query(
+        "UPDATE public.incident_evidence
+         SET snapshot_key = $3, archive_status = 'verified',
+             archive_verified_at = now(), archive_lease_until = NULL,
+             archive_last_error = NULL
+         WHERE tenant_id = $1 AND incident_id = $2 AND snapshot_key = $4",
+    )
+    .bind(auth.tenant_id)
+    .bind(id)
+    .bind(&destination_key)
+    .bind(&source_key)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    if let Err(error) = store.delete(&source_key).await {
+        tracing::warn!(incident_id = %id, %error, "verified pending R2 object could not be cleaned up");
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn fail_archive_job(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(input): Json<ArchiveFailInput>,
+) -> Result<StatusCode, ApiError> {
+    let auth = authenticate(&headers, &state).await?;
+    require_role(&auth, &["worker"])?;
+    let error = input.error.trim();
+    if error.is_empty() || error.len() > 1000 {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "archive error must contain 1 to 1000 characters"));
+    }
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    set_tenant_context(&mut tx, auth.tenant_id).await?;
+    let attempts: Option<i32> = sqlx::query_scalar(
+        "SELECT archive_attempts FROM public.incident_evidence
+         WHERE tenant_id = $1 AND incident_id = $2
+           AND archive_lease_until > now()
+           AND archive_status = 'pending'",
+    )
+    .bind(auth.tenant_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    let attempts = attempts.ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "archive job lease is missing or expired"))?;
+    let retry_minutes = archive_retry_minutes(attempts);
+    sqlx::query(
+        "UPDATE public.incident_evidence
+         SET archive_status = 'failed', archive_lease_until = NULL,
+             archive_last_error = $3,
+             archive_next_attempt_at = now() + make_interval(mins => $4)
+         WHERE tenant_id = $1 AND incident_id = $2",
+    )
+    .bind(auth.tenant_id)
+    .bind(id)
+    .bind(error)
+    .bind(retry_minutes as i32)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Deserialize)]
