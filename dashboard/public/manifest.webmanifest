@@ -1,7 +1,7 @@
 {
-  "name": "SmartPremises AI Security Operations",
-  "short_name": "SmartPremises",
-  "description": "Mobile security operations and incident response by Melyqra Tech.",
+  "name": "Melyqra Guard — AI Perimeter Security",
+  "short_name": "Melyqra Guard",
+  "description": "AI-enabled perimeter security, camera intelligence and incident response by Melyqra Tech.",
   "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",
