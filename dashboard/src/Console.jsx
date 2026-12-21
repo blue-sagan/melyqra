@@ -1,4 +1,5 @@
 import "./console.css";
+import HoloMosaic from "./HoloMosaic.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity, AlertTriangle, ArrowDownToLine, Bell, BellRing, Camera, Check, ChevronDown, Download, Smartphone,
@@ -678,7 +679,7 @@ function ConsoleApp({ onSignOut }) {
 }
 
 function GoogleSignIn({ error, onStart, busy }) {
-  return <div className="login-shell"><div className="login-card">
+  return <div className="login-shell"><div className="login-holo" aria-hidden="true"><HoloMosaic color="#120f17" metalColor="#e8ebf1" spectrum="full" tileSize={1} gap={0.08} scatter={0.3} tilt={0.35} saturation={0.1} intensity={1.25} ripple={0.6} glitter={0.85} sheen={0.8} grain={0.08} speed={0.5} intro={true} mouseInteraction={true} flipOnClick={true} className="login-holo-canvas"/></div><div className="login-card">
     <img className="brand-mark" src="/icons/melyqra-guard.svg" alt="Melyqra Guard"/>
     <p className="eyebrow">MELYQRA TECH · SECURITY OPERATIONS</p>
     <h1>Melyqra Guard</h1>
@@ -722,7 +723,7 @@ function AccountSetup({ user, onComplete, onSignOut }) {
   }
   function fieldError(name){return fieldErrors[name]?<span id={`setup-${name}-error`} className="field-error" role="alert">{fieldErrors[name]}</span>:null;}
   function fieldProps(name){return {"aria-invalid":Boolean(fieldErrors[name]),"aria-describedby":fieldErrors[name]?`setup-${name}-error`:undefined};}
-  return <div className="login-shell"><div className="login-card onboarding-card">
+  return <div className="login-shell"><div className="login-holo" aria-hidden="true"><HoloMosaic color="#120f17" metalColor="#e8ebf1" spectrum="full" tileSize={1} gap={0.08} scatter={0.3} tilt={0.35} saturation={0.1} intensity={1.25} ripple={0.6} glitter={0.85} sheen={0.8} grain={0.08} speed={0.5} intro={true} mouseInteraction={true} flipOnClick={true} className="login-holo-canvas"/></div><div className="login-card onboarding-card">
     <p className="eyebrow">ACCOUNT SETUP / 01</p><h1>Set up your organisation</h1>
     <p className="muted">Your Google account is ready. Add your organisation and first premises to open your Guard dashboard.</p>
     <form onSubmit={submit} className="stack-form" noValidate>
