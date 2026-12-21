@@ -9,7 +9,7 @@
 - Publisher: Melyqra Tech
 - Publisher website: https://melyqratech.site/
 - Product category: AI-assisted physical security and CCTV analytics
-- Capabilities described on the public product site: CCTV monitoring, perimeter intelligence, camera health alerts and incident workflows.
+- Capabilities described on the public product site: CCTV monitoring, perimeter intelligence, Camera health alerts and incident workflows.
 - Additional development focus: incident escalation and staff attendance workflows.
 
 ## Intended users
