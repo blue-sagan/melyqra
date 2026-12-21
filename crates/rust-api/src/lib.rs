@@ -1,6 +1,7 @@
 mod archive_lease;
 mod evidence_storage;
 
+use archive_lease::lease_token_matches;
 use evidence_storage::R2ObjectStore;
 use aes_gcm::{
     Aes256Gcm, Nonce,
@@ -1435,11 +1436,13 @@ async fn incident_evidence(
 #[derive(Debug, Deserialize)]
 struct ArchiveCompleteInput {
     sha256: String,
+    lease_token: Uuid,
 }
 
 #[derive(Debug, Deserialize)]
 struct ArchiveFailInput {
     error: String,
+    lease_token: Uuid,
 }
 
 async fn claim_archive_job(
@@ -1465,11 +1468,13 @@ async fn claim_archive_job(
          UPDATE public.incident_evidence AS evidence
          SET archive_lease_until = now() + interval '5 minutes',
              archive_attempts = evidence.archive_attempts + 1,
-             archive_status = 'pending'
+             archive_status = 'pending',
+             archive_lease_token = gen_random_uuid()
          FROM candidate
          WHERE evidence.id = candidate.id
          RETURNING evidence.incident_id, evidence.snapshot_key,
-                   evidence.snapshot_sha256, evidence.snapshot_size_bytes",
+                   evidence.snapshot_sha256, evidence.snapshot_size_bytes,
+                   evidence.archive_lease_token",
     )
     .bind(auth.tenant_id)
     .fetch_optional(&mut *tx)
@@ -1481,6 +1486,7 @@ async fn claim_archive_job(
             "object_key": row.try_get::<String, _>("snapshot_key").map_err(|_| ApiError::internal())?,
             "sha256": row.try_get::<Option<String>, _>("snapshot_sha256").map_err(|_| ApiError::internal())?,
             "size_bytes": row.try_get::<Option<i64>, _>("snapshot_size_bytes").map_err(|_| ApiError::internal())?,
+            "lease_token": row.try_get::<Uuid, _>("archive_lease_token").map_err(|_| ApiError::internal())?,
             "lease_seconds": 300
         }))
     } else {
@@ -1499,8 +1505,12 @@ async fn archive_source(
     require_role(&auth, &["worker"])?;
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
+    let token = headers.get("x-archive-lease-token")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "a valid X-Archive-Lease-Token header is required"))?;
     let row = sqlx::query(
-        "SELECT snapshot_key, snapshot_sha256, archive_lease_until
+        "SELECT snapshot_key, snapshot_sha256, archive_lease_until, archive_lease_token
          FROM public.incident_evidence
          WHERE tenant_id = $1 AND incident_id = $2",
     )
@@ -1513,8 +1523,9 @@ async fn archive_source(
     let key: Option<String> = row.try_get("snapshot_key").map_err(|_| ApiError::internal())?;
     let expected: Option<String> = row.try_get("snapshot_sha256").map_err(|_| ApiError::internal())?;
     let lease: Option<chrono::DateTime<chrono::Utc>> = row.try_get("archive_lease_until").map_err(|_| ApiError::internal())?;
+    let current_token: Option<Uuid> = row.try_get("archive_lease_token").map_err(|_| ApiError::internal())?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
-    if lease.is_none_or(|until| until <= chrono::Utc::now()) {
+    if !lease_token_matches(current_token, token) || lease.is_none_or(|until| until <= chrono::Utc::now()) {
         return Err(ApiError::new(StatusCode::CONFLICT, "archive job lease has expired"));
     }
     let key = key.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "archive source is unavailable"))?;
@@ -1540,7 +1551,7 @@ async fn complete_archive_job(
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
     let row = sqlx::query(
-        "SELECT snapshot_key, snapshot_sha256, archive_lease_until
+        "SELECT snapshot_key, snapshot_sha256, archive_lease_until, archive_lease_token
          FROM public.incident_evidence
          WHERE tenant_id = $1 AND incident_id = $2
          FOR UPDATE",
@@ -1554,7 +1565,8 @@ async fn complete_archive_job(
     let source_key: Option<String> = row.try_get("snapshot_key").map_err(|_| ApiError::internal())?;
     let expected: Option<String> = row.try_get("snapshot_sha256").map_err(|_| ApiError::internal())?;
     let lease: Option<chrono::DateTime<chrono::Utc>> = row.try_get("archive_lease_until").map_err(|_| ApiError::internal())?;
-    if lease.is_none_or(|until| until <= chrono::Utc::now()) {
+    let current_token: Option<Uuid> = row.try_get("archive_lease_token").map_err(|_| ApiError::internal())?;
+    if !lease_token_matches(current_token, input.lease_token) || lease.is_none_or(|until| until <= chrono::Utc::now()) {
         return Err(ApiError::new(StatusCode::CONFLICT, "archive job lease has expired"));
     }
     let source_key = source_key.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "archive source is unavailable"))?;
@@ -1574,7 +1586,7 @@ async fn complete_archive_job(
         "UPDATE public.incident_evidence
          SET snapshot_key = $3, archive_status = 'verified',
              archive_verified_at = now(), archive_lease_until = NULL,
-             archive_last_error = NULL
+             archive_lease_token = NULL, archive_last_error = NULL
          WHERE tenant_id = $1 AND incident_id = $2 AND snapshot_key = $4",
     )
     .bind(auth.tenant_id)
@@ -1609,19 +1621,21 @@ async fn fail_archive_job(
         "SELECT archive_attempts FROM public.incident_evidence
          WHERE tenant_id = $1 AND incident_id = $2
            AND archive_lease_until > now()
+           AND archive_lease_token = $3
            AND archive_status = 'pending'",
     )
     .bind(auth.tenant_id)
     .bind(id)
+    .bind(input.lease_token)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|_| ApiError::internal())?;
-    let attempts = attempts.ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "archive job lease is missing or expired"))?;
+    let attempts = attempts.ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "archive job lease is missing, expired, or belongs to another worker"))?;
     let retry_minutes = archive_retry_minutes(attempts);
     sqlx::query(
         "UPDATE public.incident_evidence
          SET archive_status = 'failed', archive_lease_until = NULL,
-             archive_last_error = $3,
+             archive_lease_token = NULL, archive_last_error = $3,
              archive_next_attempt_at = now() + make_interval(mins => $4)
          WHERE tenant_id = $1 AND incident_id = $2",
     )
