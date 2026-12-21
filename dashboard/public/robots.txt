@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /app
+Disallow: /api/
+Disallow: /login
+Disallow: /dashboard
+Disallow: /settings
+
+Sitemap: https://melyqraguard.melyqratech.site/sitemap.xml
