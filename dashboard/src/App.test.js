@@ -35,14 +35,18 @@ describe("public website client portal navigation", () => {
     delete globalThis.IS_REACT_ACT_ENVIRONMENT;
   });
 
-  it("shows prominent client portal links from the public landing page", () => {
+  it("keeps the public landing page inside one full-screen HoloMosaic view", () => {
     act(() => root.render(createElement(App)));
 
+    expect(container.querySelector(".landing-screen")).not.toBeNull();
+    expect(container.querySelector(".landing-holo")).not.toBeNull();
+    expect(container.querySelector(".hero")).not.toBeNull();
+    expect(container.querySelector(".section")).toBeNull();
+    expect(container.querySelector(".footer")).toBeNull();
+
     const portalLinks = [...container.querySelectorAll('a[href="/app"]')];
-    expect(portalLinks.length).toBeGreaterThanOrEqual(3);
     expect(portalLinks.some((link) => link.textContent.includes("Client portal"))).toBe(true);
     expect(portalLinks.some((link) => link.textContent.includes("Client portal sign in"))).toBe(true);
-    expect(portalLinks.some((link) => link.textContent.includes("Sign in with Google"))).toBe(true);
   });
 
   it("routes the client portal URL to the shared authenticated console", () => {

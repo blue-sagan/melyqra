@@ -47,3 +47,54 @@
 .hero-holo-canvas{position:absolute;inset:0;width:100%;height:100%}
 .hero-copy,.hero-visual{position:relative;z-index:1}
 @media(prefers-reduced-motion:reduce){.hero-holo{opacity:.22}}
+
+
+/* Full-viewport HoloMosaic landing — no document scroll on the public home screen. */
+html:has(.landing-screen),body:has(.landing-screen){height:100%;overflow:hidden}
+body:has(.landing-screen){overscroll-behavior:none}
+.landing-screen{position:relative;isolation:isolate;display:flex;flex-direction:column;width:100%;height:100vh;height:100dvh;min-height:0;overflow:hidden;background:#0b1320}
+.landing-holo{position:fixed;inset:0;z-index:0;opacity:1;pointer-events:none;background:#0b1320}
+.landing-holo-canvas{position:absolute;inset:0;width:100%;height:100%}
+.landing-vignette{position:fixed;inset:0;z-index:1;pointer-events:none;background:linear-gradient(90deg,rgba(7,14,24,.88) 0%,rgba(7,14,24,.65) 46%,rgba(7,14,24,.18) 100%),linear-gradient(0deg,rgba(7,14,24,.48),transparent 30%,transparent 75%,rgba(7,14,24,.42))}
+.landing-nav{position:relative;z-index:4;flex:0 0 76px;display:flex;align-items:center;justify-content:space-between;width:100%;padding:0 clamp(20px,5vw,72px);border-bottom:1px solid rgba(226,232,240,.13);background:rgba(7,14,24,.18);backdrop-filter:blur(8px)}
+.landing-nav nav{display:flex;align-items:center;gap:clamp(14px,2.5vw,32px)}
+.landing-nav nav>a:not(.nav-portal){font-size:10px;color:#c0cbd7}
+.landing-nav .nav-portal{display:flex;align-items:center;gap:8px;padding:11px 14px;border:1px solid rgba(245,158,11,.55);color:#ffd17a;font-size:10px;font-weight:750}
+.landing-main{position:relative;z-index:2;flex:1;min-height:0;display:flex;align-items:center;width:100%}
+.landing-screen .hero{width:min(1280px,100%);height:100%;min-height:0;max-width:none;margin:0 auto;padding:clamp(20px,4vh,52px) clamp(20px,5vw,72px);grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr);gap:clamp(22px,4vw,64px);align-items:center}
+.landing-screen .hero-copy{max-width:650px}
+.landing-screen .hero h1{font-size:clamp(46px,5.4vw,76px);margin-bottom:clamp(14px,2.2vh,24px)}
+.landing-screen .lede{font-size:clamp(12px,1vw,14px);line-height:1.75;margin-bottom:clamp(16px,2.4vh,28px);color:#c0cbd7}
+.landing-screen .hero-proof{margin-top:clamp(18px,3vh,34px)}
+.landing-screen .hero-visual{width:100%;max-width:720px;min-width:0}
+.landing-screen .view-scene{height:clamp(190px,31vh,315px)}
+.landing-screen .viewport{background:rgba(12,25,38,.72);backdrop-filter:blur(10px);border-color:rgba(201,216,228,.42)}
+.landing-screen .hero-visual>small{color:#c0cbd7}
+.landing-bottom{position:relative;z-index:3;flex:0 0 34px;display:flex;align-items:center;justify-content:space-between;padding:0 clamp(20px,5vw,72px);border-top:1px solid rgba(226,232,240,.12);color:#a8b6c5;font:8px var(--mono);letter-spacing:.14em}
+.landing-bottom span:last-child{display:flex;align-items:center;gap:9px}
+.landing-bottom i{width:3px;height:3px;border-radius:50%;background:var(--amber)}
+@media(max-width:760px){
+ .landing-nav{flex-basis:64px;padding-inline:18px}
+ .landing-nav nav{gap:12px}
+ .landing-nav nav>a:not(.nav-portal){display:none}
+ .landing-nav .nav-portal{padding:9px 11px}
+ .landing-main{align-items:center}
+ .landing-screen .hero{display:flex;align-items:center;padding:18px 22px;gap:0}
+ .landing-screen .hero-copy{max-width:620px}
+ .landing-screen .hero h1{font-size:clamp(42px,10vw,62px)}
+ .landing-screen .hero-visual{position:absolute;right:-12%;bottom:4%;width:72%;opacity:.2;z-index:-1;pointer-events:none}
+ .landing-screen .hero-visual>small{display:none}
+ .landing-screen .hero-proof{flex-direction:column;gap:10px}
+ .landing-vignette{background:linear-gradient(90deg,rgba(7,14,24,.88),rgba(7,14,24,.5)),linear-gradient(0deg,rgba(7,14,24,.5),transparent 65%)}
+ .landing-bottom{flex-basis:30px;padding-inline:18px;font-size:7px}
+}
+@media(max-height:650px) and (min-width:761px){
+ .landing-nav{flex-basis:60px}
+ .landing-screen .hero{padding-block:12px}
+ .landing-screen .hero h1{font-size:clamp(38px,5vh,54px);margin-bottom:12px}
+ .landing-screen .lede{font-size:11px;line-height:1.55;margin-bottom:12px}
+ .landing-screen .hero-proof{margin-top:12px}
+ .landing-screen .view-scene{height:190px}
+ .landing-bottom{flex-basis:26px}
+}
+@media(prefers-reduced-motion:reduce){.landing-holo{opacity:.8}}
