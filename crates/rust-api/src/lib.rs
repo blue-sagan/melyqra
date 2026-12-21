@@ -566,6 +566,7 @@ async fn ingest_event(
     }
 
     if let Some(bytes) = snapshot {
+        let snapshot_size_bytes = snapshot_key.as_ref().map(|_| bytes.len() as i64);
         sqlx::query(
             "INSERT INTO public.incident_evidence(tenant_id, incident_id, snapshot_bytes, snapshot_key, snapshot_sha256, snapshot_size_bytes, mime_type) \
              SELECT $1, $2, $3, $4, $5, $6, 'image/jpeg' \
@@ -576,7 +577,7 @@ async fn ingest_event(
         .bind(if snapshot_key.is_some() { None::<Vec<u8>> } else { Some(bytes) })
         .bind(&snapshot_key)
         .bind(&snapshot_sha256)
-        .bind(snapshot_key.as_ref().map(|_| bytes.len() as i64))
+        .bind(snapshot_size_bytes)
         .execute(&mut *tx)
         .await
         .map_err(|_| ApiError::internal())?;
