@@ -684,7 +684,7 @@ function GoogleSignIn({ error, onStart, busy }) {
     <p className="eyebrow">MELYQRA TECH · SECURITY OPERATIONS</p>
     <h1>Melyqra Guard</h1>
     <p className="muted">Create your account or sign in securely with Google. You will set up your organisation after signing in.</p>
-    {Object.keys(fieldErrors).length>0 && <div className="alert error" role="alert">Please correct the highlighted fields: {Object.keys(fieldErrors).map(name=>name.replaceAll("_"," ")).join(", ")}.</div>}
+    
       {error && <div className="alert error" role="alert"><strong>Submission failed:</strong> {error}</div>}
     <button className="btn primary full" disabled={busy} onClick={onStart}>
       {busy ? <LoaderCircle className="spin" size={16}/> : <ShieldCheck size={16}/>} Continue with Google
