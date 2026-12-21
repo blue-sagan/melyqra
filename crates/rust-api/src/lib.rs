@@ -1622,7 +1622,8 @@ async fn fail_archive_job(
          WHERE tenant_id = $1 AND incident_id = $2
            AND archive_lease_until > now()
            AND archive_lease_token = $3
-           AND archive_status = 'pending'",
+           AND archive_status = 'pending'
+         FOR UPDATE",
     )
     .bind(auth.tenant_id)
     .bind(id)
