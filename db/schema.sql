@@ -281,6 +281,11 @@ CREATE TABLE IF NOT EXISTS incident_evidence (
   clip_size_bytes bigint,
   archive_status text NOT NULL DEFAULT 'pending'
     CHECK (archive_status IN ('pending', 'verified', 'failed')),
+  archive_attempts integer NOT NULL DEFAULT 0 CHECK (archive_attempts >= 0),
+  archive_next_attempt_at timestamptz NOT NULL DEFAULT now(),
+  archive_lease_until timestamptz,
+  archive_last_error text,
+  archive_verified_at timestamptz,
   mime_type text NOT NULL DEFAULT 'image/jpeg',
   created_at timestamptz NOT NULL DEFAULT now(),
   FOREIGN KEY (tenant_id, incident_id) REFERENCES incidents(tenant_id, id) ON DELETE CASCADE,
