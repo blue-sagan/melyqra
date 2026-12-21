@@ -2147,6 +2147,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pending_and_retained_evidence_keys_are_tenant_scoped_and_deterministic() {
+        let tenant = Uuid::parse_str("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").unwrap();
+        let incident = Uuid::parse_str("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb").unwrap();
+        assert_eq!(
+            pending_snapshot_key(tenant, incident),
+            "pending-archive/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/snapshot.jpg"
+        );
+        assert_eq!(
+            retained_snapshot_key(tenant, incident),
+            "incidents/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/snapshot.jpg"
+        );
+    }
+
+    #[test]
+    fn archive_retry_backoff_is_bounded_and_increases() {
+        assert_eq!(archive_retry_minutes(1), 5);
+        assert_eq!(archive_retry_minutes(2), 10);
+        assert_eq!(archive_retry_minutes(3), 20);
+        assert_eq!(archive_retry_minutes(20), 360);
+    }
+
+    #[test]
     fn end_of_day_includes_the_final_nanosecond() {
         assert_eq!(
             end_of_day(),
