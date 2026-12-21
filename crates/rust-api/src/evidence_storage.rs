@@ -66,6 +66,17 @@ impl R2ObjectStore {
         ensure_success(response, "R2 object upload")
     }
 
+    /// Uploads an object and verifies it with an authenticated read-back before
+    /// the database is allowed to reference it.
+    pub async fn put_verified(&self, key: &str, content_type: &str, bytes: &[u8]) -> Result<()> {
+        self.put(key, content_type, bytes).await?;
+        let stored = self.get(key).await?;
+        if stored != bytes {
+            bail!("R2 read-after-write verification failed");
+        }
+        Ok(())
+    }
+
     pub async fn get(&self, key: &str) -> Result<Vec<u8>> {
         validate_object_key(key)?;
         let url = format!("{}/{}/{}", self.endpoint, self.bucket, key);
