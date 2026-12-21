@@ -71,7 +71,7 @@ impl R2ObjectStore {
     pub async fn put_verified(&self, key: &str, content_type: &str, bytes: &[u8]) -> Result<()> {
         self.put(key, content_type, bytes).await?;
         let stored = self.get(key).await?;
-        if stored != bytes {
+        if stored.as_slice() != bytes {
             bail!("R2 read-after-write verification failed");
         }
         Ok(())
