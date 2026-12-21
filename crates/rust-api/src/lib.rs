@@ -1,3 +1,6 @@
+mod evidence_storage;
+
+use evidence_storage::R2ObjectStore;
 use aes_gcm::{
     Aes256Gcm, Nonce,
     aead::{Aead, KeyInit},
@@ -27,6 +30,7 @@ pub struct AppState {
     inference_client: reqwest::Client,
     inference_url: String,
     inference_token: String,
+    evidence_store: Option<R2ObjectStore>,
 }
 
 impl AppState {
@@ -55,6 +59,7 @@ impl AppState {
         if inference_token.len() < 32 {
             anyhow::bail!("INFERENCE_API_TOKEN must contain at least 32 bytes");
         }
+        let evidence_store = R2ObjectStore::from_env()?;
         let inference_client = reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(5))
             .timeout(std::time::Duration::from_secs(45))
@@ -67,6 +72,7 @@ impl AppState {
             inference_client,
             inference_url,
             inference_token,
+            evidence_store,
         })
     }
 }
