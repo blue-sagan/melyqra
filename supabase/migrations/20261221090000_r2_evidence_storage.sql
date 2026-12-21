@@ -12,6 +12,7 @@ ALTER TABLE public.incident_evidence
   ADD COLUMN IF NOT EXISTS archive_attempts integer NOT NULL DEFAULT 0 CHECK (archive_attempts >= 0),
   ADD COLUMN IF NOT EXISTS archive_next_attempt_at timestamptz NOT NULL DEFAULT now(),
   ADD COLUMN IF NOT EXISTS archive_lease_until timestamptz,
+  ADD COLUMN IF NOT EXISTS archive_lease_token uuid,
   ADD COLUMN IF NOT EXISTS archive_last_error text,
   ADD COLUMN IF NOT EXISTS archive_verified_at timestamptz;
 
