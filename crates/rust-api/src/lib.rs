@@ -264,6 +264,19 @@ async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiError> 
     Ok(Json(json!({ "ok": true, "service": "smartpremises-api" })))
 }
 
+fn pending_snapshot_key(tenant_id: Uuid, incident_id: Uuid) -> String {
+    format!("pending-archive/{tenant_id}/{incident_id}/snapshot.jpg")
+}
+
+fn retained_snapshot_key(tenant_id: Uuid, incident_id: Uuid) -> String {
+    format!("incidents/{tenant_id}/{incident_id}/snapshot.jpg")
+}
+
+fn archive_retry_minutes(attempts: i32) -> i64 {
+    let exponent = attempts.saturating_sub(1).clamp(0, 7) as u32;
+    (5_i64.saturating_mul(1_i64 << exponent)).min(360)
+}
+
 #[derive(Debug, Deserialize)]
 struct BootstrapRequest {
     name: String,
@@ -511,7 +524,7 @@ async fn ingest_event(
     let mut snapshot_key: Option<String> = None;
     let mut snapshot_sha256: Option<String> = None;
     if let (Some(bytes), Some(store)) = (snapshot.as_ref(), state.evidence_store.as_ref()) {
-        let key = format!("pending-archive/{}/{}/snapshot.jpg", auth.tenant_id, event.id);
+        let key = pending_snapshot_key(auth.tenant_id, event.id);
         store.put_verified(&key, "image/jpeg", bytes).await.map_err(|_| {
             ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "evidence storage is unavailable; event remains queued for retry")
         })?;
