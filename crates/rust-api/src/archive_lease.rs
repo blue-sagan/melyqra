@@ -1,3 +1,10 @@
+use uuid::Uuid;
+
+/// True only when the supplied worker token is the token for the active lease.
+pub fn lease_token_matches(current: Option<Uuid>, supplied: Uuid) -> bool {
+    current == Some(supplied)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
