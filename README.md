@@ -84,6 +84,16 @@ The service deliberately does not download models automatically. The required in
 
 A face model must pass the hash-bound commercial license manifest checks and have `FACE_MODEL_LICENSE_ACCEPTED=true`. The object model independently requires `OBJECT_MODEL_LICENSE_ACCEPTED=true`. Liveness is fail-closed by default: with `BIOMETRIC_REQUIRE_LIVENESS=true`, attendance is not marked verified when the liveness model is absent or returns a score below `LIVENESS_THRESHOLD`.
 
+## Incident evidence storage
+
+The Rust API can store incident snapshots in a private Cloudflare R2 bucket using S3-compatible SigV4 authentication. Configure the server-only `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, and `R2_SECRET_ACCESS_KEY` values in the API runtime. Do not expose these values to Vite or the dashboard.
+
+When R2 is configured, incoming snapshots are written under the tenant-scoped `pending-archive/{tenant_id}/{incident_id}/snapshot.jpg` key before the incident transaction is committed. The API records the object key, SHA-256 digest, and byte size in `incident_evidence`; the authenticated evidence endpoint retrieves the image from R2. If R2 upload fails, the API returns a retryable service-unavailable response so the edge outbox can retain and retry the event. If R2 is not configured, the existing PostgreSQL bytea storage path remains available for local development and backward compatibility.
+
+The `pending-archive/` prefix is intentionally outside the bucket's seven-day `incidents/` lifecycle rule. Evidence must remain in the pending prefix until a future archive worker confirms the TeraBox copy; only then should it be promoted to `incidents/` for the seven-day R2 retention window. The TeraBox authorisation, archive worker, promotion/deletion workflow, clip uploads, and end-to-end cloud verification are separate follow-up work and are not enabled by this change.
+
+Apply `supabase/migrations/20261221090000_r2_evidence_storage.sql` before enabling R2 in a deployed API.
+
 ## API routes
 
 All tenant API routes require a tenant-scoped bearer API key. Bootstrap uses a separate one-time bootstrap token.
