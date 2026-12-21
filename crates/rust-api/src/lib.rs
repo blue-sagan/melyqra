@@ -512,7 +512,7 @@ async fn ingest_event(
     let mut snapshot_sha256: Option<String> = None;
     if let (Some(bytes), Some(store)) = (snapshot.as_ref(), state.evidence_store.as_ref()) {
         let key = format!("pending-archive/{}/{}/snapshot.jpg", auth.tenant_id, event.id);
-        store.put(&key, "image/jpeg", bytes).await.map_err(|_| {
+        store.put_verified(&key, "image/jpeg", bytes).await.map_err(|_| {
             ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "evidence storage is unavailable; event remains queued for retry")
         })?;
         snapshot_sha256 = Some(hex::encode(Sha256::digest(bytes)));
