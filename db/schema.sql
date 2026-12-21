@@ -284,6 +284,7 @@ CREATE TABLE IF NOT EXISTS incident_evidence (
   archive_attempts integer NOT NULL DEFAULT 0 CHECK (archive_attempts >= 0),
   archive_next_attempt_at timestamptz NOT NULL DEFAULT now(),
   archive_lease_until timestamptz,
+  archive_lease_token uuid,
   archive_last_error text,
   archive_verified_at timestamptz,
   mime_type text NOT NULL DEFAULT 'image/jpeg',
