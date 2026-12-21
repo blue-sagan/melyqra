@@ -77,6 +77,23 @@ impl R2ObjectStore {
         Ok(())
     }
 
+    /// Copies an object to a new key and verifies the destination by reading it back.
+    pub async fn copy_verified(&self, source_key: &str, destination_key: &str) -> Result<Vec<u8>> {
+        validate_object_key(source_key)?;
+        validate_object_key(destination_key)?;
+        let bytes = self.get(source_key).await?;
+        self.put_verified(destination_key, "image/jpeg", &bytes).await?;
+        Ok(bytes)
+    }
+
+    /// Deletes an object after its replacement has been durably verified.
+    pub async fn delete(&self, key: &str) -> Result<()> {
+        validate_object_key(key)?;
+        let url = format!("{}/{}/{}", self.endpoint, self.bucket, key);
+        let response = self.signed_request(Method::DELETE, &url, &[], "application/octet-stream").await?;
+        ensure_success(response, "R2 object deletion")
+    }
+
     pub async fn get(&self, key: &str) -> Result<Vec<u8>> {
         validate_object_key(key)?;
         let url = format!("{}/{}/{}", self.endpoint, self.bucket, key);
