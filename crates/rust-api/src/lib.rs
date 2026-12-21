@@ -1458,8 +1458,8 @@ async fn claim_archive_job(
              AND archive_next_attempt_at <= now()
              AND (archive_lease_until IS NULL OR archive_lease_until < now())
            ORDER BY created_at ASC
-           FOR UPDATE SKIP LOCKED
            LIMIT 1
+           FOR UPDATE SKIP LOCKED
          )
          UPDATE public.incident_evidence AS evidence
          SET archive_lease_until = now() + interval '5 minutes',
