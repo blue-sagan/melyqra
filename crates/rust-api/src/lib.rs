@@ -1375,7 +1375,7 @@ async fn incident_evidence(
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
     let row = sqlx::query(
-        "SELECT snapshot_bytes, snapshot_key FROM public.incident_evidence \
+        "SELECT snapshot_bytes, snapshot_key, snapshot_sha256 FROM public.incident_evidence \
          WHERE tenant_id = $1 AND incident_id = $2 ORDER BY created_at DESC LIMIT 1",
     )
     .bind(auth.tenant_id)
@@ -1388,10 +1388,15 @@ async fn incident_evidence(
         .try_get("snapshot_bytes")
         .map_err(|_| ApiError::internal())?;
     let object_key: Option<String> = row.try_get("snapshot_key").map_err(|_| ApiError::internal())?;
+    let expected_sha256: Option<String> = row.try_get("snapshot_sha256").map_err(|_| ApiError::internal())?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
     let bytes = if let Some(key) = object_key {
         let store = state.evidence_store.as_ref().ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "evidence storage is not configured"))?;
-        store.get(&key).await.map_err(|_| ApiError::new(StatusCode::BAD_GATEWAY, "stored evidence could not be retrieved"))?
+        let object_bytes = store.get(&key).await.map_err(|_| ApiError::new(StatusCode::BAD_GATEWAY, "stored evidence could not be retrieved"))?;
+        if expected_sha256.as_deref().is_some_and(|expected| hex::encode(Sha256::digest(&object_bytes)) != expected) {
+            return Err(ApiError::new(StatusCode::BAD_GATEWAY, "stored evidence failed its integrity check"));
+        }
+        object_bytes
     } else {
         bytes.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "snapshot not found"))?
     };
