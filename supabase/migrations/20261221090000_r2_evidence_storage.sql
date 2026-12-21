@@ -8,7 +8,12 @@ ALTER TABLE public.incident_evidence
   ADD COLUMN IF NOT EXISTS clip_key text,
   ADD COLUMN IF NOT EXISTS clip_sha256 text,
   ADD COLUMN IF NOT EXISTS clip_size_bytes bigint,
-  ADD COLUMN IF NOT EXISTS archive_status text NOT NULL DEFAULT 'pending';
+  ADD COLUMN IF NOT EXISTS archive_status text NOT NULL DEFAULT 'pending',
+  ADD COLUMN IF NOT EXISTS archive_attempts integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS archive_next_attempt_at timestamptz NOT NULL DEFAULT now(),
+  ADD COLUMN IF NOT EXISTS archive_lease_until timestamptz,
+  ADD COLUMN IF NOT EXISTS archive_last_error text,
+  ADD COLUMN IF NOT EXISTS archive_verified_at timestamptz;
 
 DO $$
 BEGIN
