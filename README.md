@@ -84,6 +84,24 @@ The service deliberately does not download models automatically. The required in
 
 A face model must pass the hash-bound commercial license manifest checks and have `FACE_MODEL_LICENSE_ACCEPTED=true`. The object model independently requires `OBJECT_MODEL_LICENSE_ACCEPTED=true`. Liveness is fail-closed by default: with `BIOMETRIC_REQUIRE_LIVENESS=true`, attendance is not marked verified when the liveness model is absent or returns a score below `LIVENESS_THRESHOLD`.
 
+## Incident evidence storage
+
+The Rust API can store incident snapshots in a private Cloudflare R2 bucket using S3-compatible SigV4 authentication. Configure the server-only `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, and `R2_SECRET_ACCESS_KEY` values in the API runtime. Do not expose these values to Vite or the dashboard.
+
+When R2 is configured, incoming snapshots are written under the tenant-scoped `pending-archive/{tenant_id}/{incident_id}/snapshot.jpg` key before the incident transaction is committed. The API records the object key, SHA-256 digest, and byte size in `incident_evidence`; the authenticated evidence endpoint retrieves the image from R2. If R2 upload fails, the API returns a retryable service-unavailable response so the edge outbox can retain and retry the event. If R2 is not configured, the existing PostgreSQL bytea storage path remains available for local development and backward compatibility.
+
+The `pending-archive/` prefix is intentionally outside the bucket's seven-day `incidents/` lifecycle rule. Evidence remains in the pending prefix until an authorised archive worker confirms the TeraBox copy. The worker API is tenant-scoped and uses a dedicated one-time `archive_worker_api_key` returned by tenant bootstrap:
+- `POST /api/v1/evidence/archive/claim` leases one eligible pending evidence item for five minutes.
+- `GET /api/v1/evidence/archive/{incident_id}/source` returns the leased snapshot after SHA-256 verification; send the claim's `lease_token` as the `X-Archive-Lease-Token` header.
+- `POST /api/v1/evidence/archive/{incident_id}/complete` accepts `sha256` and `lease_token`, copies and verifies the object under `incidents/{tenant}/{incident}/snapshot.jpg`, marks the archive verified, and removes the pending R2 copy.
+- `POST /api/v1/evidence/archive/{incident_id}/fail` accepts `error` and `lease_token`, records a bounded error, and schedules exponential retry (capped at six hours).
+
+Each claim receives a fresh, unguessable lease token. Source reads, completion, and failure reports must present the current token, so a delayed worker cannot complete or fail a job after another worker has reclaimed its expired lease.
+
+The claim endpoint uses row locking with `SKIP LOCKED` so concurrent workers do not receive the same lease. Expired leases can be reclaimed. The API exposes the archive-worker contract, but the TeraBox OAuth/API client and background worker process still require approved TeraBox developer credentials. Clip upload/capture and full cloud end-to-end verification also remain follow-up work.
+
+Apply `supabase/migrations/20261221090000_r2_evidence_storage.sql` before enabling R2 in a deployed API.
+
 ## API routes
 
 All tenant API routes require a tenant-scoped bearer API key. Bootstrap uses a separate one-time bootstrap token.
@@ -102,6 +120,7 @@ All tenant API routes require a tenant-scoped bearer API key. Bootstrap uses a s
 | `GET /api/v1/attendance`, `GET /api/v1/attendance.csv` | Attendance reports and CSV export |
 | `GET /api/v1/incidents`, `PATCH /api/v1/incidents/{id}` | Incident review and status updates |
 | `GET /api/v1/incidents/{id}/evidence` | Authenticated snapshot retrieval |
+| `POST /api/v1/evidence/archive/claim`, `GET /api/v1/evidence/archive/{id}/source`, `POST /api/v1/evidence/archive/{id}/complete`, `POST /api/v1/evidence/archive/{id}/fail` | Tenant-scoped evidence archive worker API; requires the one-time archive worker key and current lease token |
 | `GET/PUT /api/v1/escalation/settings`, `GET/POST /api/v1/escalation/contacts` | Legacy response-policy and contact configuration; not used for mobile-app notification delivery |
 | `GET /api/v1/edge/config` | Edge-only camera configuration with decrypted RTSP URLs |
 | `POST /api/v1/edge/events` | Edge incident ingestion and outbox creation |

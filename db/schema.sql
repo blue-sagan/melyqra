@@ -273,6 +273,20 @@ CREATE TABLE IF NOT EXISTS incident_evidence (
   incident_id uuid NOT NULL,
   snapshot_bytes bytea,
   clip_bytes bytea,
+  snapshot_key text,
+  snapshot_sha256 text,
+  snapshot_size_bytes bigint,
+  clip_key text,
+  clip_sha256 text,
+  clip_size_bytes bigint,
+  archive_status text NOT NULL DEFAULT 'pending'
+    CHECK (archive_status IN ('pending', 'verified', 'failed')),
+  archive_attempts integer NOT NULL DEFAULT 0 CHECK (archive_attempts >= 0),
+  archive_next_attempt_at timestamptz NOT NULL DEFAULT now(),
+  archive_lease_until timestamptz,
+  archive_lease_token uuid,
+  archive_last_error text,
+  archive_verified_at timestamptz,
   mime_type text NOT NULL DEFAULT 'image/jpeg',
   created_at timestamptz NOT NULL DEFAULT now(),
   FOREIGN KEY (tenant_id, incident_id) REFERENCES incidents(tenant_id, id) ON DELETE CASCADE,
@@ -280,6 +294,8 @@ CREATE TABLE IF NOT EXISTS incident_evidence (
 );
 CREATE INDEX IF NOT EXISTS incident_evidence_tenant_incident_idx
   ON incident_evidence(tenant_id, incident_id);
+CREATE INDEX IF NOT EXISTS incident_evidence_archive_pending_idx
+  ON incident_evidence(created_at) WHERE archive_status = 'pending';
 
 CREATE TABLE IF NOT EXISTS camera_voice_cooldowns (
   tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
