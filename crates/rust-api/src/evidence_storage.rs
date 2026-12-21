@@ -1,11 +1,8 @@
 use anyhow::{Context, Result, bail};
 use chrono::Utc;
-use hmac::{Hmac, Mac};
 use reqwest::{Client, Method, Response};
 use sha2::{Digest, Sha256};
 use std::{env, sync::Arc, time::Duration};
-
-type HmacSha256 = Hmac<Sha256>;
 
 #[derive(Clone)]
 pub struct R2ObjectStore {
@@ -130,9 +127,28 @@ impl R2ObjectStore {
 }
 
 fn hmac_sha256(key: &[u8], message: &[u8]) -> Result<Vec<u8>> {
-    let mut mac = HmacSha256::new_from_slice(key).context("invalid HMAC key")?;
-    mac.update(message);
-    Ok(mac.finalize().into_bytes().to_vec())
+    const BLOCK_SIZE: usize = 64;
+    let normalized_key = if key.len() > BLOCK_SIZE {
+        Sha256::digest(key).to_vec()
+    } else {
+        key.to_vec()
+    };
+    let mut key_block = [0_u8; BLOCK_SIZE];
+    key_block[..normalized_key.len()].copy_from_slice(&normalized_key);
+    let mut inner_pad = [0x36_u8; BLOCK_SIZE];
+    let mut outer_pad = [0x5c_u8; BLOCK_SIZE];
+    for index in 0..BLOCK_SIZE {
+        inner_pad[index] ^= key_block[index];
+        outer_pad[index] ^= key_block[index];
+    }
+    let mut inner = Sha256::new();
+    inner.update(inner_pad);
+    inner.update(message);
+    let inner_hash = inner.finalize();
+    let mut outer = Sha256::new();
+    outer.update(outer_pad);
+    outer.update(inner_hash);
+    Ok(outer.finalize().to_vec())
 }
 
 fn ensure_success(response: Response, operation: &str) -> Result<()> {
