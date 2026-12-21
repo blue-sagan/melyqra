@@ -66,7 +66,7 @@ impl R2ObjectStore {
         validate_object_key(key)?;
         let url = format!("{}/{}/{}", self.endpoint, self.bucket, key);
         let response = self.signed_request(Method::PUT, &url, bytes, content_type).await?;
-        ensure_success(response, "R2 object upload").await
+        ensure_success(response, "R2 object upload")
     }
 
     pub async fn get(&self, key: &str) -> Result<Vec<u8>> {
