@@ -50,7 +50,7 @@ function Login({ onLogin }) {
       <div className="login-card">
         <div className="brand-mark"><ShieldCheck size={25} /></div>
         <p className="eyebrow">MELYQRA TECH · SECURITY OPERATIONS</p>
-        <h1>SmartPremises AI</h1>
+        <h1>Melyqra Guard</h1>
         <p className="muted">Sign in with the administrator API key created when you bootstrapped your tenant.</p>
         <form onSubmit={submit} className="stack-form">
           <label>Administrator API key
