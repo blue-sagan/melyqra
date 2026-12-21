@@ -508,6 +508,17 @@ async fn ingest_event(
         ));
     }
 
+    let mut snapshot_key: Option<String> = None;
+    let mut snapshot_sha256: Option<String> = None;
+    if let (Some(bytes), Some(store)) = (snapshot.as_ref(), state.evidence_store.as_ref()) {
+        let key = format!("pending-archive/{}/{}/snapshot.jpg", auth.tenant_id, event.id);
+        store.put(&key, "image/jpeg", bytes).await.map_err(|_| {
+            ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "evidence storage is unavailable; event remains queued for retry")
+        })?;
+        snapshot_sha256 = Some(hex::encode(Sha256::digest(bytes)));
+        snapshot_key = Some(key);
+    }
+
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
     let inserted = sqlx::query(
@@ -556,13 +567,16 @@ async fn ingest_event(
 
     if let Some(bytes) = snapshot {
         sqlx::query(
-            "INSERT INTO public.incident_evidence(tenant_id, incident_id, snapshot_bytes, mime_type) \
-             SELECT $1, $2, $3, 'image/jpeg' \
+            "INSERT INTO public.incident_evidence(tenant_id, incident_id, snapshot_bytes, snapshot_key, snapshot_sha256, snapshot_size_bytes, mime_type) \
+             SELECT $1, $2, $3, $4, $5, $6, 'image/jpeg' \
              WHERE NOT EXISTS (SELECT 1 FROM public.incident_evidence WHERE tenant_id = $1 AND incident_id = $2)"
         )
         .bind(auth.tenant_id)
         .bind(event.id)
-        .bind(bytes)
+        .bind(if snapshot_key.is_some() { None::<Vec<u8>> } else { Some(bytes) })
+        .bind(&snapshot_key)
+        .bind(&snapshot_sha256)
+        .bind(snapshot_key.as_ref().map(|_| bytes.len() as i64))
         .execute(&mut *tx)
         .await
         .map_err(|_| ApiError::internal())?;
@@ -1360,7 +1374,7 @@ async fn incident_evidence(
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     set_tenant_context(&mut tx, auth.tenant_id).await?;
     let row = sqlx::query(
-        "SELECT snapshot_bytes, clip_bytes FROM public.incident_evidence \
+        "SELECT snapshot_bytes, snapshot_key FROM public.incident_evidence \
          WHERE tenant_id = $1 AND incident_id = $2 ORDER BY created_at DESC LIMIT 1",
     )
     .bind(auth.tenant_id)
@@ -1372,8 +1386,14 @@ async fn incident_evidence(
     let bytes: Option<Vec<u8>> = row
         .try_get("snapshot_bytes")
         .map_err(|_| ApiError::internal())?;
-    let bytes = bytes.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "snapshot not found"))?;
+    let object_key: Option<String> = row.try_get("snapshot_key").map_err(|_| ApiError::internal())?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
+    let bytes = if let Some(key) = object_key {
+        let store = state.evidence_store.as_ref().ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "evidence storage is not configured"))?;
+        store.get(&key).await.map_err(|_| ApiError::new(StatusCode::BAD_GATEWAY, "stored evidence could not be retrieved"))?
+    } else {
+        bytes.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "snapshot not found"))?
+    };
     Ok((
         [
             (header::CONTENT_TYPE, "image/jpeg"),
