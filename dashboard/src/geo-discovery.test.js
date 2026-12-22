@@ -29,5 +29,16 @@ describe("Melyqra Guard public discovery assets", () => {
     expect(html).toContain('property="og:image:width" content="512"');
     expect(html).toContain('property="og:image"');
     expect(html).toContain('application/ld+json');
+    const description = html.match(/name="description" content="([^"]+)"/)?.[1] ?? "";
+    expect(description.length).toBeGreaterThan(0);
+    expect(description.length).toBeLessThanOrEqual(160);
+    const h1s = html.match(/<h1\b/gi) ?? [];
+    expect(h1s).toHaveLength(1);
+    expect(html).toContain("Melyqra Guard is an AI security analytics project in development");
+    expect(html).toContain("Production use depends on compatible camera feeds");
+    const schema = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)?.[1] ?? "{}");
+    expect(schema.description).toContain("project in development");
+    expect(schema.publisher["@id"]).toBe("https://melyqratech.site/#organization");
+
   });
 });
