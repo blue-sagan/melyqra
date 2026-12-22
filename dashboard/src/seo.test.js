@@ -18,7 +18,7 @@ describe("Melyqra Guard public discovery", () => {
   });
 
   it("publishes crawler rules, sitemap and AI-readable product facts", () => {
-    for (const name of ["robots.txt", "sitemap.xml", "llms.txt"]) {
+    for (const name of ["robots.txt", "sitemap.xml", "llms.txt", "b050eaf5099644ee98df14fa194bca04.txt"]) {
       expect(existsSync(publicFile(name))).toBe(true);
     }
     const robots = readFileSync(publicFile("robots.txt"), "utf8");
@@ -31,5 +31,6 @@ describe("Melyqra Guard public discovery", () => {
     expect(llms).toContain("Melyqra Guard");
     expect(llms).toContain("Melyqra Tech");
     expect(llms).toContain("Camera health alerts");
+    expect(readFileSync(publicFile("b050eaf5099644ee98df14fa194bca04.txt"), "utf8").trim()).toBe("b050eaf5099644ee98df14fa194bca04");
   });
 });
