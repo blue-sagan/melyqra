@@ -30,7 +30,8 @@ describe("Melyqra Guard public discovery", () => {
     expect(sitemap).not.toMatch(/\/app|\/login/);
     expect(llms).toContain("Melyqra Guard");
     expect(llms).toContain("Melyqra Tech");
-    expect(llms).toContain("Camera health alerts");
+    expect(llms).toContain("project in development");
+    expect(llms).toContain("Deployment readiness depends");
     expect(readFileSync(publicFile("b050eaf5099644ee98df14fa194bca04.txt"), "utf8").trim()).toBe("b050eaf5099644ee98df14fa194bca04");
   });
 });

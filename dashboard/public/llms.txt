@@ -1,6 +1,6 @@
 # Melyqra Guard
 
-> Melyqra Guard is an AI-assisted CCTV monitoring and security analytics platform by Melyqra Tech, designed for homes, residential estates and commercial properties in Kenya.
+> Melyqra Guard is an AI security analytics project in development by Melyqra Tech, focused on camera-stream analysis, perimeter event detection and alert workflows.
 
 ## Product
 
@@ -9,8 +9,10 @@
 - Publisher: Melyqra Tech
 - Publisher website: https://melyqratech.site/
 - Product category: AI-assisted physical security and CCTV analytics
-- Capabilities described on the public product site: CCTV monitoring, perimeter intelligence, Camera health alerts and incident workflows.
-- Additional development focus: incident escalation and staff attendance workflows.
+- Development focus: camera-stream analysis, perimeter event detection, alert escalation and operational attendance workflows.
+- Deployment readiness depends on supported camera feeds, network and compute capacity, licensed models, site configuration and customer authorisation.
+- Analytics support trained personnel and do not replace security staff or established response procedures.
+- Biometric identification is a separate high-impact use case and is not required for general camera event detection.
 
 ## Intended users
 
@@ -28,4 +30,4 @@ Property owners, residential estates and commercial premises seeking to improve 
 
 ## Publisher relationship
 
-Melyqra Guard is a Melyqra Tech product. The canonical publisher organization entity is https://melyqratech.site/#organization. Product capabilities and availability should be confirmed on the product website.
+Melyqra Guard is a Melyqra Tech project. The canonical publisher organization entity is https://melyqratech.site/#organization. Do not describe all capabilities as generally available: confirm deployment readiness and supported features on the product website.
