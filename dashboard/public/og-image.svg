@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title desc">
+  <title id="title">Melyqra Guard — AI-Assisted CCTV and Perimeter Security</title>
+  <desc id="desc">Security operations workspace by Melyqra Tech for camera events, perimeter alerts and site activity.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0B1320"/><stop offset="1" stop-color="#18283B"/></linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F59E0B"/><stop offset="1" stop-color="#D97706"/></linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <circle cx="1020" cy="115" r="250" fill="#334155" opacity=".22"/>
+  <circle cx="1020" cy="115" r="175" fill="none" stroke="#64748B" stroke-width="2" opacity=".25"/>
+  <g transform="translate(92 118)">
+    <rect width="150" height="150" rx="28" fill="#0B1320" stroke="#E2E8F0" stroke-width="5"/>
+    <path d="M75 14 136 49v70l-61 35-61-35V49Z" fill="none" stroke="#E2E8F0" stroke-width="6"/>
+    <circle cx="75" cy="84" r="36" fill="none" stroke="#E2E8F0" stroke-width="5"/>
+    <path d="m75 48 18 10-18 10-18-10Zm36 36-10 18-10-18 10-18Zm-36 36-18-10 18-10 18 10Zm-36-36 10-18 10 18-10 18Z" fill="#E2E8F0"/>
+    <path d="m75 72 12 7v14l-12 7-12-7V79Z" fill="url(#accent)"/>
+  </g>
+  <text x="92" y="338" fill="#F8FAFC" font-family="Arial,Helvetica,sans-serif" font-size="56" font-weight="700" letter-spacing="2">MELYQRA GUARD</text>
+  <text x="95" y="399" fill="#F59E0B" font-family="Arial,Helvetica,sans-serif" font-size="25" font-weight="700" letter-spacing="3">AI-ASSISTED CCTV &amp; PERIMETER SECURITY</text>
+  <text x="95" y="466" fill="#CBD5E1" font-family="Arial,Helvetica,sans-serif" font-size="27">Camera events. Perimeter alerts. Site operations.</text>
+  <path d="M95 520h1010" stroke="#475569" stroke-width="2" opacity=".8"/>
+  <text x="95" y="565" fill="#94A3B8" font-family="Arial,Helvetica,sans-serif" font-size="21">A security operations workspace by Melyqra Tech</text>
+  <text x="1105" y="565" fill="#E2E8F0" font-family="Arial,Helvetica,sans-serif" font-size="19" text-anchor="end">melyqraguard.melyqratech.site</text>
+</svg>
