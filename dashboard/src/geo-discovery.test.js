@@ -20,7 +20,13 @@ describe("Melyqra Guard public discovery assets", () => {
     expect(llms).toContain("https://melyqratech.site/#organization");
     expect(llms).toContain("Melyqra Guard");
     expect(sitemap).toContain("https://melyqraguard.melyqratech.site/");
-    expect(html).toContain('property="og:title"');
+    const ogTitle = html.match(/property="og:title" content="([^"]+)"/)?.[1] ?? "";
+    const ogDescription = html.match(/property="og:description" content="([^"]+)"/)?.[1] ?? "";
+    expect(ogTitle).toBeTruthy();
+    expect(ogTitle).not.toMatch(/Melyqra Guard|Melyqra Tech/i);
+    expect(ogDescription.length).toBeGreaterThan(0);
+    expect(ogDescription.length).toBeLessThanOrEqual(80);
+    expect(html).toContain('property="og:image:width" content="512"');
     expect(html).toContain('property="og:image"');
     expect(html).toContain('application/ld+json');
   });
